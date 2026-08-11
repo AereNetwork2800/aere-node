@@ -1,0 +1,543 @@
+/*
+ * Copyright ConsenSys AG.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package org.hyperledger.besu.consensus.qbft.core.statemachine;
+
+import static java.util.Collections.emptyList;
+
+import org.hyperledger.besu.consensus.common.bft.ConsensusRoundIdentifier;
+import org.hyperledger.besu.consensus.common.bft.FalconSeal;
+import org.hyperledger.besu.consensus.common.bft.FalconSealSupport;
+import org.hyperledger.besu.consensus.common.bft.PqAnchor;
+import org.hyperledger.besu.consensus.common.bft.PqAnchorNotReadyException;
+import org.hyperledger.besu.consensus.common.bft.PqSealCache;
+import org.hyperledger.besu.consensus.common.bft.RoundTimer;
+import org.hyperledger.besu.consensus.common.bft.blockcreation.PqAnchorProducer;
+import org.hyperledger.besu.consensus.common.bft.payload.SignedData;
+import org.hyperledger.besu.consensus.qbft.core.messagewrappers.Commit;
+import org.hyperledger.besu.consensus.qbft.core.messagewrappers.Prepare;
+import org.hyperledger.besu.consensus.qbft.core.messagewrappers.Proposal;
+import org.hyperledger.besu.consensus.qbft.core.network.QbftMessageTransmitter;
+import org.hyperledger.besu.consensus.qbft.core.payload.MessageFactory;
+import org.hyperledger.besu.consensus.qbft.core.payload.PreparePayload;
+import org.hyperledger.besu.consensus.qbft.core.payload.RoundChangePayload;
+import org.hyperledger.besu.consensus.qbft.core.types.QbftBlock;
+import org.hyperledger.besu.consensus.qbft.core.types.QbftBlockCreator;
+import org.hyperledger.besu.consensus.qbft.core.types.QbftBlockCreator.BlockCreationResult;
+import org.hyperledger.besu.consensus.qbft.core.types.QbftBlockHeader;
+import org.hyperledger.besu.consensus.qbft.core.types.QbftBlockImporter;
+import org.hyperledger.besu.consensus.qbft.core.types.QbftBlockInterface;
+import org.hyperledger.besu.consensus.qbft.core.types.QbftMinedBlockObserver;
+import org.hyperledger.besu.consensus.qbft.core.types.QbftProtocolSchedule;
+import org.hyperledger.besu.crypto.SECPSignature;
+import org.hyperledger.besu.cryptoservices.NodeKey;
+import org.hyperledger.besu.datatypes.Address;
+import org.hyperledger.besu.datatypes.Hash;
+import org.hyperledger.besu.ethereum.mainnet.block.access.list.BlockAccessList;
+import org.hyperledger.besu.plugin.services.securitymodule.SecurityModuleException;
+import org.hyperledger.besu.util.Subscribers;
+
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
+
+import org.apache.tuweni.bytes.Bytes32;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/** The Qbft round. */
+public class QbftRound {
+
+  private static final Logger LOG = LoggerFactory.getLogger(QbftRound.class);
+
+  private final Subscribers<QbftMinedBlockObserver> observers;
+
+  /** The Round state. */
+  protected final RoundState roundState;
+
+  /** The Block creator. */
+  protected final QbftBlockCreator blockCreator;
+
+  /** The Protocol context. */
+  protected final QbftBlockInterface blockInterface;
+
+  /** The Protocol schedule. */
+  protected final QbftProtocolSchedule protocolSchedule;
+
+  private final NodeKey nodeKey;
+  private final Address localAddress;
+  private final MessageFactory messageFactory; // used only to create stored local msgs
+  private final QbftMessageTransmitter transmitter;
+
+  private final QbftBlockHeader parentHeader;
+
+  // AERE hybrid PQC: guards against re-importing once a block has been successfully imported this
+  // round, while still allowing a retry if an earlier import attempt was rejected (e.g. a post-fork
+  // Falcon quorum certificate that was not yet complete when the first attempt ran).
+  private boolean blockImported = false;
+
+  // AERE ANCHOR V2: the ROUND-INDEPENDENT on-chain hash of the block this round is deciding.
+  //
+  // Why it is not simply block.getHash(): a proposal block is built with the COMMITTED-SEAL header
+  // functions, so its hash includes the round number and differs between rounds for one and the
+  // same block. The certificate carried by the NEXT block is looked up, and its message M is built,
+  // from the parent's on-chain hash, which excludes both the commit seals and the round. Keying the
+  // seal cache on anything round dependent would silently produce empty certificates at every round
+  // change. Replacing the round with 0 in the committed-seal encoding yields byte-for-byte the
+  // on-chain pre-image, so this is the same hash the parent header will carry once imported.
+  private Hash pqOnchainHash;
+
+  /**
+   * Instantiates a new Qbft round.
+   *
+   * @param roundState the round state
+   * @param blockCreator the block creator
+   * @param blockInterface the block interface
+   * @param protocolSchedule the protocol schedule
+   * @param observers the observers
+   * @param nodeKey the node key
+   * @param localAddress the local address
+   * @param messageFactory the message factory
+   * @param transmitter the transmitter
+   * @param roundTimer the round timer
+   * @param parentHeader the parent header
+   */
+  public QbftRound(
+      final RoundState roundState,
+      final QbftBlockCreator blockCreator,
+      final QbftBlockInterface blockInterface,
+      final QbftProtocolSchedule protocolSchedule,
+      final Subscribers<QbftMinedBlockObserver> observers,
+      final NodeKey nodeKey,
+      final Address localAddress,
+      final MessageFactory messageFactory,
+      final QbftMessageTransmitter transmitter,
+      final RoundTimer roundTimer,
+      final QbftBlockHeader parentHeader) {
+    this.roundState = roundState;
+    this.blockCreator = blockCreator;
+    this.blockInterface = blockInterface;
+    this.protocolSchedule = protocolSchedule;
+    this.observers = observers;
+    this.nodeKey = nodeKey;
+    this.localAddress = localAddress;
+    this.messageFactory = messageFactory;
+    this.transmitter = transmitter;
+    this.parentHeader = parentHeader;
+    roundTimer.startTimer(getRoundIdentifier());
+  }
+
+  /**
+   * Gets round identifier.
+   *
+   * @return the round identifier
+   */
+  public ConsensusRoundIdentifier getRoundIdentifier() {
+    return roundState.getRoundIdentifier();
+  }
+
+  /**
+   * Gets round state.
+   *
+   * @return the round state
+   */
+  public RoundState getRoundState() {
+    return roundState;
+  }
+
+  /**
+   * Create a block
+   *
+   * @param headerTimeStampSeconds of the block
+   * @return a block creation result
+   */
+  public BlockCreationResult createBlock(final long headerTimeStampSeconds) {
+    LOG.debug("Creating proposed block. round={}", roundState.getRoundIdentifier());
+    return blockCreator.createBlock(headerTimeStampSeconds, this.parentHeader);
+  }
+
+  /**
+   * Start round with.
+   *
+   * @param roundChangeArtifacts the round change artifacts
+   * @param headerTimestamp the header timestamp
+   */
+  public void startRoundWith(
+      final RoundChangeArtifacts roundChangeArtifacts, final long headerTimestamp) {
+    final Optional<PreparedCertificate> bestPreparedCertificate =
+        roundChangeArtifacts.getBestPreparedPeer();
+
+    final QbftBlock blockToPublish;
+    final Optional<BlockAccessList> blockAccessList;
+    if (bestPreparedCertificate.isEmpty()) {
+      LOG.debug("Sending proposal with new block. round={}", roundState.getRoundIdentifier());
+      final BlockCreationResult blockCreationResult;
+      try {
+        blockCreationResult = blockCreator.createBlock(headerTimestamp, this.parentHeader);
+      } catch (final RuntimeException thrown) {
+        // MEASURED 2026-08-02: the refusal reaches here WRAPPED. AbstractBlockCreator.createBlock
+        // catches every exception from the extra-data calculator and rethrows it as
+        // IllegalStateException, so catching PqAnchorNotReadyException directly never fired and the
+        // escape aborted handleRoundChangePayload, skipping the multicastRoundChange that
+        // doRoundChange issues after it. Anything that is NOT a refusal is rethrown untouched.
+        final PqAnchorNotReadyException e = PqAnchorNotReadyException.findIn(thrown);
+        if (e == null) {
+          throw thrown;
+        }
+        // AERE ANCHOR V2: this node cannot back the block with a certificate that reaches the
+        // staged threshold, so it does NOT propose. See PqAnchorNotReadyException for why refusing
+        // is strictly better than proposing a header we have already computed to be invalid: in
+        // QBFT both end at the same round timer, so proposing anyway buys no liveness at all.
+        LOG.warn("AERE PQ-ANCHOR: not proposing. round={}. {}", getRoundIdentifier(), e.getMessage());
+        return;
+      }
+      blockToPublish = blockCreationResult.block();
+      blockAccessList = blockCreationResult.blockAccessList();
+    } else {
+      LOG.debug(
+          "Sending proposal from PreparedCertificate. round={}", roundState.getRoundIdentifier());
+      QbftBlock preparedBlock = bestPreparedCertificate.get().getBlock();
+      blockToPublish =
+          blockInterface.replaceRoundAndProposerForProposalBlock(
+              preparedBlock, roundState.getRoundIdentifier().getRoundNumber(), localAddress);
+      blockAccessList = bestPreparedCertificate.get().getBlockAccessList();
+    }
+
+    LOG.debug(" proposal - new/prepared block hash : {}", blockToPublish.getHash());
+
+    updateStateWithProposalAndTransmit(
+        blockToPublish,
+        blockAccessList,
+        roundChangeArtifacts.getRoundChanges(),
+        bestPreparedCertificate.map(PreparedCertificate::getPrepares).orElse(emptyList()));
+  }
+
+  /**
+   * Update state with proposal and transmit.
+   *
+   * @param block the block
+   * @param blockAccessList optional block access list
+   * @param roundChanges the round changes
+   * @param prepares the prepares
+   */
+  protected void updateStateWithProposalAndTransmit(
+      final QbftBlock block,
+      final Optional<BlockAccessList> blockAccessList,
+      final List<SignedData<RoundChangePayload>> roundChanges,
+      final List<SignedData<PreparePayload>> prepares) {
+    final Proposal proposal;
+    try {
+      proposal =
+          messageFactory.createProposal(
+              getRoundIdentifier(), block, blockAccessList, roundChanges, prepares);
+    } catch (final SecurityModuleException e) {
+      LOG.warn("Failed to create a signed Proposal, waiting for next round.", e);
+      return;
+    }
+
+    transmitter.multicastProposal(
+        proposal.getRoundIdentifier(),
+        proposal.getSignedPayload().getPayload().getProposedBlock(),
+        proposal.getBlockAccessList(),
+        roundChanges,
+        prepares);
+    if (updateStateWithProposedBlock(proposal)) {
+      sendPrepare(block);
+    }
+  }
+
+  /**
+   * Handle proposal message.
+   *
+   * @param msg the msg
+   */
+  public void handleProposalMessage(final Proposal msg) {
+    LOG.debug(
+        "Received a proposal message. round={}. author={}",
+        roundState.getRoundIdentifier(),
+        msg.getAuthor());
+    final QbftBlock block = msg.getSignedPayload().getPayload().getProposedBlock();
+    if (updateStateWithProposedBlock(msg)) {
+      sendPrepare(block);
+    }
+  }
+
+  private void sendPrepare(final QbftBlock block) {
+    LOG.debug("Sending prepare message. round={}", roundState.getRoundIdentifier());
+    try {
+      final Prepare localPrepareMessage =
+          messageFactory.createPrepare(getRoundIdentifier(), block.getHash());
+      peerIsPrepared(localPrepareMessage);
+      transmitter.multicastPrepare(
+          localPrepareMessage.getRoundIdentifier(), localPrepareMessage.getDigest());
+    } catch (final SecurityModuleException e) {
+      LOG.warn("Failed to create a signed Prepare; {}", e.getMessage());
+    }
+  }
+
+  /**
+   * Handle prepare message.
+   *
+   * @param msg the msg
+   */
+  public void handlePrepareMessage(final Prepare msg) {
+    LOG.debug(
+        "Received a prepare message. round={}. author={}",
+        roundState.getRoundIdentifier(),
+        msg.getAuthor());
+    peerIsPrepared(msg);
+  }
+
+  /**
+   * Handle commit message.
+   *
+   * @param msg the msg
+   */
+  public void handleCommitMessage(final Commit msg) {
+    LOG.debug(
+        "Received a commit message. round={}. author={}",
+        roundState.getRoundIdentifier(),
+        msg.getAuthor());
+    peerIsCommitted(msg);
+  }
+
+  /**
+   * Construct prepared certificate.
+   *
+   * @return the optional PreparedCertificate
+   */
+  public Optional<PreparedCertificate> constructPreparedCertificate() {
+    return roundState.constructPreparedCertificate();
+  }
+
+  private boolean updateStateWithProposedBlock(final Proposal msg) {
+    final boolean wasPrepared = roundState.isPrepared();
+    final boolean blockAccepted = roundState.setProposedBlock(msg);
+
+    if (blockAccepted) {
+      final QbftBlock block = roundState.getProposedBlock().get();
+
+      // AERE hybrid PQC: compute the commit hash once, then produce BOTH the decisive ECDSA commit
+      // seal and the parallel Falcon-512 seal over the SAME commit hash. The Falcon seal is gossiped
+      // on the commit message so every validator's post-quantum seal reaches the block assembler.
+      final Hash commitHash;
+      final SECPSignature commitSeal;
+      try {
+        commitHash = commitHashFor(block);
+        commitSeal = nodeKey.sign(Bytes32.wrap(commitHash.getBytes()));
+      } catch (final SecurityModuleException e) {
+        LOG.warn("Failed to construct commit seal; {}", e.getMessage());
+        return true;
+      }
+      final Optional<FalconSeal> falconSeal = falconSealFor(block, commitHash);
+
+      // There are times handling a proposed block is enough to enter prepared.
+      if (wasPrepared != roundState.isPrepared()) {
+        LOG.debug("Sending commit message. round={}", roundState.getRoundIdentifier());
+        if (falconSeal.isPresent()) {
+          transmitter.multicastCommit(getRoundIdentifier(), block.getHash(), commitSeal, falconSeal);
+        } else {
+          transmitter.multicastCommit(getRoundIdentifier(), block.getHash(), commitSeal);
+        }
+      }
+
+      // can automatically add _our_ commit message to the roundState
+      // cannot create a prepare message here, as it may be _our_ proposal, and thus we cannot also
+      // prepare
+      try {
+        final Commit localCommitMessage =
+            falconSeal.isPresent()
+                ? messageFactory.createCommit(
+                    roundState.getRoundIdentifier(),
+                    msg.getBlock().getHash(),
+                    commitSeal,
+                    falconSeal)
+                : messageFactory.createCommit(
+                    roundState.getRoundIdentifier(), msg.getBlock().getHash(), commitSeal);
+        roundState.addCommitMessage(localCommitMessage);
+      } catch (final SecurityModuleException e) {
+        LOG.warn("Failed to create signed Commit message; {}", e.getMessage());
+        return true;
+      }
+
+      // AERE ANCHOR V2: remember every Falcon seal heard for THIS block, so the proposer of the
+      // NEXT block can carry a certificate over it. This is the local node's own seal.
+      pqCacheHeardSeals(block);
+
+      // It is possible sufficient commit seals are now available and the block should be imported
+      maybeImportBlock();
+    }
+
+    return blockAccepted;
+  }
+
+  private void peerIsPrepared(final Prepare msg) {
+    final boolean wasPrepared = roundState.isPrepared();
+    roundState.addPrepareMessage(msg);
+    if (wasPrepared != roundState.isPrepared()) {
+      LOG.debug("Sending commit message. round={}", roundState.getRoundIdentifier());
+      final QbftBlock block = roundState.getProposedBlock().get();
+      try {
+        final Hash commitHash = commitHashFor(block);
+        final SECPSignature commitSeal = nodeKey.sign(Bytes32.wrap(commitHash.getBytes()));
+        final Optional<FalconSeal> falconSeal = falconSealFor(block, commitHash);
+        if (falconSeal.isPresent()) {
+          transmitter.multicastCommit(getRoundIdentifier(), block.getHash(), commitSeal, falconSeal);
+        } else {
+          transmitter.multicastCommit(getRoundIdentifier(), block.getHash(), commitSeal);
+        }
+        // Note: the local-node's commit message was added to RoundState on block acceptance
+        // and thus does not need to be done again here.
+      } catch (final SecurityModuleException e) {
+        LOG.warn("Failed to construct a commit seal: {}", e.getMessage());
+      }
+    }
+  }
+
+  private void peerIsCommitted(final Commit msg) {
+    roundState.addCommitMessage(msg);
+    // AERE ANCHOR V2: top up the seal cache on EVERY commit, including commits that arrive after
+    // this node has already imported the block. Those late seals are exactly the ones that let a
+    // proposer reach the threshold K without waiting for its own round to be re-run.
+    roundState.getProposedBlock().ifPresent(this::pqCacheHeardSeals);
+    // AERE hybrid PQC: attempt import on every commit while not yet imported. In the common case
+    // this fires exactly once (on the quorum-th commit). Post-fork, if the first attempt lacked a
+    // complete Falcon quorum certificate (e.g. one of the quorum's validators had a faulty Falcon
+    // key), a later commit that carries a valid Falcon seal lets the honest quorum complete.
+    maybeImportBlock();
+  }
+
+  private void maybeImportBlock() {
+    if (roundState.isCommitted() && !blockImported) {
+      importBlockToChain();
+    }
+  }
+
+  private void importBlockToChain() {
+
+    // AERE hybrid PQC: pass the gossiped Falcon seals collected from commit messages so the block
+    // assembler can embed a >= 2f+1 Falcon quorum certificate. When no Falcon seals were gossiped
+    // (Falcon disabled), fall back to the unchanged ECDSA-only sealing path.
+    final Collection<FalconSeal> falconSeals = roundState.getFalconSeals();
+    final QbftBlock blockToImport =
+        falconSeals.isEmpty()
+            ? blockCreator.createSealedBlock(
+                roundState.getProposedBlock().get(),
+                roundState.getRoundIdentifier().getRoundNumber(),
+                roundState.getCommitSeals())
+            : blockCreator.createSealedBlock(
+                roundState.getProposedBlock().get(),
+                roundState.getRoundIdentifier().getRoundNumber(),
+                roundState.getCommitSeals(),
+                falconSeals);
+
+    final long blockNumber = blockToImport.getHeader().getNumber();
+    if (getRoundIdentifier().getRoundNumber() > 0) {
+      LOG.info(
+          "Importing proposed block to chain. round={}, hash={}",
+          getRoundIdentifier(),
+          blockToImport.getHash());
+    } else {
+      LOG.debug(
+          "Importing proposed block to chain. round={}, hash={}",
+          getRoundIdentifier(),
+          blockToImport.getHash());
+    }
+
+    final QbftBlockImporter blockImporter =
+        protocolSchedule.getBlockImporter(blockToImport.getHeader());
+    final boolean result =
+        blockImporter.importBlock(blockToImport, roundState.getProposedBlockAccessList());
+    if (!result) {
+      // Do NOT set blockImported: a post-fork block whose Falcon quorum certificate is not yet
+      // complete can be retried as more commits (with valid Falcon seals) arrive this round.
+      LOG.error(
+          "Failed to import proposed block to chain. block={} blockHeader={}",
+          blockNumber,
+          blockToImport.getHeader());
+    } else {
+      blockImported = true;
+      notifyNewBlockListeners(blockToImport);
+    }
+  }
+
+  private Hash commitHashFor(final QbftBlock block) {
+    final QbftBlock commitBlock = createCommitBlock(block);
+    return commitBlock.getHash();
+  }
+
+  /**
+   * AERE ANCHOR V2: remember the Falcon seals heard for a block, keyed on its ROUND-INDEPENDENT
+   * on-chain hash, which is the key the producer of the next block looks under. Cheap and
+   * idempotent: the cache keeps the first seal seen per validator index.
+   */
+  private void pqCacheHeardSeals(final QbftBlock block) {
+    final Collection<FalconSeal> seals = roundState.getFalconSeals();
+    if (seals.isEmpty()) {
+      return;
+    }
+    PqSealCache.instance().record(block.getHeader().getNumber(), pqOnchainHashOf(block), seals);
+  }
+
+  /**
+   * AERE ANCHOR V2: the round-independent on-chain hash of the block this round is deciding,
+   * computed once per round. Replacing the round with 0 in the committed-seal encoding produces
+   * byte-for-byte the on-chain pre-image, because that encoding differs from the on-chain one only
+   * by writing the real round instead of a forced zero.
+   */
+  private Hash pqOnchainHashOf(final QbftBlock block) {
+    if (pqOnchainHash == null) {
+      pqOnchainHash = blockInterface.replaceRoundForCommitBlock(block, 0).getHash();
+    }
+    return pqOnchainHash;
+  }
+
+  private Optional<FalconSeal> falconSealFor(final QbftBlock block, final Hash commitHash) {
+    // FalconSealSupport.sign never throws (any fault is swallowed and logged), and returns empty
+    // when this node holds no Falcon signing key, so the ECDSA commit path is never affected.
+    //
+    // AERE FIX-OPRIRE-CONSENS (b): the block NUMBER is now a mandatory argument. Seal ATTACHMENT is
+    // gated on the activation height (and on registry coverage of the whole validator set) inside
+    // FalconSealSupport.sign, so merely holding a Falcon key no longer makes a node emit a
+    // Falcon-carrying Commit. There is deliberately no height-less sign() overload left: a call site
+    // physically cannot bypass the gate.
+    //
+    // AERE ANCHOR V2: WHAT IS SIGNED changes one block BEFORE the anchor activates, because the
+    // certificate carried by block H is made of seals over block H-1. From that height the message
+    // is M = keccak256(RLP["AERE-PQ-COMMIT-1", chainId, number, ON-CHAIN block hash]) instead of the
+    // ECDSA committed-seal hash. The committed-seal hash could not be used: it includes the ROUND,
+    // which is not in the block-hash pre-image, so a validator holding only the parent header could
+    // not rebuild it. Every node flips at the same height, since the height is a pure function of
+    // the same configured H; a node configured with a different H emits seals nobody can use, and
+    // the producer drops them on verification rather than carrying them into a header.
+    final long blockNumber = block.getHeader().getNumber();
+    final Bytes32 message;
+    if (PqAnchorProducer.sealMessageIsAnchorForm(blockNumber)) {
+      message =
+          PqAnchor.commitMessage(
+              PqAnchorProducer.config().chainId(), blockNumber, pqOnchainHashOf(block).getBytes());
+    } else {
+      message = Bytes32.wrap(commitHash.getBytes());
+    }
+    return FalconSealSupport.instance().sign(blockNumber, message);
+  }
+
+  private QbftBlock createCommitBlock(final QbftBlock block) {
+    return blockInterface.replaceRoundForCommitBlock(block, getRoundIdentifier().getRoundNumber());
+  }
+
+  private void notifyNewBlockListeners(final QbftBlock block) {
+    observers.forEach(obs -> obs.blockMined(block));
+  }
+}

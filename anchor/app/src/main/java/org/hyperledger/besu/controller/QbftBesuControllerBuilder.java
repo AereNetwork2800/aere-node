@@ -1,0 +1,732 @@
+/*
+ * Copyright ConsenSys AG.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package org.hyperledger.besu.controller;
+
+import static com.google.common.base.Preconditions.checkNotNull;
+
+import org.hyperledger.besu.config.BftConfigOptions;
+import org.hyperledger.besu.config.BftFork;
+import org.hyperledger.besu.config.JsonGenesisConfigOptions;
+import org.hyperledger.besu.config.QbftConfigOptions;
+import org.hyperledger.besu.config.QbftFork;
+import org.hyperledger.besu.consensus.common.BftValidatorOverrides;
+import org.hyperledger.besu.consensus.common.EpochManager;
+import org.hyperledger.besu.consensus.common.ForksSchedule;
+import org.hyperledger.besu.consensus.common.bft.BftBlockInterface;
+import org.hyperledger.besu.consensus.common.bft.BftContext;
+import org.hyperledger.besu.consensus.common.bft.BftEventQueue;
+import org.hyperledger.besu.consensus.common.bft.BftExecutors;
+import org.hyperledger.besu.consensus.common.bft.BftProcessor;
+import org.hyperledger.besu.consensus.common.bft.BftProtocolSchedule;
+import org.hyperledger.besu.consensus.common.bft.BftRoundExpiryTimeCalculator;
+import org.hyperledger.besu.consensus.common.bft.BlockTimer;
+import org.hyperledger.besu.consensus.common.bft.EthSynchronizerUpdater;
+import org.hyperledger.besu.consensus.common.bft.EventMultiplexer;
+import org.hyperledger.besu.consensus.common.bft.FalconSealSupport;
+import org.hyperledger.besu.consensus.common.bft.MessageTracker;
+import org.hyperledger.besu.consensus.common.bft.PqAnchorConfig;
+import org.hyperledger.besu.consensus.common.bft.PqAnchorSyncModeGuard;
+import org.hyperledger.besu.consensus.common.bft.PqAnchorThresholdGuard;
+import org.hyperledger.besu.consensus.common.bft.PqRegistryHash;
+import org.hyperledger.besu.consensus.common.bft.PqSealCache;
+import org.hyperledger.besu.consensus.common.bft.PqSignerRegistry;
+import org.hyperledger.besu.consensus.common.bft.RoundTimer;
+import org.hyperledger.besu.consensus.common.bft.UniqueMessageMulticaster;
+import org.hyperledger.besu.consensus.common.bft.blockcreation.BftMiningCoordinator;
+import org.hyperledger.besu.consensus.common.bft.blockcreation.BftProposerSelector;
+import org.hyperledger.besu.consensus.common.bft.blockcreation.ProposerSelector;
+import org.hyperledger.besu.consensus.common.bft.network.ValidatorPeers;
+import org.hyperledger.besu.consensus.common.bft.protocol.BftProtocolManager;
+import org.hyperledger.besu.consensus.common.bft.statemachine.BftEventHandler;
+import org.hyperledger.besu.consensus.common.bft.statemachine.FutureMessageBuffer;
+import org.hyperledger.besu.consensus.common.validator.ValidatorProvider;
+import org.hyperledger.besu.consensus.common.validator.blockbased.BlockValidatorProvider;
+import org.hyperledger.besu.consensus.qbft.FutureMessageSynchronizerHandler;
+import org.hyperledger.besu.consensus.qbft.QbftExtraDataCodec;
+import org.hyperledger.besu.consensus.qbft.QbftForksSchedulesFactory;
+import org.hyperledger.besu.consensus.qbft.QbftProtocolScheduleBuilder;
+import org.hyperledger.besu.consensus.qbft.adaptor.AdaptorUtil;
+import org.hyperledger.besu.consensus.qbft.adaptor.BftEventHandlerAdaptor;
+import org.hyperledger.besu.consensus.qbft.adaptor.QbftBlockCodecAdaptor;
+import org.hyperledger.besu.consensus.qbft.adaptor.QbftBlockCreatorFactoryAdaptor;
+import org.hyperledger.besu.consensus.qbft.adaptor.QbftBlockInterfaceAdaptor;
+import org.hyperledger.besu.consensus.qbft.adaptor.QbftBlockchainAdaptor;
+import org.hyperledger.besu.consensus.qbft.adaptor.QbftFinalStateImpl;
+import org.hyperledger.besu.consensus.qbft.adaptor.QbftProtocolScheduleAdaptor;
+import org.hyperledger.besu.consensus.qbft.adaptor.QbftValidatorModeTransitionLoggerAdaptor;
+import org.hyperledger.besu.consensus.qbft.adaptor.QbftValidatorProviderAdaptor;
+import org.hyperledger.besu.consensus.qbft.blockcreation.QbftBlockCreatorFactory;
+import org.hyperledger.besu.consensus.qbft.core.payload.MessageFactory;
+import org.hyperledger.besu.consensus.qbft.core.statemachine.QbftBlockHeightManagerFactory;
+import org.hyperledger.besu.consensus.qbft.core.statemachine.QbftController;
+import org.hyperledger.besu.consensus.qbft.core.statemachine.QbftRoundFactory;
+import org.hyperledger.besu.consensus.qbft.core.types.QbftBlockCodec;
+import org.hyperledger.besu.consensus.qbft.core.types.QbftBlockInterface;
+import org.hyperledger.besu.consensus.qbft.core.types.QbftEventHandler;
+import org.hyperledger.besu.consensus.qbft.core.types.QbftFinalState;
+import org.hyperledger.besu.consensus.qbft.core.types.QbftMessage;
+import org.hyperledger.besu.consensus.qbft.core.types.QbftMinedBlockObserver;
+import org.hyperledger.besu.consensus.qbft.core.types.QbftProtocolSchedule;
+import org.hyperledger.besu.consensus.qbft.core.types.QbftValidatorProvider;
+import org.hyperledger.besu.consensus.qbft.core.validation.MessageValidatorFactory;
+import org.hyperledger.besu.consensus.qbft.jsonrpc.QbftJsonRpcMethods;
+import org.hyperledger.besu.consensus.qbft.network.QbftGossiperImpl;
+import org.hyperledger.besu.consensus.qbft.protocol.Istanbul100SubProtocol;
+import org.hyperledger.besu.consensus.qbft.validator.ForkingValidatorProvider;
+import org.hyperledger.besu.consensus.qbft.validator.TransactionValidatorProvider;
+import org.hyperledger.besu.consensus.qbft.validator.ValidatorContractController;
+import org.hyperledger.besu.consensus.qbft.validator.ValidatorModeTransitionLogger;
+import org.hyperledger.besu.datatypes.Address;
+import org.hyperledger.besu.ethereum.ProtocolContext;
+import org.hyperledger.besu.ethereum.api.jsonrpc.methods.JsonRpcMethods;
+import org.hyperledger.besu.ethereum.blockcreation.MiningCoordinator;
+import org.hyperledger.besu.ethereum.chain.Blockchain;
+import org.hyperledger.besu.ethereum.chain.MinedBlockObserver;
+import org.hyperledger.besu.ethereum.chain.MutableBlockchain;
+import org.hyperledger.besu.ethereum.core.BlockHeader;
+import org.hyperledger.besu.ethereum.core.MiningConfiguration;
+import org.hyperledger.besu.ethereum.core.Util;
+import org.hyperledger.besu.ethereum.eth.EthProtocol;
+import org.hyperledger.besu.ethereum.eth.SnapProtocol;
+import org.hyperledger.besu.ethereum.eth.manager.EthProtocolManager;
+import org.hyperledger.besu.ethereum.eth.manager.snap.SnapProtocolManager;
+import org.hyperledger.besu.ethereum.eth.sync.state.SyncState;
+import org.hyperledger.besu.ethereum.eth.transactions.TransactionPool;
+import org.hyperledger.besu.ethereum.mainnet.ProtocolSchedule;
+import org.hyperledger.besu.ethereum.p2p.config.SubProtocolConfiguration;
+import org.hyperledger.besu.ethereum.worldstate.WorldStateArchive;
+import org.hyperledger.besu.util.Subscribers;
+
+import java.time.Duration;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.stream.Collectors;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/** The Qbft Besu controller builder. */
+public class QbftBesuControllerBuilder extends BesuControllerBuilder {
+
+  private static final Logger LOG = LoggerFactory.getLogger(QbftBesuControllerBuilder.class);
+  private BftEventQueue bftEventQueue;
+  private QbftConfigOptions qbftConfig;
+  private ForksSchedule<QbftConfigOptions> qbftForksSchedule;
+  private ValidatorPeers peers;
+  private TransactionValidatorProvider transactionValidatorProvider;
+  private BftConfigOptions bftConfigOptions;
+  private QbftExtraDataCodec qbftExtraDataCodec;
+  private BftBlockInterface bftBlockInterface;
+
+  /** Default Constructor. */
+  public QbftBesuControllerBuilder() {}
+
+  @Override
+  protected void prepForBuild() {
+    qbftConfig = genesisConfigOptions.getQbftConfigOptions();
+    bftEventQueue = new BftEventQueue(qbftConfig.getMessageQueueLimit());
+    qbftForksSchedule = QbftForksSchedulesFactory.create(genesisConfigOptions);
+    bftConfigOptions = qbftConfig;
+    qbftExtraDataCodec = new QbftExtraDataCodec();
+    bftBlockInterface = new BftBlockInterface(qbftExtraDataCodec);
+  }
+
+  @Override
+  protected JsonRpcMethods createAdditionalJsonRpcMethodFactory(
+      final ProtocolContext protocolContext,
+      final ProtocolSchedule protocolSchedule,
+      final MiningConfiguration miningConfiguration) {
+
+    return new QbftJsonRpcMethods(
+        protocolContext,
+        protocolSchedule,
+        miningConfiguration,
+        createReadOnlyValidatorProvider(protocolContext.getBlockchain()),
+        bftConfigOptions);
+  }
+
+  private ValidatorProvider createReadOnlyValidatorProvider(final Blockchain blockchain) {
+    checkNotNull(
+        transactionValidatorProvider, "transactionValidatorProvider should have been initialised");
+    final long startBlock =
+        qbftConfig.getStartBlock().isPresent() ? qbftConfig.getStartBlock().getAsLong() : 0;
+    final EpochManager epochManager = new EpochManager(qbftConfig.getEpochLength(), startBlock);
+    // Must create our own voteTallyCache as using this would pollute the main voteTallyCache
+    final BlockValidatorProvider readOnlyBlockValidatorProvider =
+        BlockValidatorProvider.nonForkingValidatorProvider(
+            blockchain, epochManager, bftBlockInterface);
+    return new ForkingValidatorProvider(
+        blockchain,
+        qbftForksSchedule,
+        readOnlyBlockValidatorProvider,
+        transactionValidatorProvider);
+  }
+
+  @Override
+  protected SubProtocolConfiguration createSubProtocolConfiguration(
+      final EthProtocolManager ethProtocolManager,
+      final Optional<SnapProtocolManager> maybeSnapProtocolManager) {
+    final SubProtocolConfiguration subProtocolConfiguration =
+        new SubProtocolConfiguration()
+            .withSubProtocol(EthProtocol.get(), ethProtocolManager)
+            .withSubProtocol(
+                Istanbul100SubProtocol.get(),
+                new BftProtocolManager(
+                    bftEventQueue,
+                    peers,
+                    Istanbul100SubProtocol.ISTANBUL_100,
+                    Istanbul100SubProtocol.get().getName()));
+    maybeSnapProtocolManager.ifPresent(
+        snapProtocolManager ->
+            subProtocolConfiguration.withSubProtocol(SnapProtocol.get(), snapProtocolManager));
+    return subProtocolConfiguration;
+  }
+
+  @Override
+  protected MiningCoordinator createMiningCoordinator(
+      final ProtocolSchedule protocolSchedule,
+      final ProtocolContext protocolContext,
+      final TransactionPool transactionPool,
+      final MiningConfiguration miningConfiguration,
+      final SyncState syncState,
+      final EthProtocolManager ethProtocolManager) {
+    final MutableBlockchain blockchain = protocolContext.getBlockchain();
+
+    // AERE GARDA-ACTIVARE (2026-08-01): the CHAIN-RELATIVE half of the Falcon seal-attachment guard.
+    //
+    // FalconSealSupport is constructed eagerly while the protocol schedule is built, which is early
+    // enough to validate the configuration against ITSELF but too early to see a chain. That left a
+    // measured hole: attachmentArmed() only ever required blockNumber >= attachBlock, so a validator
+    // restarted with an activation height the chain had ALREADY PASSED started with no complaint and
+    // armed on its first commit, emitting Falcon-carrying Commits into a fleet that had not armed.
+    //
+    // This is the first point in startup where a chain head exists, and it is still before the
+    // network and the QBFT state machine are started, so an abort here is a clean refusal to start
+    // rather than a mid-flight halt. The predicate answers "does the header at this height carry at
+    // least one Falcon seal", which is the on-chain proof that the fleet legitimately armed and is
+    // what lets a crashed validator restart into a live activation instead of being locked out.
+    FalconSealSupport.instance()
+        .verifyAttachHeightAgainstChainHeadOrAbort(
+            blockchain.getChainHeadBlockNumber(),
+            n ->
+                blockchain
+                    .getBlockHeader(n)
+                    .map(h -> !qbftExtraDataCodec.decode(h).getFalconSeals().isEmpty())
+                    .orElse(false),
+            dataDirectory);
+
+    // AERE GARDA-CHEIE-MASINA (2026-08-07): the Falcon key loaded must be THIS machine's own.
+    //
+    // Measured on seven test nodes with a single variable changed: node 0 was handed index 1's key.
+    // It started cleanly, logged index 1 -- the very same line the node that REALLY is index 1
+    // writes -- and the chain crossed the K=3 step without a pause, with zero rejected blocks and
+    // zero divergence, because the seals VERIFY. What was lost in silence: index 0 disappeared from
+    // the signer set and index 1 was counted twice.
+    //
+    // This is the first point in startup where the node knows its own validator address, and it is
+    // still before the network and the QBFT state machine, so a refusal here is a clean refusal to
+    // start. The guard is INERT for as long as there is no aere.falcon.key and no address-bound
+    // registry, so on 2800 as it stands today it cannot fire.
+    FalconSealSupport.instance()
+        .verifyLocalKeyBelongsToThisNodeOrAbort(Util.publicKeyToAddress(nodeKey.getPublicKey()));
+
+    // AERE BLOCAJ-REPORNIRE (2026-08-05): activate the late anchor FROM THE CHAIN HEAD STATE, at
+    // startup, and not only when a block is imported.
+    //
+    // WHY, and this is a measured chain death, not a supposition. The full activation rehearsal, on
+    // a seven-node test network, found a CIRCULAR DEADLOCK nobody had been looking for:
+    //   activateLateAnchor() was called ONLY from FalconSealValidationRule, that is only while
+    //   validating an IMPORTED block. After a simultaneous restart of the whole fleet no block is
+    //   imported, because nobody proposes. So lateActivated stays false, attachmentArmed() answers
+    //   false, no seal is attached, no certificate reaches K, and nobody can propose. Seals come
+    //   from Commits, Commits come from proposals, and proposals need seals.
+    //   The node's exact message, verbatim from the run: "refusing to propose ... holds 0 valid
+    //   eligible Falcon seal(s) ... threshold is 3", over "Attachment stays OFF (fail-safe)".
+    //   With K=0 the chain heals itself. With K>0 it NEVER heals.
+    //
+    // A simultaneous restart of the seven is not an exotic scenario: it is a power cut, a scheduled
+    // kernel update, or any procedure that starts the fleet all at once.
+    //
+    // The repair invents nothing and weakens no check: it does here, once, exactly what the import
+    // path already did, reading the same slot 0 of the same contract, out of the chain head state.
+    // activateLateAnchor stays idempotent and fail-closed: on a hash mismatch the registry stays
+    // EMPTY and the path is terminally failed, exactly as before. If the head state cannot be read,
+    // nothing changes and the import path remains the second chance.
+    //
+    // Deliberately placed before the registry guard and before the QBFT machine starts, so that a
+    // refusal here is still a clean refusal to start.
+    if (FalconSealSupport.instance().anchorAddress() != null) {
+      try {
+        final BlockHeader aereCap = blockchain.getChainHeadHeader();
+        protocolContext
+            .getWorldStateArchive()
+            .get(aereCap.getStateRoot(), aereCap.getHash())
+            .ifPresent(
+                ws -> {
+                  final var cont = ws.get(Address.fromHexString(FalconSealSupport.instance().anchorAddress()));
+                  if (cont == null) {
+                    return;
+                  }
+                  final var slot0 = cont.getStorageValue(org.apache.tuweni.units.bigints.UInt256.ZERO);
+                  if (slot0 == null || slot0.isZero()) {
+                    return;
+                  }
+                  final boolean armat =
+                      FalconSealSupport.instance()
+                          .activateLateAnchor(slot0.toBytes().toUnprefixedHexString());
+                  LOG.info(
+                      "AERE PQC: anchor activation at STARTUP from the chain head state {}: {}. "
+                          + "Without it, a simultaneous fleet restart with K>0 deadlocks the chain "
+                          + "for good (measured on a seven-node test network, 2026-08-05).",
+                      aereCap.getNumber(),
+                      armat ? "SUCCEEDED" : "failed, the import path remains the second chance");
+                });
+      } catch (final Exception e) {
+        LOG.warn(
+            "AERE PQC: the anchor activation at startup could not be done ({}); the import path "
+                + "remains the second chance, but after a fleet restart with K>0 that path never "
+                + "opens again.",
+            e.toString());
+      }
+    }
+
+    // AERE REGISTRY-BINDING (2026-08-01): bind the Falcon registry to consensus.
+    //
+    // Deliberately placed immediately after the attachment guard and before BftExecutors, for the
+    // same reason: a chain head exists here, and the network and the QBFT state machine have not
+    // been started, so a refusal is a clean refusal to start.
+    //
+    // Deliberately placed BEFORE the attachment guard would ever let a seal be emitted: a node whose
+    // registry disagrees with its peers must not reach the point of signing or verifying anything.
+    // The two guards answer different questions - "is the activation height sane relative to this
+    // chain" and "is this the registry this chain requires" - and both have to be true.
+    //
+    // AERE REGISTRY-BINDING (2026-08-02): the SCHEDULE comes from the genesis configuration BESU
+    // BOOTED WITH, not from a genesis file re-opened by path from a system property. Re-reading a
+    // file would have reproduced the defect one level up: the enforced binding would again depend
+    // on a local file a node can be pointed at wrongly, and a node reading a stale copy would
+    // enforce a stale schedule, or none, in silence. Read from GenesisConfigOptions there is no
+    // second file: the value enforced comes out of the same object that produced this node's
+    // genesis hash, so a node that disagrees about the schedule already disagrees about the chain.
+    //
+    // MEASURED, and it is the input that decides the hash: the live chain 2800 genesis carries
+    // config.chainId = 2800, so getChainId() is PRESENT and the 0L fallback below is not the value
+    // in play. That had been recorded as unmeasured, and any registry hash pinned into genesis has
+    // to be computed under the same chain id the guard will use.
+    final PqRegistryHash.Schedule pqRegistrySchedule =
+        PqRegistryHash.parseSchedule(
+            aereGenesisConfigNode("pqRegistryHash"), "booted genesis config.pqRegistryHash");
+    FalconSealSupport.instance()
+        .verifyRegistryBindingOrAbort(
+            blockchain.getChainHeadBlockNumber(),
+            genesisConfigOptions
+                .getChainId()
+                .map(java.math.BigInteger::longValue)
+                .orElse(0L),
+            pqRegistrySchedule);
+
+    // AERE SINCRONIZARE (2026-08-02): the anchor is only a defence if it applies to the history this
+    // node ACCEPTS, and not only to the blocks it is offered as proposals. Outside FULL sync the
+    // header import path never instantiates a header validator at all, so both anchor rules would be
+    // skipped for the entire span between checkpoint and pivot. Refuse to start rather than run a
+    // node that believes it is protected and is not.
+    //
+    // Placed with the other two startup guards and for the same reason: a chain head exists here, the
+    // network is not up and the QBFT state machine has not been created, so this is a clean refusal
+    // to start. Inert when aere.pq.anchorBlock is unset, which is chain 2800 as it stands today.
+    // AERE GARDA-PRAG (2026-08-02): read the anchor configuration ONCE, here, and hand the SAME
+    // object to every guard that needs it. Two calls to fromSystemConfiguration would print the
+    // ARMED banner twice and, worse, would give two guards two independent chances to disagree
+    // about what is actually configured on this node.
+    final PqAnchorConfig aereAnchorConfig = PqAnchorConfig.fromSystemConfiguration();
+
+    PqAnchorSyncModeGuard.verifySyncModeOrAbort(
+        syncConfig == null || syncConfig.getSyncMode() == null
+            ? null
+            : syncConfig.getSyncMode().name(),
+        aereAnchorConfig);
+
+    // AERE PERSISTENTA-SIGILII (2026-08-05): THE SECOND HALF of the chain death on a whole-fleet
+    // restart. The first half is repaired above (BLOCAJ-REPORNIRE): the registry now arms at startup
+    // from the chain head state, and all seven nodes reported SUCCEEDED. The chain died anyway, the
+    // refusal only changing shape: "registry address-bound=TRUE ... Heard 0 seal(s)", frozen 150 s
+    // on the first restart and 298 s on the second.
+    //
+    // WHY. Falcon seals over M(head) travel ONLY on the Commit messages of the head block. Those
+    // messages are never repeated after a restart, and they exist nowhere else: the head block
+    // carries in element 6 the certificate over its PARENT, not over itself. So every node started
+    // with zero seals, nobody reached K, nobody could propose, and so nobody sent another Commit.
+    // The same circular deadlock, one level down.
+    //
+    // WHY THIS IS NOT A REGISTRY-TRUSTED-FROM-A-FILE IN NEW CLOTHES, and this is the whole security
+    // argument: the seal is SELF-VERIFYING. Every seal read from the file is cryptographically
+    // verified again against the anchored registry, over an M rebuilt from the head header this very
+    // process has just loaded, exactly as the producer does at selection time. A forged file cannot
+    // inject a seal without forging a Falcon-512 signature; all it can obtain is the empty cache an
+    // absent file already gives. The defect back then was a REGISTRY of keys trusted because it sat
+    // in a file.
+    //
+    // Deliberately here: the registry is already armed by the block above (otherwise no seal could
+    // resolve and the restore would have gone quiet for nothing), the chain head exists, and the
+    // network and the QBFT machine have not started. Inert when the anchor is not armed, so chain
+    // 2800 as it stands today sees nothing.
+    if (aereAnchorConfig.everActive()) {
+      PqSealCache.instance().enablePersistence(dataDirectory, aereAnchorConfig.chainId());
+      try {
+        final BlockHeader aereCapSigilii = blockchain.getChainHeadHeader();
+        final int aereSigiliiRestaurate =
+            PqSealCache.instance()
+                .restoreFromDisk(
+                    aereCapSigilii.getNumber(),
+                    aereCapSigilii.getHash(),
+                    PqSignerRegistry.falconSealSupport());
+        LOG.info(
+            "AERE PERSISTENTA-SIGILII: {} VERIFIED seal(s) restored for chain head {} ({}). The "
+                + "threshold demanded at the next height is K={}. Zero means this node cannot "
+                + "propose until it hears a Commit, which after a fleet restart with K>0 never "
+                + "happens again on its own.",
+            aereSigiliiRestaurate,
+            aereCapSigilii.getNumber(),
+            aereCapSigilii.getHash(),
+            aereAnchorConfig.minSealsAt(aereCapSigilii.getNumber() + 1L));
+      } catch (final Exception e) {
+        LOG.warn(
+            "AERE PERSISTENTA-SIGILII: restoring the chain head seals could not be done ({}); the "
+                + "node starts with an empty cache, exactly as before this repair.",
+            e.toString());
+      }
+    }
+
+    final BftExecutors bftExecutors =
+        BftExecutors.create(metricsSystem, BftExecutors.ConsensusType.QBFT);
+    final QbftBlockCodec blockEncoder = new QbftBlockCodecAdaptor(qbftExtraDataCodec);
+
+    final Address localAddress = Util.publicKeyToAddress(nodeKey.getPublicKey());
+    final BftProtocolSchedule bftProtocolSchedule = (BftProtocolSchedule) protocolSchedule;
+    QbftProtocolSchedule qbftProtocolSchedule =
+        new QbftProtocolScheduleAdaptor(bftProtocolSchedule, protocolContext);
+    final QbftBlockCreatorFactory blockCreatorFactory =
+        new QbftBlockCreatorFactory(
+            transactionPool,
+            protocolContext,
+            bftProtocolSchedule,
+            qbftForksSchedule,
+            miningConfiguration,
+            localAddress,
+            qbftExtraDataCodec,
+            ethProtocolManager.ethContext().getScheduler());
+
+    final ValidatorProvider validatorProvider;
+    if (qbftConfig.getStartBlock().isPresent()) {
+      validatorProvider =
+          protocolContext
+              .getConsensusContext(BftContext.class, qbftConfig.getStartBlock().getAsLong())
+              .getValidatorProvider();
+    } else {
+      validatorProvider =
+          protocolContext.getConsensusContext(BftContext.class).getValidatorProvider();
+    }
+
+    // AERE GARDA-PRAG (2026-08-02): refuse to start on a seal threshold that STOPS the chain.
+    //
+    // Measured before this line was written: nothing anywhere refused a threshold value. Searched
+    // the whole fork tree for any occurrence of minSeals near quorum, throw, refuse, abort or
+    // Illegal, and there were ZERO. PqAnchorConfig rejects a negative K and a step scheduled below
+    // the activation height, and nothing else; the only other check, PqAnchorProducer's
+    // warnIfActivationHeightCanRefuse, writes one LOG.error and returns. So a value at or above the
+    // QBFT quorum was a configuration a node accepted in silence and then halted on.
+    //
+    // Placed here rather than beside the other three startup guards because this is the FIRST point
+    // at which the validator set is resolved, and the bound is a function of its size. It is still
+    // before the network exists (ValidatorPeers is built below) and before the QBFT state machine is
+    // created, so a refusal here is a clean refusal to start rather than a mid-flight halt.
+    PqAnchorThresholdGuard.verifyThresholdAgainstQuorumOrAbort(
+        aereAnchorConfig, validatorProvider.getValidatorsAtHead().size());
+    final QbftValidatorProvider qbftValidatorProvider =
+        new QbftValidatorProviderAdaptor(validatorProvider);
+
+    final QbftBlockInterface qbftBlockInterface = new QbftBlockInterfaceAdaptor(bftBlockInterface);
+
+    final ProposerSelector proposerSelector =
+        new BftProposerSelector(blockchain, bftBlockInterface, true, validatorProvider);
+
+    // NOTE: peers should not be used for accessing the network as it does not enforce the
+    // "only send once" filter applied by the UniqueMessageMulticaster.
+    peers = new ValidatorPeers(validatorProvider, Istanbul100SubProtocol.NAME);
+
+    final UniqueMessageMulticaster uniqueMessageMulticaster =
+        new UniqueMessageMulticaster(peers, qbftConfig.getGossipedHistoryLimit());
+
+    final QbftGossiperImpl gossiper = new QbftGossiperImpl(uniqueMessageMulticaster, blockEncoder);
+
+    final QbftFinalState finalState =
+        new QbftFinalStateImpl(
+            validatorProvider,
+            nodeKey,
+            Util.publicKeyToAddress(nodeKey.getPublicKey()),
+            proposerSelector,
+            uniqueMessageMulticaster,
+            new RoundTimer(
+                bftEventQueue,
+                new BftRoundExpiryTimeCalculator(
+                    Duration.ofSeconds(qbftConfig.getRequestTimeoutSeconds())),
+                bftExecutors),
+            new BlockTimer(bftEventQueue, qbftForksSchedule, bftExecutors, clock),
+            new QbftBlockCreatorFactoryAdaptor(blockCreatorFactory, qbftExtraDataCodec),
+            clock);
+
+    final MessageValidatorFactory messageValidatorFactory =
+        new MessageValidatorFactory(
+            proposerSelector, qbftProtocolSchedule, qbftValidatorProvider, qbftBlockInterface);
+
+    final Subscribers<QbftMinedBlockObserver> minedBlockObservers = Subscribers.create();
+    minedBlockObservers.subscribe(
+        qbftBlock -> ethProtocolManager.blockMined(AdaptorUtil.toBesuBlock(qbftBlock)));
+    minedBlockObservers.subscribe(
+        qbftBlock ->
+            blockLogger(transactionPool, localAddress)
+                .blockMined(AdaptorUtil.toBesuBlock(qbftBlock)));
+
+    final EthSynchronizerUpdater synchronizerUpdater =
+        new EthSynchronizerUpdater(ethProtocolManager.ethContext().getEthPeers());
+    final FutureMessageBuffer<QbftMessage> futureMessageBuffer =
+        new FutureMessageBuffer<>(
+            qbftConfig.getFutureMessagesMaxDistance(),
+            qbftConfig.getFutureMessagesLimit(),
+            blockchain.getChainHeadBlockNumber(),
+            new FutureMessageSynchronizerHandler(synchronizerUpdater));
+    final MessageTracker duplicateMessageTracker =
+        new MessageTracker(qbftConfig.getDuplicateMessageLimit());
+
+    final MessageFactory messageFactory = new MessageFactory(nodeKey, blockEncoder);
+
+    QbftRoundFactory qbftRoundFactory =
+        new QbftRoundFactory(
+            finalState,
+            qbftBlockInterface,
+            qbftProtocolSchedule,
+            minedBlockObservers,
+            messageValidatorFactory,
+            messageFactory);
+    QbftBlockHeightManagerFactory qbftBlockHeightManagerFactory =
+        new QbftBlockHeightManagerFactory(
+            finalState,
+            qbftRoundFactory,
+            messageValidatorFactory,
+            messageFactory,
+            qbftValidatorProvider,
+            new QbftValidatorModeTransitionLoggerAdaptor(
+                new ValidatorModeTransitionLogger(qbftForksSchedule)));
+
+    qbftBlockHeightManagerFactory.isEarlyRoundChangeEnabled(isEarlyRoundChangeEnabled);
+
+    final QbftEventHandler qbftController =
+        new QbftController(
+            new QbftBlockchainAdaptor(blockchain),
+            finalState,
+            qbftBlockHeightManagerFactory,
+            gossiper,
+            duplicateMessageTracker,
+            futureMessageBuffer,
+            blockEncoder);
+    final BftEventHandler bftEventHandler = new BftEventHandlerAdaptor(qbftController);
+
+    final EventMultiplexer eventMultiplexer = new EventMultiplexer(bftEventHandler);
+    final BftProcessor bftProcessor = new BftProcessor(bftEventQueue, eventMultiplexer);
+
+    final MiningCoordinator miningCoordinator =
+        new BftMiningCoordinator(
+            bftExecutors,
+            bftEventHandler,
+            bftProcessor,
+            blockCreatorFactory,
+            blockchain,
+            bftEventQueue,
+            syncState);
+
+    // Update the next block period in seconds according to the transition schedule
+    protocolContext
+        .getBlockchain()
+        .observeBlockAdded(
+            o -> {
+              miningConfiguration.setBlockPeriodSeconds(
+                  qbftForksSchedule
+                      .getFork(o.getHeader().getNumber() + 1, o.getHeader().getTimestamp())
+                      .getValue()
+                      .getBlockPeriodSeconds());
+              miningConfiguration.setEmptyBlockPeriodSeconds(
+                  qbftForksSchedule
+                      .getFork(o.getHeader().getNumber() + 1, o.getHeader().getTimestamp())
+                      .getValue()
+                      .getEmptyBlockPeriodSeconds());
+            });
+
+    return miningCoordinator;
+  }
+
+  @Override
+  protected PluginServiceFactory createAdditionalPluginServices(
+      final Blockchain blockchain, final ProtocolContext protocolContext) {
+    final ValidatorProvider validatorProvider =
+        protocolContext.getConsensusContext(BftContext.class).getValidatorProvider();
+    return new BftQueryPluginServiceFactory(
+        blockchain, qbftExtraDataCodec, validatorProvider, nodeKey, "qbft");
+  }
+
+  @Override
+  protected ProtocolSchedule createProtocolSchedule() {
+    return QbftProtocolScheduleBuilder.create(
+        genesisConfigOptions,
+        qbftForksSchedule,
+        isRevertReasonEnabled,
+        qbftExtraDataCodec,
+        evmConfiguration,
+        miningConfiguration,
+        badBlockManager,
+        isParallelTxProcessingEnabled,
+        balConfiguration,
+        metricsSystem);
+  }
+
+  @Override
+  protected void validateContext(final ProtocolContext context) {
+    final BlockHeader genesisBlockHeader = context.getBlockchain().getGenesisBlock().getHeader();
+
+    if (usingValidatorContractModeButSignersExistIn(genesisBlockHeader)) {
+      LOG.warn(
+          "Using validator contract mode but genesis block contains signers - the genesis block signers will not be used.");
+    }
+
+    if (usingValidatorBlockHeaderModeButNoSignersIn(genesisBlockHeader)) {
+      LOG.warn("Genesis block contains no signers - chain will not progress.");
+    }
+  }
+
+  private boolean usingValidatorContractModeButSignersExistIn(
+      final BlockHeader genesisBlockHeader) {
+    return isValidatorContractMode() && signersExistIn(genesisBlockHeader);
+  }
+
+  private boolean usingValidatorBlockHeaderModeButNoSignersIn(
+      final BlockHeader genesisBlockHeader) {
+    return !isValidatorContractMode() && !signersExistIn(genesisBlockHeader);
+  }
+
+  private boolean isValidatorContractMode() {
+    return genesisConfigOptions.getQbftConfigOptions().isValidatorContractMode();
+  }
+
+  private boolean signersExistIn(final BlockHeader genesisBlockHeader) {
+    return !bftBlockInterface.validatorsInBlock(genesisBlockHeader).isEmpty();
+  }
+
+  @Override
+  protected BftContext createConsensusContext(
+      final Blockchain blockchain,
+      final WorldStateArchive worldStateArchive,
+      final ProtocolSchedule protocolSchedule) {
+    final long startBlock =
+        qbftConfig.getStartBlock().isPresent() ? qbftConfig.getStartBlock().getAsLong() : 0;
+    final EpochManager epochManager = new EpochManager(qbftConfig.getEpochLength(), startBlock);
+
+    final BftValidatorOverrides validatorOverrides =
+        convertBftForks(genesisConfigOptions.getTransitions().getQbftForks());
+    final BlockValidatorProvider blockValidatorProvider =
+        BlockValidatorProvider.forkingValidatorProvider(
+            blockchain, epochManager, bftBlockInterface, validatorOverrides);
+
+    transactionValidatorProvider =
+        new TransactionValidatorProvider(
+            blockchain, new ValidatorContractController(transactionSimulator), qbftForksSchedule);
+
+    final ValidatorProvider validatorProvider =
+        new ForkingValidatorProvider(
+            blockchain, qbftForksSchedule, blockValidatorProvider, transactionValidatorProvider);
+
+    return new BftContext(validatorProvider, epochManager, bftBlockInterface);
+  }
+
+  private BftValidatorOverrides convertBftForks(final List<QbftFork> bftForks) {
+    final Map<Long, List<Address>> result = new HashMap<>();
+
+    for (final BftFork fork : bftForks) {
+      fork.getValidators()
+          .ifPresent(
+              validators ->
+                  result.put(
+                      fork.getForkBlock(),
+                      validators.stream()
+                          .map(Address::fromHexString)
+                          .collect(Collectors.toList())));
+    }
+
+    return new BftValidatorOverrides(result);
+  }
+
+  /**
+   * AERE REGISTRY-BINDING: read a genesis {@code config.*} value that Besu itself does not model,
+   * out of the genesis configuration THIS NODE BOOTED WITH.
+   *
+   * <p>Besu's {@code GenesisConfigOptions.asMap()} cannot be used for this: it is an allow-list of
+   * the keys Besu knows about, so a key of ours is simply absent from it and the guard would read
+   * "no schedule" on a genesis that plainly carries one. That failure would be silent and would
+   * disarm the binding on exactly the fleet that had configured it, which is worse than not having
+   * written it.
+   *
+   * <p>MEASURED, and it is why the lookup is done twice: Besu normalises every genesis config key
+   * to lower case in {@code GenesisReader} via {@code JsonUtil.normalizeKeys}, so {@code
+   * pqRegistryHash} as written by an operator arrives here as {@code pqregistryhash}. Looking up
+   * only the camel-case spelling would find nothing on a real genesis file. Both spellings are
+   * tried so the guard cannot be switched off by a rebase that changes the normalisation.
+   *
+   * <p>Returns null when the key is absent, which {@code PqRegistryHash.parseSchedule} turns into
+   * the empty schedule, i.e. nothing is enforced and the existing chain is untouched.
+   */
+  private com.fasterxml.jackson.databind.JsonNode aereGenesisConfigNode(final String key) {
+    if (!(genesisConfigOptions instanceof JsonGenesisConfigOptions)) {
+      LOG.warn(
+          "AERE PQC REGISTRY-BINDING: the genesis configuration is a {}, not the JSON-backed "
+              + "implementation, so config.{} cannot be read and the Falcon registry binding is "
+              + "NOT ENFORCED on this node. A binding everybody believes is on and is not is worse "
+              + "than no binding.",
+          genesisConfigOptions.getClass().getName(),
+          key);
+      return null;
+    }
+    final JsonGenesisConfigOptions json = (JsonGenesisConfigOptions) genesisConfigOptions;
+    final com.fasterxml.jackson.databind.JsonNode exact = json.aereRawConfigValue(key);
+    return exact != null
+        ? exact
+        : json.aereRawConfigValue(key.toLowerCase(java.util.Locale.ROOT));
+  }
+
+  private static MinedBlockObserver blockLogger(
+      final TransactionPool transactionPool, final Address localAddress) {
+    return block ->
+        LOG.info(
+            String.format(
+                "%s %s #%,d / %d tx / %d pending / %,d (%01.1f%%) gas / (%s)",
+                block.getHeader().getCoinbase().equals(localAddress) ? "Produced" : "Imported",
+                block.getBody().getTransactions().isEmpty() ? "empty block" : "block",
+                block.getHeader().getNumber(),
+                block.getBody().getTransactions().size(),
+                transactionPool.count(),
+                block.getHeader().getGasUsed(),
+                (block.getHeader().getGasUsed() * 100.0) / block.getHeader().getGasLimit(),
+                block.getHash().getBytes().toHexString()));
+  }
+}
