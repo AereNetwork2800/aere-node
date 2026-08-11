@@ -252,4 +252,11 @@ this repository and are documented with the network's node operator material.
 
 ## License
 
-Apache 2.0, matching upstream Hyperledger Besu. See `LICENSE`.
+Apache 2.0, matching upstream Hyperledger Besu. See `LICENSE` and `NOTICE`.
+
+Until 2026-08-11 the `LICENSE` file in this repository carried the MIT licence, while every source
+file header, and this section, said Apache 2.0. The file was wrong and has been replaced with the
+Apache 2.0 text as published by the Apache Software Foundation. Nothing about the terms these files
+were offered under changed: the headers governed then and govern now. It is recorded here rather
+than corrected silently, because a licence is the one thing in a repository that a reader has to be
+able to trust without checking.

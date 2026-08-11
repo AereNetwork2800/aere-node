@@ -1,0 +1,21 @@
+AERE Network node
+Copyright contributors to the AERE Network
+
+This product includes software developed by
+Hyperledger Besu (https://github.com/hyperledger/besu),
+Copyright contributors to Hyperledger Besu,
+licensed under the Apache License, Version 2.0.
+
+The files in this repository are additions to, and modifications of, Hyperledger
+Besu. They are published under the same licence as the code they derive from.
+Several files remain in Besu's own Java packages (for example
+org.hyperledger.besu.evm.precompile) because that is where they must live to be
+loaded by the client; this does not make them the work of the Besu project, and
+it does not make them anything other than a derivative work of it.
+
+The patches under patches/ are diffs against Hyperledger Besu and are meaningless
+without it. Obtain Besu from upstream; these files do not replace it.
+
+Every source file in this repository carries an SPDX-License-Identifier header.
+Where a file header and this NOTICE ever disagree, the file header governs, and
+the disagreement is a defect to be reported.
