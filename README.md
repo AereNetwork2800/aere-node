@@ -145,7 +145,7 @@ above; the module this patch actually touches is `:evm`, and that is what was co
 `:datatypes:spotlessJavaCheck` both exit 1 on our files. The violations are entirely cosmetic and
 fall into three groups: Javadoc rewrapped at a different column, the seven `AERE_*` address constants
 in `Address.java` exceeding the 100-column limit on one line, and Besu's license-header rule wanting
-`Copyright contributors to Besu` where our files say `Copyright contributors to the AERE Network`.
+`Copyright contributors to Besu` where our files say `Copyright contributors to the Aere Network`.
 
 Nothing there changes behaviour, and `:evm:compileJava` passes as reported above. We have not
 reformatted, for two reasons. Running `spotlessApply` would rewrite our copyright attribution to

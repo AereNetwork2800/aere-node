@@ -12,6 +12,20 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*
+ * Modifications Copyright 2026 Aere Network.
+ *
+ * This file was changed by Aere Network: populateForFutureEIPs was repointed
+ * from populateForCancun to populateForOsaka, and five post-quantum precompiles
+ * were registered in it (0x0ae1 through 0x0ae5). Nothing upstream was removed.
+ *
+ * The unmodified original is Hyperledger Besu commit
+ * d2032017bb3b8cb215a97303980a1e4a643f7180. The upstream copyright header above is
+ * left exactly as it was found.
+ *
+ * This notice is required by Apache License 2.0 section 4(b).
+ */
 package org.hyperledger.besu.evm.precompile;
 
 import static org.hyperledger.besu.datatypes.Address.P256_VERIFY;
@@ -230,7 +244,7 @@ public interface MainnetPrecompiledContracts {
     // Activated on a running chain via genesis config "futureEipsTime"; no re-genesis needed.
     populateForOsaka(registry, gasCalculator);
 
-    // Native post-quantum precompiles (audited Bouncy Castle BCPQC verifiers).
+    // Native post-quantum precompiles (Bouncy Castle BCPQC verifiers).
     registry.put(Address.AERE_FALCON512, new Falcon512PrecompiledContract(gasCalculator));
     registry.put(Address.AERE_FALCON1024, new Falcon1024PrecompiledContract(gasCalculator));
     registry.put(Address.AERE_MLDSA44, new MLDSA44PrecompiledContract(gasCalculator));

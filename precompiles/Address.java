@@ -12,6 +12,21 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*
+ * Modifications Copyright 2026 Aere Network.
+ *
+ * This file was changed by Aere Network: five post-quantum precompile address
+ * constants were added (AERE_FALCON512, AERE_FALCON1024, AERE_MLDSA44,
+ * AERE_SLHDSA128S, AERE_SHAKE256, at 0x0ae1 through 0x0ae5). Nothing upstream
+ * was removed or rewritten.
+ *
+ * The unmodified original is Hyperledger Besu commit
+ * d2032017bb3b8cb215a97303980a1e4a643f7180. The upstream copyright header above is
+ * left exactly as it was found.
+ *
+ * This notice is required by Apache License 2.0 section 4(b).
+ */
 package org.hyperledger.besu.datatypes;
 
 import static com.google.common.base.Preconditions.checkArgument;
