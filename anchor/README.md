@@ -67,6 +67,12 @@ now pinned: change one byte of it and the digest no longer matches, and the head
 - tests — including the negative controls. A test that cannot fail is not a test, and several of
   these exist specifically to prove the guards can fail.
 
+The same code is also delivered as `../patches/0003-aere-pq-anchor.patch`, generated against
+that commit. Applying the patch produces files byte-identical to the ones in this directory, which
+was checked rather than assumed: 75 files compared, 0 differences. Use the patch to build; read the
+files here to review. Whole files are convenient to read and dangerous to apply, and `BASE.txt`
+explains why.
+
 `BASE.txt` names the upstream commit. Applying these files to any other tree overwrites whatever
 upstream added since, silently. That is stated there in more detail because it is a real hazard.
 

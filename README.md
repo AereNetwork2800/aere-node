@@ -78,10 +78,18 @@ Both patches target upstream commit `d2032017bb3b8cb215a97303980a1e4a643f7180`, 
 |---|---|---|
 | `patches/0001-aere-pqc-precompiles-mainnet.patch` | `0x0AE1` to `0x0AE5`, the five live on mainnet | pristine upstream `d2032017` |
 | `patches/0002-aere-pqc-precompiles-testnet.patch` | `0x0AE6` and `0x0AE7`, testnet only | the tree after 0001 |
+| `patches/0003-aere-pq-anchor.patch` | the post-quantum certificate anchor for QBFT | pristine upstream `d2032017` |
 
-Between them they touch eight files: two upstream files modified (`Address.java` for the address
+Patch 0003 is a different kind of thing from the first two and is described in `anchor/README.md`.
+It changes twenty upstream files and adds fifty-five, and it changes one build file by one line.
+Verified 2026-08-11 on a pristine `d2032017` checkout: `git apply --check` and `git apply` both
+returned 0, the resulting files are byte-identical to the sources in `anchor/`, and
+`:consensus:common:test` plus `:consensus:qbft:test` returned 605 tests with 0 failures, the same
+count class by class as the same tree without it.
+
+Patches 0001 and 0002 between them touch eight files: two upstream files modified (`Address.java` for the address
 constants, `MainnetPrecompiledContracts.java` for the registry wiring) and six new precompile
-classes plus one shared Falcon helper. **No build file changes are required.** Bouncy Castle
+classes plus one shared Falcon helper. **Those two require no build file changes.** Bouncy Castle
 `bcprov-jdk18on` 1.83 is already on the `evm` module's compile classpath as an `api` dependency of
 `crypto:algorithms`, and `jakarta.validation-api` is a global subproject dependency.
 
