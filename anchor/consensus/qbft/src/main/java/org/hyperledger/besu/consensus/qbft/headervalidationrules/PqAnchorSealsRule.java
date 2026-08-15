@@ -20,6 +20,7 @@ import org.hyperledger.besu.consensus.common.bft.FalconSeal;
 import org.hyperledger.besu.consensus.common.bft.FalconSealSupport;
 import org.hyperledger.besu.consensus.common.bft.PqAnchor;
 import org.hyperledger.besu.consensus.common.bft.PqAnchorConfig;
+import org.hyperledger.besu.consensus.common.bft.PqAnchorLapse;
 import org.hyperledger.besu.consensus.common.bft.PqSignerRegistry;
 import org.hyperledger.besu.consensus.qbft.QbftExtraDataCodec;
 import org.hyperledger.besu.datatypes.Address;
@@ -30,6 +31,7 @@ import org.hyperledger.besu.ethereum.mainnet.AttachedBlockHeaderValidationRule;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
+import java.util.OptionalInt;
 import java.util.Set;
 
 import org.apache.tuweni.bytes.Bytes32;
@@ -125,6 +127,15 @@ public class PqAnchorSealsRule implements AttachedBlockHeaderValidationRule {
       return true;
     }
 
+    // SECOND GATE, and the SAME method R1 asks, for the same reason both rules share
+    // anchorAppliesAt: if the two rules each decided this boundary their own way, a header accepted
+    // by one and refused by the other would be a chain break. Inside a named window the threshold
+    // was not in force when the header was written and the indices were written in arrival order,
+    // so neither can be required of it now.
+    if (PqAnchorLapse.isDisarmed(number)) {
+      return acceptAsWrittenInsideLapse(header, number);
+    }
+
     try {
       if (parent == null) {
         LOG.warn(
@@ -162,7 +173,26 @@ public class PqAnchorSealsRule implements AttachedBlockHeaderValidationRule {
       final BftExtraData extraData = extraDataCodec.decodeRaw(header.getExtraData());
       final List<FalconSeal> certificate = List.copyOf(extraData.getFalconSeals());
       final int k = certificate.size();
-      final int required = config.minSealsAt(number);
+
+      // THE THRESHOLD THIS HEIGHT WAS ACTUALLY JUDGED BY. Normally the configured schedule. Inside
+      // a named historical range it is the LOWER of the schedule and the emergency ceiling that was
+      // in force when these headers were written, which is the same lever the fleet itself used at
+      // the time, replayed from a fixed range instead of from a runtime option. Asking a header for
+      // more than was asked of the proposer that wrote it refuses history that no node can
+      // reproduce; asking for the ceiling rather than for nothing keeps the strongest claim the
+      // range supports, and the ceiling is a measured floor, never zero. See PqAnchorLapse.
+      int required = config.minSealsAt(number);
+      final OptionalInt inForce = PqAnchorLapse.historicMinSeals(number);
+      if (inForce.isPresent() && inForce.getAsInt() < required) {
+        LOG.debug(
+            "AERE PQ ANCHOR (R2): block {} sits in the historical range {}, so the threshold "
+                + "applied is the {} that was in force then, not the {} the schedule asks for.",
+            number,
+            PqAnchorLapse.windowCovering(number).orElse(null),
+            inForce.getAsInt(),
+            required);
+        required = inForce.getAsInt();
+      }
 
       if (k < required) {
         LOG.warn(
@@ -279,6 +309,50 @@ public class PqAnchorSealsRule implements AttachedBlockHeaderValidationRule {
     } catch (final Exception e) {
       LOG.warn(
           "AERE PQ ANCHOR (R2): block {} REJECTED - the certificate could not be checked: {}",
+          number,
+          e.toString());
+      return false;
+    }
+  }
+
+  /**
+   * Accept a header from a named unenforced window as it was written, after the one check that is
+   * not relaxed at any height.
+   *
+   * <p>The threshold is not applied here and neither is sortedness, because neither was applied
+   * when these headers were written; applying them now would refuse history the whole network
+   * holds. Distinctness IS applied, for the reason set out in {@link PqAnchor#hasAcceptableIndices}
+   * and in {@link PqAnchorLapse}: it is the part that is load bearing against an attacker rather
+   * than against ambiguity, and it is measured true on every header of the window.
+   *
+   * @param header the header being judged
+   * @param number its height
+   * @return true iff the carried certificate decodes and its indices are distinct and non-negative
+   */
+  private boolean acceptAsWrittenInsideLapse(final BlockHeader header, final long number) {
+    try {
+      final BftExtraData extraData = extraDataCodec.decodeRaw(header.getExtraData());
+      final List<FalconSeal> certificate = List.copyOf(extraData.getFalconSeals());
+      if (!PqAnchor.hasDistinctNonNegativeIndices(certificate)) {
+        LOG.warn(
+            "AERE PQ ANCHOR (R2): block {} REJECTED - it falls inside the historical range {} in "
+                + "which the anchor rules were not in force, but its certificate repeats a "
+                + "validator index or carries a negative one, which no header of that range does.",
+            number,
+            PqAnchorLapse.windowCovering(number).orElse(null));
+        return false;
+      }
+      LOG.debug(
+          "AERE PQ ANCHOR (R2): block {} accepted as written with {} seal(s); it falls inside the "
+              + "historical range {} in which neither the threshold nor the ordering was in force.",
+          number,
+          certificate.size(),
+          PqAnchorLapse.windowCovering(number).orElse(null));
+      return true;
+    } catch (final Exception e) {
+      LOG.warn(
+          "AERE PQ ANCHOR (R2): block {} REJECTED - it falls inside a historical unenforced range "
+              + "but its extraData could not be decoded: {}",
           number,
           e.toString());
       return false;

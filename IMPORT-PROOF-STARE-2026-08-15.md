@@ -101,3 +101,42 @@ istorice de ancorare dezarmata**, numite cu margini exacte, in care regulile de 
 antetul asa cum e, exact ca ferestrele de exceptie ale pragului de taxa pe care al doilea client le
 poarta deja. Reparatia e in lucru; pana e dovedita prin import dincolo de fereastra, aceasta
 sectiune spune limita in loc sa o ascunda.
+
+
+## DOVADA COMPLETA: nodul din pachete a ajuns la varf, 16 august
+
+**Un nod construit numai din pachetele publice a importat lantul 2800 de la blocul 0 pana la
+varful viu, si acum il urmareste.** Ultima inaltime atinsa in aceasta rulare: **14.088.211**, si nodul raporta ca nu mai sincronizeaza, adica prinsese varful. **Zero respingeri de ancora, zero esecuri de import, zero nepotriviri de
+stare.** A trecut de fereastra dezarmata, de inaltimea consensului blocant complet, si a prins
+varful.
+
+Ca sa ajunga acolo au trebuit doua lucruri, si al doilea nu era in ipoteza initiala.
+
+**Intai, fereastra in care ancorarea a fost dezarmata**, descrisa mai sus: 36 de inaltimi de
+ancora, 13.267.824 pana la 13.268.944, in care blocurile poarta certificat atasat dar nu poarta
+digest, si in care indicii semnatarilor nu cresc strict. Rezolvata cu o lista de ferestre
+istorice numite, cu margini fixe in cod, dupa modelul ferestrelor de exceptie ale pragului de
+taxa: inauntru antetul se accepta asa cum e, in afara nu se schimba absolut nimic.
+
+**Apoi, recuperarea de dupa incident**, gasita masurand, nu ghicind. Dupa rearmarea de urgenta
+flota a mers o vreme cu pragul de sigilii coborat, deci propunatorii au scris legitim certificate
+mai scurte. Intinderea ei s-a masurat citind **25.252 de inaltimi de ancora una cate una**, fara
+cautare binara, fiindca proprietatea nu e monotona: doar ~15 la suta din inaltimi sunt atinse si
+cea mai mare distanta intre doua atinse e de 44 de inaltimi, deci o cautare binara ar fi dat un
+raspuns care arata exact ca unul bun. Rezultatul: **13.268.976 pana la 13.890.544**, 19.425 de
+inaltimi, cu praguri masurate de 1 sau 2, niciodata 0.
+
+**Relaxarea celei de-a doua ferestre atinge NUMAI numarul de sigilii.** Legarea digestului si
+ordonarea indicilor raman impuse, si fiecare sigiliu e in continuare verificat. Alternativa
+lenesa, largirea ferestrei dezarmate ca sa le acopere pe amandoua, ar fi aruncat legarea
+certificatului pe 19.425 de inaltimi de ancora. Aceea ar fi fost o reparatie care sterge exact
+proprietatea pentru care exista ancora.
+
+**Controlul negativ, in patru directii, fiindca o exceptie poate gresi in ambele sensuri:**
+predicatul de fereastra fortat mereu fals inroseste 10 probe (ce e inauntru nu mai e acceptat);
+fortat mereu adevarat inroseste 39, dintre care 22 sunt probe de strictete care existau dinainte,
+adica se vede negru pe alb exceptia inghitind lantul; pragul istoric golit inroseste 7; pragul
+istoric fixat la 1 inroseste 8. Repus, totul verde: **641 de probe, 0 esecuri**, numarate din XML.
+
+Peticul publicat poarta amandoua ferestrele si a fost verificat pe un checkout pristin al
+amontelui, singur si in serie, iar arborele rezultat compileaza.

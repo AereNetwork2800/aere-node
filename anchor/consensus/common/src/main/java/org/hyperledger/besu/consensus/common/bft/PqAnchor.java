@@ -249,11 +249,17 @@ public final class PqAnchor {
    * [13,266,800, 13,269,400] straight off the public endpoint: 82 anchor headers, 46 sorted, 36 not,
    * none without a certificate. The 36 are CONTIGUOUS at the 32-block anchor spacing and nothing
    * outside the window is affected, so the range below is the measured extent, not a guess.
+   *
+   * <p>DERIVED, not written a second time. The bounds themselves live in {@link PqAnchorLapse},
+   * which is the one place a historical window is named, because the SAME interruption that left
+   * these certificates unsorted also left their headers without an anchor digest, and a value that
+   * appears in two places diverges. This constant is kept because it is the name this class has
+   * always used for the first bound.
    */
-  public static final long UNORDERED_WINDOW_FIRST = 13_267_824L;
+  public static final long UNORDERED_WINDOW_FIRST = PqAnchorLapse.windows().get(0).firstBlock();
 
   /** Last anchor height of that window. Its neighbours 13,267,792 and 13,268,976 are both sorted. */
-  public static final long UNORDERED_WINDOW_LAST = 13_268_944L;
+  public static final long UNORDERED_WINDOW_LAST = PqAnchorLapse.windows().get(0).lastBlock();
 
   /**
    * Whether the certificate's indices are non-negative and pairwise DISTINCT, in any order.
@@ -315,9 +321,7 @@ public final class PqAnchor {
     if (hasStrictlyIncreasingIndices(certificate)) {
       return true;
     }
-    final boolean inHistoricalWindow =
-        blockNumber >= UNORDERED_WINDOW_FIRST && blockNumber <= UNORDERED_WINDOW_LAST;
-    return inHistoricalWindow && hasDistinctNonNegativeIndices(certificate);
+    return PqAnchorLapse.isDisarmed(blockNumber) && hasDistinctNonNegativeIndices(certificate);
   }
 
   /**

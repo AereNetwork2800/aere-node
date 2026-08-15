@@ -19,6 +19,7 @@ import org.hyperledger.besu.consensus.common.bft.BftExtraDataCodec;
 import org.hyperledger.besu.consensus.common.bft.FalconSeal;
 import org.hyperledger.besu.consensus.common.bft.PqAnchor;
 import org.hyperledger.besu.consensus.common.bft.PqAnchorConfig;
+import org.hyperledger.besu.consensus.common.bft.PqAnchorLapse;
 import org.hyperledger.besu.consensus.qbft.QbftExtraDataCodec;
 import org.hyperledger.besu.ethereum.core.BlockHeader;
 import org.hyperledger.besu.ethereum.mainnet.DetachedBlockHeaderValidationRule;
@@ -128,6 +129,16 @@ public class PqAnchorDigestRule implements DetachedBlockHeaderValidationRule {
       return true;
     }
 
+    // SECOND GATE: the named historical windows in which these rules were not in force. Inside one
+    // of them vanityData carries the client's version string rather than a digest, so there is no
+    // digest to match and no recomputation can produce one; refusing would stop this node forever
+    // at a height the whole network holds. See PqAnchorLapse for what happened, how the bounds were
+    // measured, and why an exception written anywhere other than validation moves the error instead
+    // of ending it.
+    if (PqAnchorLapse.isDisarmed(number)) {
+      return acceptAsWrittenInsideLapse(header, number);
+    }
+
     try {
       final BftExtraData extraData = extraDataCodec.decodeRaw(header.getExtraData());
 
@@ -187,6 +198,53 @@ public class PqAnchorDigestRule implements DetachedBlockHeaderValidationRule {
       // header good.
       LOG.warn(
           "AERE PQ ANCHOR (R1): block {} REJECTED - the anchor digest could not be computed: {}",
+          number,
+          e.toString());
+      return false;
+    }
+  }
+
+  /**
+   * Accept a header from a named unenforced window as it was written, after the one check that is
+   * not relaxed at any height.
+   *
+   * <p>Distinctness is kept and the difference is the whole reason this is not a bare {@code return
+   * true}: sortedness fixes ONE accepted order for a given set, while distinctness is what makes
+   * "repeat one seal to inflate the count" unrepresentable in the grammar of the format. Every
+   * header of the measured window has distinct, non-negative indices, so this admits exactly the
+   * history that exists and nothing weaker.
+   *
+   * <p>Decoding must still succeed. A header this rule cannot parse has not been shown to be one of
+   * the headers the window is about, so it is refused here as everywhere else in this file.
+   *
+   * @param header the header being judged
+   * @param number its height
+   * @return true iff the carried certificate decodes and its indices are distinct and non-negative
+   */
+  private boolean acceptAsWrittenInsideLapse(final BlockHeader header, final long number) {
+    try {
+      final BftExtraData extraData = extraDataCodec.decodeRaw(header.getExtraData());
+      final List<FalconSeal> certificate = List.copyOf(extraData.getFalconSeals());
+      if (!PqAnchor.hasDistinctNonNegativeIndices(certificate)) {
+        LOG.warn(
+            "AERE PQ ANCHOR (R1): block {} REJECTED - it falls inside the historical range {} in "
+                + "which the anchor rules were not in force, but its certificate repeats a "
+                + "validator index or carries a negative one. That is not a shape any header of "
+                + "that range has, and it is the one property the exception does not relax.",
+            number,
+            PqAnchorLapse.windowCovering(number).orElse(null));
+        return false;
+      }
+      LOG.debug(
+          "AERE PQ ANCHOR (R1): block {} accepted as written; it falls inside the historical range "
+              + "{} in which the anchor rules were not in force, so it carries no digest to bind.",
+          number,
+          PqAnchorLapse.windowCovering(number).orElse(null));
+      return true;
+    } catch (final Exception e) {
+      LOG.warn(
+          "AERE PQ ANCHOR (R1): block {} REJECTED - it falls inside a historical unenforced range "
+              + "but its extraData could not be decoded: {}",
           number,
           e.toString());
       return false;
