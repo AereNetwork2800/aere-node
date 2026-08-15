@@ -21,18 +21,17 @@ in timpul zilei lui H. Ce s-a dovedit, masurat, si unde s-a oprit, scris cinstit
   "certificate carries index 0, which the registry does not bind to any validator address".
 - **Dar registrul pe care nodul insusi l-a legat (manifest-13014000.json) CONTINE cheia 0**
   (campuri "0".."6", 7 chei, bindHeight 13014000, hash canonic 0xa96ac96d... care e chiar
-  hash-ul cerut de lant). Si productia (imaginea `ancora-garda-20260807`) valideaza acest bloc
+  hash-ul cerut de lant). Si productia (binarul de productie) valideaza acest bloc
   perfect, de doua luni.
 - Deci binarul PUBLIC leaga registrul intr-un fel si il CITESTE in regula de sigilii in alt fel:
-  legarea vede cheia 0, regula spune ca indexul 0 e nelegat. Exact clasa D-150: doua drumuri
-  peste acelasi registru care nu sunt de acord. **Peticul 0003 public difera de sursa de
+  legarea vede cheia 0, regula spune ca indexul 0 e nelegat. Aceeasi clasa de defect: doua implementari ale aceleiasi idei care diverg. **Peticul 0003 public difera de sursa de
   productie in maparea index -> adresa la validare.**
 
 ## CE INSEAMNA
 Aceasta e o piesa de dovada, nu o rusine: pachetul public inca NU reproduce validarea ancorei
 bit cu bit fata de productie, si o stim fiindca am incercat pe bune, nu fiindca am presupus.
 Sute de teste unitare verzi nu au prins-o; un import de la geneza a prins-o intr-o seara, a
-doua oara cand aceeasi metoda ne salveaza (prima: D-150). Reparatia (alinierea maparii index din
+doua oara cand aceeasi metoda ne salveaza (prima data: binarul care ingheta nodul, gasit tot prin import real). Reparatia (alinierea maparii index din
 peticul 0003 cu sursa de productie) e o sesiune de binar dedicata, cu control negativ, nu o
 carpeala in focul serii.
 
