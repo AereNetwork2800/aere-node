@@ -3442,6 +3442,25 @@ public final class FalconSealSupport {
     final Optional<PqRegistryHash.ScheduleEntry> required =
         PqRegistryHash.requiredHashAt(schedule, blockNumber);
     if (required.isEmpty()) {
+      // SCHEDULE BOUNDARY (2026-08-15). The only historical question ever asked one block
+      // below the schedule's first entry is about the certificate carried by the block at
+      // blockNumber+1, whose governing registry is the one bound EXACTLY at blockNumber+1.
+      // Answer it from that entry's VERIFIED bound registry, never from the unverified head
+      // file. Exactly one block: at blockNumber+2 below the schedule nothing changes.
+      final Optional<PqRegistryHash.ScheduleEntry> nextEntry =
+          PqRegistryHash.requiredHashAt(schedule, blockNumber + 1);
+      if (nextEntry.isPresent() && nextEntry.get().block() == blockNumber + 1) {
+        final Optional<PqRegistryHash.Registry> boundNext =
+            PqRegistryHash.registryAt(schedule, set, blockNumber + 1);
+        if (boundNext.isPresent()) {
+          for (final PqRegistryHash.Entry e : boundNext.get().entries()) {
+            if (e.index() == validatorIndex) {
+              return new FalconPublicKeyParameters(FalconParameters.falcon_512, e.publicKey());
+            }
+          }
+          return null;
+        }
+      }
       return headRegistryKeyOrRefuse(
           blockNumber, validatorIndex, "the schedule binds no registry at this height", historic);
     }
@@ -3493,6 +3512,27 @@ public final class FalconSealSupport {
           blockNumber, validatorIndex, "no schedule was ever loaded", historic);
     }
     if (PqRegistryHash.requiredHashAt(schedule, blockNumber).isEmpty()) {
+      // SCHEDULE BOUNDARY (2026-08-15). Same alignment as in keyAt: one block below the
+      // schedule's first entry the subject is the certificate of the block at blockNumber+1,
+      // governed by the registry bound EXACTLY there, so the answer comes from that entry's
+      // VERIFIED bound registry and mirrors what this method answers at blockNumber+1 itself.
+      final Optional<PqRegistryHash.ScheduleEntry> nextEntry =
+          PqRegistryHash.requiredHashAt(schedule, blockNumber + 1);
+      if (nextEntry.isPresent() && nextEntry.get().block() == blockNumber + 1) {
+        final Optional<PqRegistryHash.Registry> boundNext =
+            PqRegistryHash.registryAt(schedule, set, blockNumber + 1);
+        if (boundNext.isPresent()) {
+          if (!boundNext.get().addressBound()) {
+            return null;
+          }
+          for (final PqRegistryHash.Entry e : boundNext.get().entries()) {
+            if (e.index() == validatorIndex && e.address() != null) {
+              return Address.wrap(Bytes.wrap(e.address()));
+            }
+          }
+          return null;
+        }
+      }
       return headRegistryAddressOrRefuse(
           blockNumber, validatorIndex, "the schedule binds no registry at this height", historic);
     }

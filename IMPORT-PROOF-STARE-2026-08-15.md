@@ -38,3 +38,33 @@ carpeala in focul serii.
 **RUN-A-NODE.md poarta deja avertismentul corect:** aplica 0001+0003+0004+0005 si trateaza
 build-ul ca urmaritor pana la o dovada de import completa. Aceasta dovada de import a ajuns pana
 la prima ancora si a gasit exact veriga care lipseste. Constatarea intra in registru.
+
+## Adus la zi 15 august, noaptea
+
+- **Cauza, gasita si dovedita in aceeasi seara:** un decalaj de un bloc la granita orarului.
+  Regula sigiliilor judeca certificatul purtat de blocul primei ancore H intreband registrul la
+  inaltimea PARINTELUI, H-1, fiindca aceea e inaltimea peste care se semneaza sigiliile. Orarul
+  registrelor leaga insa INCLUSIV de la H, deci la H-1 nu leaga nimic, si ambele cautari pe
+  inaltime cadeau pe registrul de cap, care pe un nod sincronizat de la geneza e gol. Nu era o
+  divergenta de continut a maparii index catre adresa, cum banuia sectiunea de mai sus: era
+  intrebarea pusa cu un bloc mai jos decat singura intrare care putea raspunde.
+- **Reparatia minima, in FalconSealSupport, pe amandoua drumurile (cheie si adresa):** cand
+  orarul are o intrare la EXACT blockNumber+1, raspunsul vine din registrul legat si verificat
+  al acelei intrari, nu din fisierul de cap neverificat. Granita e exact un bloc: cu doua sau
+  mai multe blocuri sub orar nu se schimba nimic.
+- **Dovada, masurata, nu presupusa:** nodul construit din pachete a trecut de 13.014.000 si a
+  mers peste 25.000 de blocuri fara nicio respingere, trecand si de treapta cu prag 3 de la
+  13.034.000. Suitele modulelor de consens: 608 teste, zero esecuri, inclusiv testul nou
+  PqParentHeightAlignmentTest, construit pe forma nodului public (cap gol, registrul doar ca
+  istorie). Control negativ facut: cu conditia dezarmata, exact proba granitei iese rosie; cu
+  ea la loc, verde.
+- **Peticul 0003 publicat poarta acum reparatia**, regenerat din amonte pristin, cu aceeasi
+  lista de fisiere plus testul nou, si se aplica curat in seria 0001, 0003, 0004, 0005.
+  Avertismentul din RUN-A-NODE.md ramane pana la o dovada de import completa pana la varf.
+- **Unde a ajuns rularea dupa reparatie, scris cinstit:** nodul a mers de la 13.014.000 pana la
+  13.267.729, adica 253.729 de blocuri prin era ancorei, cu zero respingeri de certificat, si
+  s-a oprit acolo la o granita NOUA, separata de cea reparata: blocuri din banda urmatoare
+  poarta certificat atasat dar vanityData e sirul obisnuit al clientului, nu digestul, la
+  inaltimi pe care configuratia statica a nodului le considera inaltimi de ancora, si regula
+  digestului le refuza. Productia a acceptat acele blocuri la vremea lor, deci pachetul public
+  inca nu reproduce si acest interval; e urmatoarea veriga de investigat, cu aceeasi metoda.
