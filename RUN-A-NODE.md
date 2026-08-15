@@ -67,11 +67,23 @@ network refuses to finalize blocks without that post-quantum quorum.
 The anchor ships in this repository both as source, under `anchor/`, and as
 `patches/0003-aere-pq-anchor.patch`. A node built without it has not been shown to import
 headers past block 13,014,000: the second client needed an explicit change to accept the sixth
-element, and no floor-only build has been observed following the chain past that height. What
-this repository does NOT yet contain is an import proof for a node built from these patches
-alone, of the kind the rest of this file insists on; until that proof is added here, apply
-`0001`, `0003` and `0004` together and treat a build without `0003` as unable to follow the
-current chain.
+element, and no floor-only build has been observed following the chain past that height. Apply
+`0001`, `0003`, `0004` and `0005` together and treat a build missing any of them as unable to
+follow the current chain.
+
+## Patch 0005 exists because the import proof was actually attempted
+
+Measured 2026-08-15, on a real from-genesis sync of a build from patches
+`0001+0003+0004` alone: the node followed chain 2800 for 9.18 million blocks and stopped at
+block 9,189,161, the `futureEipsTime` activation, with `failed persisting block due to
+stateroot mismatch`. Not one cause but two, both in `MainnetProtocolSpecs.java`, both now
+carried by `patches/0005-aere-eip2935-futureeips.patch`: upstream bases the futureEips
+milestone on the unreleased amsterdam definition (Block Access Lists, a different state-root
+committer), while chain 2800 isolates it on Osaka; and the fleet activates EIP-2935 historical
+block hashes in that same fork, one system state write per block from 9,189,161 onward, which
+a build without the patch never performs. No amount of green unit tests found this; importing
+the real chain found it in one afternoon. The sync continues past the activation with `0005`
+applied, and this section will carry the measured height as it climbs.
 
 Measured 2026-08-15: on a pristine `d2032017` checkout, `git apply` (no flags) accepted
 `0001`, `0003` and `0004` in that order, and `./gradlew --no-daemon installDist
