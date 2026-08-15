@@ -1,0 +1,3 @@
+genesis.json -text
+patches/*.patch -text
+vectors/** -text
