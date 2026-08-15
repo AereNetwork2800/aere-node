@@ -25433,6 +25433,3 @@ index c8eb53639..76c435677 100644
    private RangeHeaders processHeaders(
        final SyncTargetRange checkpointRange, final List<BlockHeader> headers) {
      if (checkpointRange.hasEnd()) {
--- 
-2.43.0
-

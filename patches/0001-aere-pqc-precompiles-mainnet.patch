@@ -61,7 +61,7 @@ header.
  create mode 100644 evm/src/main/java/org/hyperledger/besu/evm/precompile/SLHDSA128sPrecompiledContract.java
 
 diff --git a/datatypes/src/main/java/org/hyperledger/besu/datatypes/Address.java b/datatypes/src/main/java/org/hyperledger/besu/datatypes/Address.java
-index 950cd59..51397dc 100644
+index 950cd59e3..51397dc38 100644
 --- a/datatypes/src/main/java/org/hyperledger/besu/datatypes/Address.java
 +++ b/datatypes/src/main/java/org/hyperledger/besu/datatypes/Address.java
 @@ -12,6 +12,21 @@
@@ -110,7 +110,7 @@ index 950cd59..51397dc 100644
  
 diff --git a/evm/src/main/java/org/hyperledger/besu/evm/precompile/AereFalconSupport.java b/evm/src/main/java/org/hyperledger/besu/evm/precompile/AereFalconSupport.java
 new file mode 100644
-index 0000000..1dbb2b8
+index 000000000..011fc2164
 --- /dev/null
 +++ b/evm/src/main/java/org/hyperledger/besu/evm/precompile/AereFalconSupport.java
 @@ -0,0 +1,94 @@
@@ -210,7 +210,7 @@ index 0000000..1dbb2b8
 +}
 diff --git a/evm/src/main/java/org/hyperledger/besu/evm/precompile/Falcon1024PrecompiledContract.java b/evm/src/main/java/org/hyperledger/besu/evm/precompile/Falcon1024PrecompiledContract.java
 new file mode 100644
-index 0000000..80aca57
+index 000000000..e383b1f8f
 --- /dev/null
 +++ b/evm/src/main/java/org/hyperledger/besu/evm/precompile/Falcon1024PrecompiledContract.java
 @@ -0,0 +1,62 @@
@@ -278,7 +278,7 @@ index 0000000..80aca57
 +}
 diff --git a/evm/src/main/java/org/hyperledger/besu/evm/precompile/Falcon512PrecompiledContract.java b/evm/src/main/java/org/hyperledger/besu/evm/precompile/Falcon512PrecompiledContract.java
 new file mode 100644
-index 0000000..5df074c
+index 000000000..8c0a07ee6
 --- /dev/null
 +++ b/evm/src/main/java/org/hyperledger/besu/evm/precompile/Falcon512PrecompiledContract.java
 @@ -0,0 +1,62 @@
@@ -346,7 +346,7 @@ index 0000000..5df074c
 +}
 diff --git a/evm/src/main/java/org/hyperledger/besu/evm/precompile/MLDSA44PrecompiledContract.java b/evm/src/main/java/org/hyperledger/besu/evm/precompile/MLDSA44PrecompiledContract.java
 new file mode 100644
-index 0000000..f25be64
+index 000000000..8c41a2fb1
 --- /dev/null
 +++ b/evm/src/main/java/org/hyperledger/besu/evm/precompile/MLDSA44PrecompiledContract.java
 @@ -0,0 +1,84 @@
@@ -435,7 +435,7 @@ index 0000000..f25be64
 +  }
 +}
 diff --git a/evm/src/main/java/org/hyperledger/besu/evm/precompile/MainnetPrecompiledContracts.java b/evm/src/main/java/org/hyperledger/besu/evm/precompile/MainnetPrecompiledContracts.java
-index 28d84ab..60e55af 100644
+index 28d84abf1..d75afaf57 100644
 --- a/evm/src/main/java/org/hyperledger/besu/evm/precompile/MainnetPrecompiledContracts.java
 +++ b/evm/src/main/java/org/hyperledger/besu/evm/precompile/MainnetPrecompiledContracts.java
 @@ -12,6 +12,20 @@
@@ -478,7 +478,7 @@ index 28d84ab..60e55af 100644
  }
 diff --git a/evm/src/main/java/org/hyperledger/besu/evm/precompile/SHAKE256PrecompiledContract.java b/evm/src/main/java/org/hyperledger/besu/evm/precompile/SHAKE256PrecompiledContract.java
 new file mode 100644
-index 0000000..0c20e6a
+index 000000000..fe0f0cf32
 --- /dev/null
 +++ b/evm/src/main/java/org/hyperledger/besu/evm/precompile/SHAKE256PrecompiledContract.java
 @@ -0,0 +1,93 @@
@@ -577,7 +577,7 @@ index 0000000..0c20e6a
 +}
 diff --git a/evm/src/main/java/org/hyperledger/besu/evm/precompile/SLHDSA128sPrecompiledContract.java b/evm/src/main/java/org/hyperledger/besu/evm/precompile/SLHDSA128sPrecompiledContract.java
 new file mode 100644
-index 0000000..2666602
+index 000000000..5e7527aab
 --- /dev/null
 +++ b/evm/src/main/java/org/hyperledger/besu/evm/precompile/SLHDSA128sPrecompiledContract.java
 @@ -0,0 +1,84 @@
