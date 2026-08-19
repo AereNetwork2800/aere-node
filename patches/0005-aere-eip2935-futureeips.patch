@@ -18,9 +18,13 @@ both fixed here, both in MainnetProtocolSpecs.java:
    first activation block, which is exactly what was measured.
 
 Modified upstream file: MainnetProtocolSpecs.java (plus one build.gradle line).
-The upstream copyright header is unchanged, per Apache License 2.0 section 4(c);
-the in-diff comments state exactly what changed, per section 4(b). The base is
-upstream commit d2032017bb3b8cb215a97303980a1e4a643f7180.
+The upstream copyright header ("Copyright contributors to Besu") is kept
+unchanged and is visible in the first hunk, per Apache License 2.0 section 4(c);
+directly below it this patch adds a "Modifications Copyright" block that states
+what was changed, which is the in-file notice required by section 4(b), and it
+travels inside the diff so the applied tree carries it. The holder is named in
+NOTICE, per section 4(d). The base is upstream commit
+d2032017bb3b8cb215a97303980a1e4a643f7180.
 
 One deliberate omission: the fleet's own copy of this change also wires an optional
 Block-STM parallel block processor behind an environment gate. That wiring references
@@ -28,12 +32,48 @@ source files not published here, and with the gate unset it reproduces the defau
 builder exactly, so this patch carries the consensus-relevant part only: the Osaka
 isolation and EIP-2935. A build from this patch follows the chain; it does not enable
 parallel execution.
+---
+ .../besu/ethereum/mainnet/MainnetProtocolSpecs.java | 34 +++++++++++-
+ evm/build.gradle | 9 +++++++++
+ 2 files changed, 41 insertions(+), 2 deletions(-)
 
 diff --git a/ethereum/core/src/main/java/org/hyperledger/besu/ethereum/mainnet/MainnetProtocolSpecs.java b/ethereum/core/src/main/java/org/hyperledger/besu/ethereum/mainnet/MainnetProtocolSpecs.java
 index 87f1a6b..545aeb2 100644
 --- a/ethereum/core/src/main/java/org/hyperledger/besu/ethereum/mainnet/MainnetProtocolSpecs.java
 +++ b/ethereum/core/src/main/java/org/hyperledger/besu/ethereum/mainnet/MainnetProtocolSpecs.java
-@@ -1321,7 +1321,17 @@ public abstract class MainnetProtocolSpecs {
+@@ -1,17 +1,31 @@
+ /*
+  * Copyright contributors to Besu.
+  *
+  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+  * the License. You may obtain a copy of the License at
+  *
+  * http://www.apache.org/licenses/LICENSE-2.0
+  *
+  * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+  * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+  * specific language governing permissions and limitations under the License.
+  *
+  * SPDX-License-Identifier: Apache-2.0
+  */
++
++/*
++ * Modifications Copyright 2026 Aere Network.
++ *
++ * This file was changed by Aere Network: the futureEips milestone is based on
++ * osakaDefinition instead of amsterdamDefinition, so that the AERE activation at
++ * block 9,189,161 keeps the Osaka block format, and EIP-2935 (historical block
++ * hashes in the system contract) is enabled in that same milestone. Nothing
++ * upstream was removed; the unmodified original is Hyperledger Besu commit
++ * d2032017bb3b8cb215a97303980a1e4a643f7180, and the upstream copyright header
++ * above is left exactly as it was found.
++ *
++ * This notice is required by Apache License 2.0 section 4(b).
++ */
+ package org.hyperledger.besu.ethereum.mainnet;
+ 
+ import static org.hyperledger.besu.datatypes.HardforkId.MainnetHardforkId.AMSTERDAM;
+@@ -1321,7 +1335,17 @@ public abstract class MainnetProtocolSpecs {
        final boolean isParallelTxProcessingEnabled,
        final BalConfiguration balConfiguration,
        final MetricsSystem metricsSystem) {
@@ -52,7 +92,7 @@ index 87f1a6b..545aeb2 100644
              chainId,
              enableRevertReason,
              genesisConfigOptions,
-@@ -1330,7 +1340,15 @@ public abstract class MainnetProtocolSpecs {
+@@ -1330,7 +1354,15 @@ public abstract class MainnetProtocolSpecs {
              isParallelTxProcessingEnabled,
              balConfiguration,
              metricsSystem)
@@ -72,7 +112,32 @@ diff --git a/evm/build.gradle b/evm/build.gradle
 index b416c99..9b4e0a5 100644
 --- a/evm/build.gradle
 +++ b/evm/build.gradle
-@@ -37,6 +37,7 @@ dependencies {
+@@ -1,16 +1,24 @@
+ /*
+  * Copyright contributors to Hyperledger Besu
+  *
+  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+  * the License. You may obtain a copy of the License at
+  *
+  * http://www.apache.org/licenses/LICENSE-2.0
+  *
+  * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+  * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+  * specific language governing permissions and limitations under the License.
+  *
+  * SPDX-License-Identifier: Apache-2.0
+  *
++ * Modifications Copyright 2026 Aere Network.
++ *
++ * This file was changed by Aere Network: one dependency line was added
++ * (org.bouncycastle:bcprov-jdk18on) for the EIP-2935 system-call wiring in
++ * patches/0005-aere-eip2935-futureeips.patch. The upstream copyright header above
++ * is left exactly as it was found, as Apache License 2.0 section 4(c) requires; this
++ * notice is the one required by section 4(b).
++ *
+  */
+ 
+@@ -37,6 +45,7 @@ dependencies {
    annotationProcessor 'com.google.dagger:dagger-compiler'
  
    implementation project(':crypto:algorithms')

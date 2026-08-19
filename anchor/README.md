@@ -10,13 +10,33 @@ demonstrable from these files is marked as not demonstrable from these files.
 
 ## Scope boundary, stated first and not in a footnote
 
-**Consensus on Aere Network chain 2800 is classical secp256k1 ECDSA QBFT.** Block proposal, validator
-identity and the QBFT vote messages are all classical elliptic-curve cryptography. A cryptographically
-relevant quantum computer would break them exactly as it would break any other ECDSA chain.
+**Consensus on Aere Network chain 2800 is classical secp256k1 ECDSA QBFT with a post-quantum
+checkpoint enforced every 32 blocks.** This code is what adds the checkpoint, in two steps that
+should not be confused:
 
-What this code adds is narrower and is the whole point: **the block hash commits to a Falcon
-certificate signed by the validators.** That is a binding, not a replacement. It does not make
-consensus post-quantum and is never described as such.
+1. **The binding.** From block 13,014,000 the block hash of every anchored header (every 32nd
+   block) commits to a Falcon-512 certificate signed by the validators. That is a binding, not a
+   replacement: a rewrite of anchored history must also forge the post-quantum signatures.
+2. **The enforced minimum.** From block 13,034,000 a node does not finalize an anchor block unless
+   its certificate holds at least three valid Falcon-512 seals (f+1 of nine, the guarantee that at
+   least one honest validator signed; eight or nine are carried in practice). Blocks between
+   anchors carry no Falcon seals and are finalized by ECDSA alone, so the post-quantum guarantee
+   is a checkpoint about every 16 seconds, not a per-block quorum.
+
+Correction 2026-08-19: the fleet was also configured on 2026-08-15 with `aere.falcon.forkBlock`
+at 14,050,000, intended as a per-block blocking Falcon quorum. In the shipped code that rule
+(`FalconSealValidationRule`) is retired at `aere.pq.anchorBlock` (13,014,000) in favour of the
+anchor rules (`PqAnchorConfig.legacyFalconRuleRetirementBlock`), so at 14,050,000 it was already
+inert, and the chain itself confirms it: blocks between anchors carry no Falcon seals, which a
+per-block quorum rule would have rejected. The earlier statement in this repository that from
+14,050,000 every block required a 2f+1 Falcon quorum to finalize is withdrawn.
+
+"Hybrid" is the honest word only in the checkpoint sense above, and "post-quantum consensus"
+without that qualification overstates: block proposal, validator identity and message transport
+are classical elliptic-curve cryptography, and a cryptographically relevant quantum computer would
+break those exactly as on any other ECDSA chain. What it cannot do is rewrite history past the
+last anchor without also forging Falcon-512 signatures. None of this has been audited by a third
+party.
 
 The threat it addresses is not "harvest now, decrypt later". A signature is public; there is nothing
 to harvest. The threat is **retroactive rewriting**: validator keys recovered later can be used to

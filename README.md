@@ -11,15 +11,24 @@ live chain without asking you to trust anything here.
 
 ## Scope boundary, stated first and not in a footnote
 
-**These precompiles verify post-quantum signatures inside the EVM. Consensus on chain 2800 is
-classical secp256k1 ECDSA QBFT.**
+**These precompiles verify post-quantum signatures inside the EVM. They are not what makes
+consensus post-quantum, and nothing in the precompile patches touches consensus.**
 
-Aere Network does not have post-quantum consensus. Block sealing, validator identity and the QBFT
-vote messages are all classical elliptic-curve cryptography today, and a cryptographically relevant
-quantum computer would break them exactly as it would break any other ECDSA chain. What is live and
-post-quantum is the *verification* capability exposed to the EVM: a contract or an account
-abstraction wallet on chain 2800 can verify a Falcon, ML-DSA or SLH-DSA signature natively, at
-precompile cost, today.
+Consensus on chain 2800 is **hybrid post-quantum in a precise and limited sense**, by a separate
+mechanism: the QBFT header anchor in `anchor/` and `patches/0003`. Since block 13,034,000 every
+32nd block (an anchor block) must carry, under its block hash, a certificate of at least three
+valid Falcon-512 validator seals (f+1 of nine; eight or nine are carried in practice), and a node
+does not finalize an anchor block without it. Classical secp256k1 ECDSA QBFT still finalizes every
+block; validator identity and QBFT message transport are classical. Correction 2026-08-19: the
+per-block Falcon quorum rule armed at block 14,050,000 (`aere.falcon.forkBlock`) is, in the shipped
+code, retired in favour of the anchor rules from block 13,014,000 and changed no enforcement, so
+the earlier statement that from that height every block required a 2f+1 Falcon quorum to finalize
+is withdrawn. None of this has been audited by a third party; the scope is stated in
+`anchor/README.md` and the proofs are stated as measured, not promised.
+
+What this repository's precompiles add is the *verification* capability exposed to the EVM: a
+contract or an account abstraction wallet on chain 2800 can verify a Falcon, ML-DSA or SLH-DSA
+signature natively, at precompile cost, since block 9,189,161.
 
 Two further boundaries in the same spirit:
 

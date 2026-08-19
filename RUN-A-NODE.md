@@ -61,8 +61,11 @@ running a configuration the chain does not.
 
 Since block 13,014,000 every 32nd header of chain 2800 carries a sixth element in its QBFT
 `extraData`: a certificate of validator Falcon-512 seals, universal since block 13,889,296 and
-enforced at a minimum of three seals per anchor block since 2026-08-14. From block 14,050,000 the
-network refuses to finalize blocks without that post-quantum quorum.
+enforced at a minimum of three seals per anchor block (f+1 of nine) since block 13,034,000. A node
+rejects an anchor block whose certificate holds fewer than three valid seals. (Correction 2026-08-19:
+an earlier version of this paragraph said that from block 14,050,000 the network refuses to finalize
+any block without a post-quantum quorum; the per-block rule armed at that height is retired in the
+shipped code in favour of the anchor rules and changed no enforcement, so that sentence is withdrawn.)
 
 The anchor ships in this repository both as source, under `anchor/`, and as
 `patches/0003-aere-pq-anchor.patch`. A node built without it has not been shown to import
@@ -86,7 +89,7 @@ the real chain found it in one afternoon.
 
 **Measured 2026-08-16: the from-genesis sync reached the live tip.** A node built only from these
 packages imported chain 2800 from block 0 to height **14,088,211** and then followed the head,
-crossing the full-quantum activation at 14,050,000 with zero anchor rejections. Two more things
+crossing the 14,050,000 activation height (which, see above, changed no enforcement) with zero anchor rejections. Two more things
 had to be true for that, both now carried by the patches and both described with their measured
 boundaries in `IMPORT-PROOF-STARE-2026-08-15.md`: a historical window (anchor heights
 13,267,824 to 13,268,944) in which anchoring was deliberately disarmed fleet-wide, and a recovery
