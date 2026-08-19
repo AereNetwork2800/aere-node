@@ -15,7 +15,7 @@ live chain without asking you to trust anything here.
 consensus post-quantum, and nothing in the precompile patches touches consensus.**
 
 Consensus on chain 2800 is **hybrid post-quantum in a precise and limited sense**, by a separate
-mechanism: the QBFT header anchor in `anchor/` and `patches/0003`. Since block 13,034,000 every
+mechanism: the QBFT header anchor in `anchor/` and `patches/0003`. Since 2026-08-14 every
 32nd block (an anchor block) must carry, under its block hash, a certificate of at least three
 valid Falcon-512 validator seals (f+1 of nine; eight or nine are carried in practice), and a node
 does not finalize an anchor block without it. Classical secp256k1 ECDSA QBFT still finalizes every

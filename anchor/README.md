@@ -17,7 +17,7 @@ should not be confused:
 1. **The binding.** From block 13,014,000 the block hash of every anchored header (every 32nd
    block) commits to a Falcon-512 certificate signed by the validators. That is a binding, not a
    replacement: a rewrite of anchored history must also forge the post-quantum signatures.
-2. **The enforced minimum.** From block 13,034,000 a node does not finalize an anchor block unless
+2. **The enforced minimum.** Since 2026-08-14 a node does not finalize an anchor block unless
    its certificate holds at least three valid Falcon-512 seals (f+1 of nine, the guarantee that at
    least one honest validator signed; eight or nine are carried in practice). Blocks between
    anchors carry no Falcon seals and are finalized by ECDSA alone, so the post-quantum guarantee

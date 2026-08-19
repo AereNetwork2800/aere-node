@@ -61,7 +61,7 @@ running a configuration the chain does not.
 
 Since block 13,014,000 every 32nd header of chain 2800 carries a sixth element in its QBFT
 `extraData`: a certificate of validator Falcon-512 seals, universal since block 13,889,296 and
-enforced at a minimum of three seals per anchor block (f+1 of nine) since block 13,034,000. A node
+enforced at a minimum of three seals per anchor block (f+1 of nine) since 2026-08-14. A node
 rejects an anchor block whose certificate holds fewer than three valid seals. (Correction 2026-08-19:
 an earlier version of this paragraph said that from block 14,050,000 the network refuses to finalize
 any block without a post-quantum quorum; the per-block rule armed at that height is retired in the
