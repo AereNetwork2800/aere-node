@@ -19,9 +19,13 @@ should not be confused:
    replacement: a rewrite of anchored history must also forge the post-quantum signatures.
 2. **The enforced minimum.** Since 2026-08-14 a node does not finalize an anchor block unless
    its certificate holds at least three valid Falcon-512 seals (f+1 of nine, the guarantee that at
-   least one honest validator signed; eight or nine are carried in practice). Blocks between
-   anchors carry no Falcon seals and are finalized by ECDSA alone, so the post-quantum guarantee
-   is a checkpoint about every 16 seconds, not a per-block quorum.
+   least one honest validator signed; eight or nine are carried in practice). Raised at block
+   14,961,456 (August 21, 2026): the enforced minimum is now **six of nine, a full 2f+1 quorum**,
+   the same count of validators QBFT itself requires to agree on the block. The schedule step is
+   `aere.pq.anchorMinSeals=13014000:0,13034000:3,14961456:6`, uniform on all nine validators; the
+   startup guard refuses any threshold above N - f = 7, the highest count reachable with the fault
+   budget down. Blocks between anchors carry no Falcon seals and are finalized by ECDSA alone, so
+   the post-quantum guarantee is a checkpoint about every 16 seconds, not a per-block quorum.
 
 Correction 2026-08-19: the fleet was also configured on 2026-08-15 with `aere.falcon.forkBlock`
 at 14,050,000, intended as a per-block blocking Falcon quorum. In the shipped code that rule

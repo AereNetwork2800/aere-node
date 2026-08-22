@@ -18,7 +18,9 @@ Consensus on chain 2800 is **hybrid post-quantum in a precise and limited sense*
 mechanism: the QBFT header anchor in `anchor/` and `patches/0003`. Since 2026-08-14 every
 32nd block (an anchor block) must carry, under its block hash, a certificate of at least three
 valid Falcon-512 validator seals (f+1 of nine; eight or nine are carried in practice), and a node
-does not finalize an anchor block without it. Classical secp256k1 ECDSA QBFT still finalizes every
+does not finalize an anchor block without it. Raised at block 14,961,456 (August 21, 2026): the
+enforced minimum is now **six of nine, a full 2f+1 quorum**; the schedule step is
+`aere.pq.anchorMinSeals=13014000:0,13034000:3,14961456:6`, uniform on all nine validators. Classical secp256k1 ECDSA QBFT still finalizes every
 block; validator identity and QBFT message transport are classical. Correction 2026-08-19: the
 per-block Falcon quorum rule armed at block 14,050,000 (`aere.falcon.forkBlock`) is, in the shipped
 code, retired in favour of the anchor rules from block 13,014,000 and changed no enforcement, so
