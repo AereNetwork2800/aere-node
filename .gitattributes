@@ -1,3 +1,5 @@
 genesis.json -text
 patches/*.patch -text
 vectors/** -text
+registries/*.json -text
+registries/*.properties -text

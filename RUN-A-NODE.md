@@ -11,13 +11,55 @@ is a node nobody can sync from, and the bootnodes section says plainly how diali
 
 ---
 
-## The three things you need
+## The one command
+
+If you have JDK 21 and git, one command verifies the genesis and the registries by sha256, fetches
+upstream Besu at the named commit, applies the four mainnet patches in order, builds the node, and
+starts a full node syncing chain 2800 from block 0:
+
+```
+./run-node.sh --bootnode <enode://...@host:port>
+```
+
+That is the whole setup. The script is deterministic and idempotent: it refuses to run if the
+genesis or the registries do not match their published sha256, it re-uses a build it already made,
+and re-running it re-applies nothing and rebuilds nothing. It holds no key and signs nothing. It
+configures a node that VALIDATES chain 2800, including the post-quantum certificate anchor, but does
+not PRODUCE seals; producing seals needs a validator Falcon key, which is not in this repository and
+is not required to follow the chain.
+
+```
+./run-node.sh --help              # --data-path, --p2p-port, --rpc-port, --sync-min-peers, --no-start, --rebuild
+./run-node.sh --no-start ...      # verify, patch and build, but do not start the node
+./run-node.sh --sync-min-peers 1  # on a young network with few reachable peers (Besu's default is 5)
+```
+
+You still need a bootnode enode for discovery (see the bootnodes section below for how to get one
+today). Everything except peer discovery works without it; if you omit `--bootnode` the script says
+so plainly and stops with instructions rather than starting a node that can never find a peer.
+
+Everything the one command does is also written out by hand below, unchanged, for anyone who wants to
+audit each step rather than run it.
+
+---
+
+## The four things you need
 
 | What | Where |
 |---|---|
 | `genesis.json` | The genesis file, byte for byte as it sits on the Foundation nodes. sha256 `361709dccec4e9fc85be5aec33b30b58a55dc53424087d84c1ad11bd1d944c24` (of the published file with LF line endings, exactly as `curl` fetches it; a Windows checkout that converts line endings will hash differently) |
+| `registries/` | The public Falcon validator registries. Without them a node imports fine to block 13,014,000 (the first anchor) and then refuses every anchor block, because it cannot map a certificate's seal indices to validator addresses. See `registries/README.md`; sha256 of each below. |
 | a bootnode enode | requested by mail for now; see the bootnodes section below |
 | `patches/`, `precompiles/` | The Besu fork, see `README.md`. Needed to sync past block 9,189,161 |
+
+The registries are public (Falcon public keys and validator addresses, each carrying a proof of
+possession and an ECDSA claim; no private key material). Their sha256, also in `registries/SHA256SUMS`:
+
+```
+006b1b3fb814ed84622539160956263faca7c0b76585c22f2e8acb926c0bcb7f  manifest-13014000.json
+23736b7d4ba1d3213496f8b5a5f756d5c958b08efebdeb1329b24d7dfa45fb6e  manifest-13600000.json
+c9a215d294e106f69fb2f16e3af21f9787523969e4b7260a3098f4b2cf458059  registru-2800-v2-13600000.properties
+```
 
 ---
 
@@ -107,7 +149,61 @@ measured heights of each run.
 
 ---
 
+## The configuration a follower passes (BESU_OPTS)
+
+The Aere fork reads its per-node configuration from JVM system properties passed through the
+`BESU_OPTS` environment variable, not from the genesis file. `run-node.sh` sets these for you; this
+is what it sets, and what a manual operator must export before the `besu` command below, or the node
+will refuse the first anchor at block 13,014,000.
+
+```bash
+REG=/path/to/aere-node/registries
+export BESU_OPTS="\
+-Daere.basefee.floor.forkBlock=10141734 \
+-Daere.basefee.floor.value=1000000000 \
+-Daere.pq.chainId=2800 \
+-Daere.pq.anchorBlock=13014000 \
+-Daere.pq.anchorInterval=32 \
+-Daere.pq.anchor.maxSeals=9 \
+-Daere.pq.anchorMinSeals=13014000:0,13034000:3,14961456:6 \
+-Daere.pq.anchor.minSealsCeiling=1 \
+-Daere.falcon.anchor.address=0x5214F0e53899Dad805ef3AdF0624F5e49d2a5EB5 \
+-Daere.falcon.anchor.block=13889290 \
+-Daere.falcon.manifest=$REG/manifest-13600000.json \
+-Daere.falcon.registry.history=$REG/manifest-13014000.json,$REG/registru-2800-v2-13600000.properties"
+```
+
+### Why the seal-threshold ceiling, for a from-genesis node
+
+A node syncing from block 0 starts into the GENESIS validator set, which is small (three
+validators). The startup threshold guard (`PqAnchorThresholdGuard`) refuses to arm a seal threshold
+at or above that set's QBFT quorum, because a proposer at that set size could never gather it. The
+published schedule reaches K=3 (block 13,034,000) and K=6 (block 14,961,456), both unreachable at
+N=3, so without `aere.pq.anchor.minSealsCeiling` a from-genesis node refuses to start with
+`AERE-PQC-THRESHOLD-01`. The ceiling lowers the EFFECTIVE threshold to what the genesis set supports
+(`quorum(3) - 1 = 1`) WITHOUT editing the published schedule, exactly as that guard's own message
+instructs (`--Xaere-pq-anchor-min-seals-max`). It does not weaken the post-quantum binding a
+follower checks: every anchor must still carry a valid validator Falcon seal that verifies against
+the registry, and its digest must still bind the certificate under the block hash; only the
+seal-COUNT floor, which is a proposer-liveness property relative to the current set and not a
+history-verification property, is relaxed to one. Real anchor blocks carry three to nine seals, so
+all import cleanly. A validator, which starts into the full set and proposes, does not set this.
+
+This is the FOLLOWER subset, and the distinction is in the code under `anchor/`, not guessed. A
+validator additionally passes `aere.falcon.key` (the signing key), the `aere.falcon.attach*` and
+`aere.falcon.validatorCount` properties (these drive seal PRODUCTION only), and
+`aere.falcon.forkBlock` (a per-block Falcon rule the shipped code retires at the anchor block, so it
+is inert; leaving it unset keeps the non-blocking baseline). What is above is exactly what the
+IMPORT path reads: the registries (`aere.falcon.manifest` loads only together with
+`aere.falcon.anchor.address`, so those two are registry wiring here, not attach knobs;
+`aere.falcon.registry.history` carries every earlier registry the chain was signed against), the
+anchor-validation schedule (`aere.pq.*`), and the 1 Gwei base-fee floor live from block 10,141,734.
+
+---
+
 ## Start it
+
+Export `BESU_OPTS` as above first, then:
 
 ```bash
 besu \
