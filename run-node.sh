@@ -15,10 +15,10 @@
 # Re-running it does not rebuild what is already built or re-apply patches already applied.
 #
 # Usage:
-#   ./run-node.sh --bootnode <enode://...@host:port> [options]
+#   ./run-node.sh [options]     (the two published bootnodes are used unless --bootnode is given)
 #
 # Options:
-#   --bootnode <enode>   Peer to dial for discovery. Required to actually sync (see "Bootnode" below).
+#   --bootnode <enode>   Override the published bootnodes with your own peer for discovery.
 #   --data-path <dir>    Node data directory. Default: ./aere-data next to this script.
 #   --build-dir <dir>    Where upstream Besu is cloned and built. Default: ./.besu-build next to this script.
 #   --p2p-port <n>       P2P (TCP+UDP) port. Default: 30303.
@@ -207,10 +207,10 @@ fi
 # --- 6. start ----------------------------------------------------------------------------------
 say "6/6  Starting the node"
 if [ -z "$BOOTNODE" ]; then
-  die "no --bootnode given. A node with no peers cannot sync.
-Chain 2800 does not publish a public bootnode in this repository yet. Request a current enode by
-mail (office@aere.network, subject \"bootnode\") and re-run with:
-  ./run-node.sh --bootnode <enode://...@host:port>"
+  # The two published bootnodes (RUN-A-NODE.md, bootnodes section): both public read hosts,
+  # neither in the validator set, one Besu and one Nethermind. --bootnode overrides them.
+  BOOTNODE="enode://7e8ff740b79bf28a6d7e46ea8d2317cea4a223e7af60be36e91e13dc7051f4cb29077631452e699a5e18e640a94fd6e370e9e51dd91ecba1f2ba9666e07ff01b@37.27.216.110:30303,enode://a4b90d4f5fc7758814d41acfe00f6a2516683f3d3052410091b894d014dbb2184d6158da76f72e84ca268c2ccde3590d5686f978868f3b6ad6af87e398179fb8@157.180.67.185:30303"
+  say "     no --bootnode given; using the two published bootnodes from RUN-A-NODE.md"
 fi
 
 mkdir -p "$DATA_PATH"
