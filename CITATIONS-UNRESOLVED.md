@@ -13,9 +13,8 @@ Paths that DO resolve are written relative to a side-by-side checkout of the Aer
 repositories, so they begin with a repository name, for example
 `aere-contracts/contracts/pqc/AereCryptoRegistry.sol`.
 
-Unresolvable distinct paths in this repository: **11**.
+Unresolvable distinct paths in this repository: **10**.
 
-- `aere-client2/src/Nethermind/Nethermind.Core/AereFloorLapse.cs`  cited in: aere-node/SPEC.md
 - `CE-DEVINE-INVALID-LA-ANCORA-2026-08-07.md`  cited in: aere-node/SPEC.md
 - `CHANGELOG.md`  cited in: aere-node/README.md
 - `consensus-pqc/CE-DEVINE-INVALID-LA-ANCORA-2026-08-07.md`  cited in: aere-node/SPEC.md
