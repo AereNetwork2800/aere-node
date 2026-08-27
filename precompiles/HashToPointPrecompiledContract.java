@@ -39,7 +39,7 @@ import org.bouncycastle.crypto.digests.SHAKEDigest;
  * <p>Algorithm (matches the reference {@code hash_to_point_vartime} exactly): absorb
  * {@code nonce || message} into a SHAKE256 sponge, then repeatedly squeeze two bytes, interpret
  * them as a big-endian 16-bit value {@code w}, and keep {@code w mod q} whenever {@code w < 5q =
- * 61445}, until n coefficients are collected. Uses the audited Bouncy Castle SHAKE256 XOF.
+ * 61445}, until n coefficients are collected. Uses the Bouncy Castle SHAKE256 XOF (bcprov-jdk18on; not FIPS-validated, no published third-party audit known).
  */
 public class HashToPointPrecompiledContract extends AbstractPrecompiledContract {
 

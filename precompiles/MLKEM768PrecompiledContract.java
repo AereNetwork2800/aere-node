@@ -44,7 +44,7 @@ import org.bouncycastle.pqc.crypto.mlkem.MLKEMPublicKeyParameters;
  * <p>Determinism: FIPS-203 Encaps normally draws {@code m} from a CSPRNG, which cannot run inside a
  * consensus-critical precompile. We take {@code m} from calldata and drive Bouncy Castle's
  * ML-KEM.Encaps_internal (K-PKE.Encrypt with explicit coins), so every node computes the identical
- * {@code (c, K)}. No cryptography is reimplemented here; the audited Bouncy Castle BCPQC ML-KEM
+ * {@code (c, K)}. No cryptography is reimplemented here; the Bouncy Castle BCPQC ML-KEM (not FIPS-validated, no published third-party audit known)
  * implementation on the classpath does the work.
  */
 public class MLKEM768PrecompiledContract extends AbstractPrecompiledContract {

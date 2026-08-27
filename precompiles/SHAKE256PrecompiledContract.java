@@ -28,7 +28,7 @@ import org.bouncycastle.crypto.digests.SHAKEDigest;
  * Output: exactly {@code outLen} bytes of SHAKE256(data).
  *
  * <p>SHAKE256 is the hashing bottleneck inside Falcon, ML-DSA and SLH-DSA; exposing it natively lets
- * on-chain PQC flows offload the hot path to audited Bouncy Castle rather than hand-rolled Solidity.
+ * on-chain PQC flows offload the hot path to Bouncy Castle (well-exercised, but not FIPS-validated and with no published third-party audit known) rather than hand-rolled Solidity.
  */
 public class SHAKE256PrecompiledContract extends AbstractPrecompiledContract {
 
