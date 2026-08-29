@@ -114,6 +114,21 @@ public class D140FleetRestartArmingTest {
 
   @BeforeEach
   public void setUp() throws Exception {
+    // ADDED 2026-08-29 (finding D-293), and it was MISSING here while its twin had carried it since
+    // 2026-08-20. That is the whole danger of keeping two copies of a test: a repair lands in one
+    // and not the other, and nothing fails to say so. This class never arms the certificate anchor,
+    // but FalconSealSupport's constructor consults it (anchorArmedFrom() -> PqAnchorProducer.config(),
+    // a per-JVM cache): a neighbouring class that leaves an ARMED config cached turns every
+    // proof-less fixture below into an AERE-PQC-REG-ARM-02 refusal. Measured on the production tree:
+    // alone 5/5 green, inside the full suite the same 5 red, identical sources. Clearing the
+    // properties does not clear the caches.
+    for (final String p : System.getProperties().stringPropertyNames()) {
+      if (p.startsWith("aere.pq.")) {
+        System.clearProperty(p);
+      }
+    }
+    org.hyperledger.besu.consensus.common.bft.blockcreation.PqAnchorProducer.useConfigForTesting(
+        null);
     resetFalconSingleton();
 
     final SecureRandom rnd = SecureRandomProvider.createSecureRandom();

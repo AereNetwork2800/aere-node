@@ -19,6 +19,8 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 
+import org.hyperledger.besu.consensus.common.bft.blockcreation.PqAnchorProducer;
+
 import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -128,8 +130,7 @@ public class D078ThresholdReachabilityTest {
     // fixtures into AERE-PQC-REG-ARM-02 refusals, green alone, red in the suite, identical sources.
     // The twin (PqForkThresholdReachabilityTest) has carried this line since 2026-08-11 with the
     // same story; this class was forked before that fix and never received it.
-    org.hyperledger.besu.consensus.common.bft.blockcreation.PqAnchorProducer.useConfigForTesting(
-        null);
+    PqAnchorProducer.useConfigForTesting(null);
     resetFalconSingleton();
   }
 
@@ -352,3 +353,4 @@ public class D078ThresholdReachabilityTest {
     f.set(null, null);
   }
 }
+
