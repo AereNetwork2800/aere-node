@@ -1,5 +1,5 @@
 /*
- * Copyright contributors to Besu / Aere Network.
+ * Copyright contributors to Besu / AERE Network.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -202,14 +202,14 @@ public final class PqAnchorProducer {
     final int sealCap = cfg.maxSealsCarried().orElse(Integer.MAX_VALUE);
     int rejectedIneligible = 0;
     int rejectedInvalid = 0;
-    // HEIGHT-RESOLVED LOOKUP (2026-08-06): the proposer resolves keys AT THE PARENT'S HEIGHT, the
-    // same height R2 will use when it re-checks this certificate. Before this the producer asked a
-    // height-less registry while R2 asked a height-resolved one, so at a rotation height the two
-    // could disagree about which key set applies - the proposer would assemble a certificate the
-    // fleet then refuses, and the round would fail for a reason no log named. Building and
-    // validating now read the same question.
+    // D2 (2026-08-06): the proposer resolves keys AT THE PARENT'S HEIGHT, the same height R2 will
+    // use when it re-checks this certificate. Before this the producer asked a height-less registry
+    // while R2 asked a height-resolved one, so at a rotation height the two could disagree about
+    // which key set applies - the proposer would assemble a certificate the fleet then refuses, and
+    // the round would fail for a reason no log named. Building and validating now read the same
+    // question.
     for (final FalconSeal seal : PqAnchor.sortedByIndex(heard)) {
-      // OWN-HEAD DOOR (b-v2): parentHeader is this node's own head - this method is
+      // D2 (b-v2): the OWN-HEAD door. parentHeader is this node's own head - this method is
       // reached only from the proposer, building the block on top of it. Refusing here for a
       // missing schedule is what stopped block production in PqForkValidatorSetChangeTest.
       final Address signer =
@@ -227,9 +227,9 @@ public final class PqAnchorProducer {
       // THE COST CAP. K is a FLOOR, not a ceiling: without this break the proposer writes every
       // eligible seal it happened to hear, so a K=3 chain at N=7 carries four, five, six or seven.
       // Measured 2026-08-07 on a live seven-node run with the threshold at 4: 42 blocks carried 4
-      // seals, 36 carried 5, 5 carried 6. At 666 bytes a seal that is roughly 1.7 times the header
-      // bytes the same chain would write capped at K, and the extra buys NOTHING: what a verifier
-      // demands is the threshold, not how many seals a proposer volunteers above it.
+      // seals, 36 carried 5, 5 carried 6. At 666 bytes a seal that is 200.9 GB per node per year
+      // instead of 120.5, and the extra buys NOTHING: what a verifier demands is the threshold, not
+      // how many seals a proposer volunteers above it.
       //
       // The break is safe precisely because it is placed AFTER the eligibility and signature checks:
       // every seal counted here has already been verified, so stopping at the cap can never leave

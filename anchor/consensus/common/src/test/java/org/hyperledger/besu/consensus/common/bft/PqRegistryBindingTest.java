@@ -47,8 +47,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * AERE REGISTRY BINDING. The registry says validator i has Falcon key k. Nothing said validator i
- * ever agreed to that, or that anybody holds k's secret.
+ * AERE D-146. The registry says validator i has Falcon key k. Nothing said validator i ever agreed
+ * to that, or that anybody holds k's secret.
  *
  * <p>WHAT WAS MEASURED BEFORE THIS TEST EXISTED, on the real verification path, with the startup
  * gate reporting MATCH and the header ACCEPTED every time:
@@ -68,7 +68,7 @@ import org.junit.jupiter.api.io.TempDir;
  *
  * <p>KEYS. Every Falcon and ECDSA key here is generated in memory, used inside one test method, and
  * never written anywhere but a JUnit temporary directory. Nothing in this file touches the key
- * ceremony or the controls that stand in front of real key generation.
+ * ceremony, the vault, or the three locks that stand in front of real key generation.
  */
 class PqRegistryBindingTest {
 
@@ -172,7 +172,7 @@ class PqRegistryBindingTest {
     // ceremony: the registry writer, who has every FALCON secret. It signs a perfectly valid
     // possession proof for key 0 sitting under validator 1's address. Only the ECDSA claim, which
     // needs validator 1's consensus key, stops it - and that is the whole argument for why a Falcon
-    // proof-of-possession alone does not repair the attribution gap.
+    // proof-of-possession alone does not repair D-146.
     final List<Row> rows = rows();
     rows.get(0).address = holders.get(1).address();
     rows.get(1).address = holders.get(3).address(); // keep addresses distinct
@@ -490,8 +490,8 @@ class PqRegistryBindingTest {
    * Re-sign every row the way THE REGISTRY WRITER would at a key ceremony: it holds every FALCON
    * secret, so it can always produce a valid possession proof for whatever row it just wrote. The
    * ECDSA claim it can produce is the one belonging to the holder of the key on that row, never the
-   * one belonging to the address it filed the key under. That gap is the whole of the attribution
-   * problem this class exists for, and it is why the Falcon half alone repairs nothing.
+   * one belonging to the address it filed the key under. That gap is the whole of D-146 and it is
+   * why the Falcon half alone repairs nothing.
    */
   private static void resignAsRegistryWriter(final List<Row> rows) {
     for (int i = 0; i < rows.size(); i++) {

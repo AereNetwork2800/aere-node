@@ -1,5 +1,5 @@
 /*
- * Copyright contributors to Besu / Aere Network.
+ * Copyright contributors to Besu / AERE Network.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -56,15 +56,15 @@ import org.junit.jupiter.api.io.TempDir;
 import org.mockito.quality.Strictness;
 
 /**
- * THE SECOND HALF OF THE FLEET-RESTART CHAIN DEATH: the heard seals themselves.
+ * D-141. THE SECOND HALF OF THE FLEET-RESTART CHAIN DEATH: the heard seals themselves.
  *
  * <p>MEASURED ON A NETWORK FIRST, NOT ASSUMED. With the anchor armed at K&gt;0, a SIMULTANEOUS
- * restart of all seven validators kills the chain permanently, measured on an isolated rehearsal
- * network. The FIRST half of that deadlock was the registry, repaired the same day: it now
- * activates at start-up from chain-head state, and all seven nodes reported
- * "anchor activation at STARTUP from head state: SUCCEEDED". The chain died anyway. The refusal
- * only changed shape, from "registry address-bound=false" to "registry address-bound=TRUE ...
- * Heard 0 seal(s)", frozen 150 s then 298 s.
+ * restart of all seven validators kills the chain permanently (rehearsal
+ * repetitie-activare-2026-08-05, isolated chain 330858). The FIRST half of that deadlock was the
+ * registry, repaired the same day: it now activates at start-up from chain-head state, and all
+ * seven nodes reported "anchor activation at STARTUP from head state: SUCCEEDED". The chain died
+ * anyway. The refusal only changed shape, from "registry address-bound=false" to "registry
+ * address-bound=TRUE ... Heard 0 seal(s)", frozen 150 s then 298 s.
  *
  * <p>THE SECOND CIRCLE. The Falcon seals over M(head) travel on nothing but the Commit messages of
  * the head block, and those are never replayed after a restart. They exist nowhere else: the head's
@@ -100,6 +100,8 @@ import org.mockito.quality.Strictness;
  * real simultaneous restart with a binary built from this tree. That needs the rehearsal network and
  * is separate evidence. This class measures every decision that recovery depends on.
  */
+// The D-141 label is our internal finding id. It names a fact about this
+// code, not anything outside it.
 public class PqSealPersistenceTest {
 
   /** Anchor activation height H. */
@@ -111,7 +113,7 @@ public class PqSealPersistenceTest {
   /** Height from which the staged threshold K is in force. */
   private static final long K_AT = H + 10L;
 
-  /** The threshold with full margin at N=7: K=3, so the margin equals f. */
+  /** The founder's decision of 2026-08-05: N=7 stays, and K=3 is the value with full margin. */
   private static final int K = 3;
 
   private static final int N = 7;
@@ -136,7 +138,7 @@ public class PqSealPersistenceTest {
   public void setUp() throws Exception {
     dataDirectory = Files.createDirectories(tmp.resolve("besu-data"));
 
-    // REGISTRY BINDING: v2, proof-bound, bound at H. See PqV2Fixture.
+    // AERE D-146 (2026-08-06): v2, proof-bound, bound at H. See PqV2Fixture.
     final KeccakDigest kd = new KeccakDigest(256);
     final StringBuilder manifest =
         new StringBuilder("{\"config\":{\"aereFalconRegistry\":{")
@@ -257,8 +259,8 @@ public class PqSealPersistenceTest {
   /**
    * Persisting seals is only defensible because a seal is SELF-AUTHENTICATING: it is re-verified at
    * read, against the anchored registry, over M rebuilt from the head this process just loaded. If
-   * that were not so, the file would be exactly the unbound-registry defect in another coat -
-   * state believed because it sits in a file a node can be pointed at.
+   * that were not so, the file would be exactly defect A8 in another coat - state believed because
+   * it sits in a file a node can be pointed at.
    *
    * <p>Three shapes of forgery are in the one file, because "a forged seal" is not one thing:
    *

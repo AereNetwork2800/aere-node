@@ -1,5 +1,5 @@
 /*
- * Copyright contributors to Besu / Aere Network.
+ * Copyright contributors to Besu / AERE Network.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -39,7 +39,7 @@ import org.slf4j.LoggerFactory;
  * <ul>
  *   <li>{@code quorum(N)} is Besu's own {@link BftHelpers#calculateRequiredValidatorQuorum(int)},
  *       {@code ceil(2N/3)}. At N=7 that is {@code ceil(14/3) = 5}, so the highest configurable
- *       threshold at that set size is <b>4</b>.
+ *       threshold on chain 2800 as it stands is <b>4</b>.
  *   <li>{@code K = quorum} is a GUARANTEED HALT, and that is measured, not argued. A proposer
  *       assembles its certificate out of the Falcon seals it heard on Commit messages, and the block
  *       is IMPORTED at the quorum-th Commit; after the import {@code QbftController.consumeMessage}
@@ -59,9 +59,9 @@ import org.slf4j.LoggerFactory;
  * </ul>
  *
  * <p><b>What is a refusal and what is only a shout.</b> Above {@code quorum - f} the schedule is
- * still reachable but has no margin against f silent or keyless signers, which is a measured
- * exposure of its own. That is a deliberate operator choice with a real cost, so it gets a loud
- * WARN and the node starts. At or above {@code quorum} the schedule is not reachable at all, so it gets a
+ * still reachable but has no margin against f silent or keyless signers, which is the measured A10
+ * and A13 exposure. That is a deliberate operator choice with a real cost, so it gets a loud WARN and
+ * the node starts. At or above {@code quorum} the schedule is not reachable at all, so it gets a
  * refusal. A guard that refused both would take the emergency ladder away; a guard that shouted for
  * both would be the log line this class exists to replace.
  *
@@ -76,8 +76,8 @@ import org.slf4j.LoggerFactory;
  * count the validators" is not "the threshold is probably fine".
  *
  * <p><b>Inert when the anchor is not armed.</b> With no {@code aere.pq.anchorBlock}, or with the
- * anchor emergency-disarmed, this method returns before it computes anything, so a binary carrying
- * it behaves exactly as it did before on any chain where the anchor is armed on no node.
+ * anchor emergency-disarmed, this method returns before it computes anything, so a binary carrying it
+ * behaves exactly as today on chain 2800, where the anchor is armed on no node.
  */
 public final class PqAnchorThresholdGuard {
 
@@ -91,13 +91,26 @@ public final class PqAnchorThresholdGuard {
   /**
    * The highest seal threshold that may be configured for a validator set of this size.
    *
-   * <p>One below the QBFT quorum. At N=7 this is 4.
+   * <p>REVISED 2026-08-20, and the revision is a measurement, not an opinion. Until D-227
+   * (2026-08-14) a proposer could gather at most {@code quorum} seals: the block imported at the
+   * quorum-th Commit and {@code QbftController.consumeMessage} discarded every later Commit, so this
+   * method returned {@code quorum - 1} and the class doc below carries that history. D-227 (the
+   * late-seal salvage, {@code PqLateSealSalvageTest}) extracts the Falcon seal BEFORE the height
+   * gate discards the message, so the cache now accumulates seals from every ALIVE keyed validator.
+   * Measured on mainnet 2800 across 5,400 anchor blocks (2026-08-18..20): certificates carry 8 and 9
+   * seals at N=9, i.e. strictly more than quorum=6, which under the old mechanics was impossible.
+   *
+   * <p>The bound that remains fatal is availability under the tolerated fault budget: with f
+   * validators Byzantine or down, at most {@code N - f} seals can ever exist, so a threshold above
+   * {@code N - f} halts anchors inside the design's own fault model. At N=9 this is 7; at N=7 it is
+   * 5. A threshold at or above the quorum is now a LIVENESS TAX (anchors wait for late seals),
+   * shouted below, not a guaranteed halt.
    *
    * @param validatorCount the number of validators, at least 1
-   * @return the highest configurable threshold K
+   * @return the highest configurable threshold K, {@code N - f}
    */
   public static int maxConfigurableThreshold(final int validatorCount) {
-    return BftHelpers.calculateRequiredValidatorQuorum(validatorCount) - 1;
+    return validatorCount - byzantineBudget(validatorCount);
   }
 
   /**
@@ -150,7 +163,7 @@ public final class PqAnchorThresholdGuard {
     }
 
     final int quorum = BftHelpers.calculateRequiredValidatorQuorum(validatorCount);
-    final int maxConfigurable = quorum - 1;
+    final int maxConfigurable = maxConfigurableThreshold(validatorCount);
     final int f = byzantineBudget(validatorCount);
     final int noMarginAbove = quorum - f;
 
@@ -169,7 +182,7 @@ public final class PqAnchorThresholdGuard {
         highest = effective;
         highestAt = at;
       }
-      if (effective >= quorum && fatalHeight < 0L) {
+      if (effective > validatorCount - f && fatalHeight < 0L) {
         fatalHeight = at;
         fatalThreshold = effective;
       }
@@ -187,21 +200,18 @@ public final class PqAnchorThresholdGuard {
               + validatorCount
               + " validators this node is starting into is "
               + quorum
-              + " (ceil(2N/3)). The highest threshold that may be configured at this set size is "
+              + " (ceil(2N/3)) with f = "
+              + f
+              + ". The highest threshold that may be configured at this set size is "
               + maxConfigurable
-              + ". WHAT THIS MEANS: a proposer builds its certificate out of the Falcon seals it "
-              + "heard on Commit messages, and the block is imported at the quorum-th Commit; every "
-              + "Commit arriving after that import is discarded as targeting a height not above the "
-              + "chain head, so a proposer can gather at most quorum seals at ANY validator-set "
-              + "size. Measured on an isolated N=4 network with quorum 3: k=3 on every header above "
-              + "the activation height, never 4, with all four nodes keyed and healthy. A threshold "
-              + "of "
+              + " = N - f. WHAT THIS MEANS (doctrine revised 2026-08-20 for D-227 late-seal "
+              + "salvage): the seal cache accumulates seals from every ALIVE keyed validator, "
+              + "measured on mainnet 2800 as 8-9 seals per certificate at N=9 across 5,400 anchors. "
+              + "But with f validators Byzantine or down - the design's own fault budget - at most "
+              + "N - f seals can ever exist, so a threshold of "
               + fatalThreshold
-              + " therefore requires that ALL of the first "
-              + quorum
-              + " Commits carry a valid and eligible Falcon seal; one validator without a key among "
-              + "them, or one seal that does not verify, and no proposer proposes again. That is a "
-              + "halt, not a degradation, and it starts at height "
+              + " makes anchor blocks unreachable inside the tolerated fault model. That is a halt "
+              + "bought by configuration, and it starts at height "
               + fatalHeight
               + ". WHAT TO DO: lower the step to at most "
               + maxConfigurable
@@ -217,6 +227,26 @@ public final class PqAnchorThresholdGuard {
                   ? Integer.toString(anchorConfig.minSealsCeiling().getAsInt())
                   : "none")
               + ".");
+    }
+
+    if (highest >= quorum) {
+      LOG.warn(
+          "AERE PQ ANCHOR: threshold guard PASSED at a QUORUM-OR-ABOVE threshold. K reaches {} at "
+              + "height {}; quorum for {} validators is {} and N - f is {}. Reachability now rests "
+              + "on the D-227 late-seal salvage (measured on mainnet: 8-9 seals per certificate), "
+              + "and the margin under the fault budget is {}: with f={} validators down, anchors "
+              + "wait until {} of the remaining {} carry valid seals. This is the operator's "
+              + "explicit choice of a liveness tax for a quorum-grade certificate.",
+          highest,
+          highestAt,
+          validatorCount,
+          quorum,
+          validatorCount - f,
+          (validatorCount - f) - highest,
+          f,
+          highest,
+          validatorCount - f);
+      return;
     }
 
     if (highest > noMarginAbove) {

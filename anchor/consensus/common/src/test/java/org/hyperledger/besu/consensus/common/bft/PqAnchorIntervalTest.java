@@ -2,10 +2,8 @@
  * AERE, 2026-08-07. The anchor interval: a certificate on every Nth block instead of every block.
  *
  * WHY THIS EXISTS. At ~523 ms per block we produce 165,248 blocks per day, 23 times more than
- * Ethereum. A certificate in EVERY block multiplies the header by almost five even with the cap at
- * K=3, and on a chain with empty blocks the headers are close to everything that gets written to
- * disk. So that multiplier is the multiplier of database growth, and the design does not fit on a
- * reasonably provisioned node. The interval divides it by N.
+ * Ethereum. A certificate in EVERY block costs 120.5 GB per year per node even with the cap at K=3.
+ * The fleet's disks are 38 and 75 GB, so the design does not fit anywhere.
  *
  * WHY IT IS SAFE, and this is the argument that has to hold, not the saving. Block hashes chain:
  * block N+1 commits to the hash of N. So an anchor at height A, whose vanityData binds a Falcon
@@ -132,10 +130,10 @@ class PqAnchorIntervalTest {
   // ---------------------------------------------------------------------------------------------
   @Test
   void aNodeWithNoAnchorAtAllHasNoAnchorHeights() {
-    final PqAnchorConfig niciodata = PqAnchorConfig.never(2800L).withAnchorInterval(OptionalInt.of(100));
+    final PqAnchorConfig never = PqAnchorConfig.never(2800L).withAnchorInterval(OptionalInt.of(100));
     for (final long n : new long[] {0L, 1L, H, H + 100, Long.MAX_VALUE - 1}) {
-      assertThat(niciodata.isAnchorHeight(n)).as("height %d", n).isFalse();
-      assertThat(niciodata.anchorAppliesAt(n)).as("height %d", n).isFalse();
+      assertThat(never.isAnchorHeight(n)).as("height %d", n).isFalse();
+      assertThat(never.anchorAppliesAt(n)).as("height %d", n).isFalse();
     }
   }
 

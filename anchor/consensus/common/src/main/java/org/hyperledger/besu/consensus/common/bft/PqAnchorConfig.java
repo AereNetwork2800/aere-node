@@ -1,5 +1,5 @@
 /*
- * Copyright contributors to Besu / Aere Network.
+ * Copyright contributors to Besu / AERE Network.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -103,19 +103,18 @@ import org.slf4j.LoggerFactory;
  * here happens before the node has joined the quorum, is visible in {@code systemctl status} in
  * second zero, and is repaired with one line and one restart, at a pace the operator controls. The
  * risk that IS real is a bad shared template plus a parallel fleet restart: at quorum 5 of 7 that is
- * not degradation, it is a dead chain. The net for it is the operating rule that goes with this
- * configuration - restart one at a time, never in parallel - and a preflight that computes its
- * verdict from THIS code path rather than from a second reading of the same strings.
+ * not degradation, it is a dead chain. The net for it is the one already written in the runbook -
+ * restart one at a time, never in parallel - and a preflight that computes its verdict from THIS
+ * code path rather than from a second reading of the same strings.
  *
- * <p><b>HONEST LIMITATION, stated in code because it is the same defect class as an unbound
- * registry.</b> The values here are read from LOCAL system properties or environment variables,
- * exactly like {@code aere.falcon.registry} is today. They are NOT yet read from the genesis {@code
- * config.qbft} / {@code config.transitions.qbft}, and there is NO consensus binding on them: two
- * nodes configured with different H or different K schedules will disagree about which headers are
- * valid. Wiring these to genesis, and refusing to start when the Falcon registry does not match the
- * genesis {@code pqRegistryHash}, is a PRECONDITION of arming and is tracked as the fork-activation
- * and registry work items. Until that lands, a non-default value here is a laboratory setting, not
- * a deployment.
+ * <p><b>HONEST LIMITATION, stated in code because it is the same defect class as A8.</b> The values
+ * here are read from LOCAL system properties or environment variables, exactly like {@code
+ * aere.falcon.registry} is today. They are NOT yet read from the genesis {@code config.qbft} /
+ * {@code config.transitions.qbft}, and there is NO consensus binding on them: two nodes configured
+ * with different H or different K schedules will disagree about which headers are valid. Wiring
+ * these to genesis, and refusing to start when the Falcon registry does not match the genesis {@code
+ * pqRegistryHash}, is a PRECONDITION of arming and is tracked as the fork-activation and registry
+ * work items. Until that lands, a non-default value here is a laboratory setting, not a deployment.
  */
 public final class PqAnchorConfig {
 
@@ -155,10 +154,9 @@ public final class PqAnchorConfig {
    * <p>MEASURED 2026-08-07, and this is why the property exists. A Falcon-512 seal is 666 bytes. The
    * seal counts observed on a live seven-node run with the threshold at 4 were: 42 blocks with 4, 36
    * with 5, 5 with 6. The rehearsal's median header of 3838 bytes is {@code (3838-525)/666 = 4.97}
-   * seals. Header bytes therefore scale with the seals actually attached: five seals is about 1.7
-   * times what the same chain writes capped at K=3, and about seven times a seal-less header. The
-   * figure used before that day had been computed for a SINGLE seal, so it understated the cost by
-   * about 4.4x.
+   * seals. Per node per year, at ~165248 blocks/day: one seal 40.2 GB, three 120.5 GB, five 200.9
+   * GB, seven 281.2 GB. The figure carried in our own documents until that day, 45.2 GB/year, is
+   * 1.13 seals: it had been computed for a single seal and was wrong by 4.4x.
    *
    * <p>Setting this to K therefore removes ~40% of the anchor's disk cost and takes nothing from the
    * quorum margin, because the margin is decided by the THRESHOLD a verifier requires, not by how
@@ -190,11 +188,10 @@ public final class PqAnchorConfig {
    *
    * and it is a knob, not an accident.
    *
-   * <p>MEASURED 2026-08-07, at K=3 capped, 666 bytes a seal: the certificate cost falls in exact
-   * proportion to the interval, so every 10th block costs a tenth of the every-block figure, every
-   * 100th a hundredth, every 256th about a 250th. Against a ~523 ms block, an interval of 100 buys
-   * that hundredfold saving for a rewritable tail that grows from about half a second to about
-   * fifty-two seconds. Algorand ships the same shape at 1 in 256.
+   * <p>MEASURED 2026-08-07, at K=3 capped, ~165248 blocks/day, 666 bytes a seal, per node per year:
+   * every block 120.5 GB; every 10th 12.1 GB; every 100th 1.2 GB; every 256th 0.5 GB. Against a
+   * ~523 ms block, an interval of 100 buys a hundredfold saving for a rewritable tail that grows
+   * from about half a second to about fifty-two seconds. Algorand ships the same shape at 1 in 256.
    *
    * <p>UNSET MEANS EVERY BLOCK, which is today's design and the strongest setting. As with the seal
    * cap, a weakening never arrives as a default; it has to be asked for.
@@ -225,14 +222,14 @@ public final class PqAnchorConfig {
 
   /**
    * The stable, greppable code carried by every startup refusal raised while reading this
-   * configuration, in the shape of the registry-binding refusal {@code AERE-PQC-REG-MISMATCH-01}.
+   * configuration, in the shape of the A8 registry refusal {@code AERE-PQC-REG-MISMATCH-01}.
    */
   public static final String REFUSAL_CODE = "AERE-PQC-ANCHOR-CONF-01";
 
   /**
-   * MIN-SEALS FLOOR: the greppable name of the guard that refuses an armed anchor whose schedule
-   * never demands a single signature. Named, and not just a message, so that a check can ask whether
-   * the guard EXISTS rather than whether some prose happens to be present.
+   * D-147: the greppable name of the guard that refuses an armed anchor whose schedule never demands
+   * a single signature. Named, and not just a message, so that a check can ask whether the guard
+   * EXISTS rather than whether some prose happens to be present.
    */
   public static final String REFUSAL_MIN_SEALS_FLOOR = REFUSAL_CODE + "/minSealsFloor";
 
@@ -561,12 +558,12 @@ public final class PqAnchorConfig {
           "AERE PQ ANCHOR: certificate carried every {} block(s) from H={}, not every block. The "
               + "hash chain makes each anchor protect everything BELOW it, so what stays rewritable "
               + "by an adversary holding every classical validator key is the TAIL since the last "
-              + "anchor: fork depth <= {} blocks. This is a DELIBERATE weakening bought for header "
-              + "size: the certificate cost falls to roughly 1/{} of the every-block figure.",
+              + "anchor: fork depth <= {} blocks. This is a DELIBERATE weakening bought for disk: "
+              + "at K=3 capped it is about {} GB per node per year instead of about 120.",
           iv,
           config.anchorBlock,
           iv,
-          iv);
+          String.format("%.1f", 120.5 / iv));
     }
     if (config.maxSealsCarried().isPresent() && config.everActive()) {
       LOG.warn(
@@ -575,7 +572,7 @@ public final class PqAnchorConfig {
               + "header cost and takes NOTHING from the quorum margin, which is decided by the "
               + "threshold a verifier demands, not by how many seals a proposer volunteers above "
               + "it. Measured 2026-08-07: uncapped, a K=3 chain at N=7 carries about five seals, "
-              + "which is about 1.7 times the header bytes it writes capped at K.",
+              + "which is 200.9 GB per node per year; capped at K it is 120.5 GB.",
           config.maxSealsCarried().getAsInt(),
           config.highestEffectiveMinSeals());
     }
@@ -731,8 +728,8 @@ public final class PqAnchorConfig {
   }
 
   /**
-   * THE MIN-SEALS FLOOR. A schedule whose effective K is ZERO at every height leaves the anchor
-   * ARMED as a structure and completely toothless, for ever.
+   * D-147, THE MIN-SEALS FLOOR. A schedule whose effective K is ZERO at every height leaves the
+   * anchor ARMED as a structure and completely toothless, for ever.
    *
    * <p>WHAT THE CODE ALREADY GUARDED, and why that was not enough. The loader already refuses a
    * MISSING schedule, in its own words: {@code "the threshold schedule is missing or empty, so K
@@ -740,12 +737,12 @@ public final class PqAnchorConfig {
    * exactly what the danger was. But the guard only fired on an ABSENT schedule. A schedule that is
    * PRESENT and of the shape {@code <H>:0} reaches the same end state and went through unseen.
    *
-   * <p>WHY THIS IS NOT THEORETICAL: it is the very shape a staged activation recommends, one that
+   * <p>WHY THIS IS NOT THEORETICAL: it is the very shape our activation plan recommends, one that
    * STARTS at K=0 as a warm-up window and rises to 3 later. If the second half of the line is lost,
    * to a truncated environment variable or a misplaced quote, what is left is {@code <H>:0}. The
    * nodes start, every tool comes out green because each of them measures what was ASKED FOR and
-   * the ask is valid, and the threshold stays zero for ever. Not even a tool that compares the
-   * effective threshold against the requested one catches this: here both of them are zero.
+   * the ask is valid, and the threshold stays zero for ever. Not even ancora-prag-efectiv.sh
+   * catches this: it compares what came out against what was asked for, and here both are zero.
    *
    * <p>The warm-up window stays perfectly legal: this looks at the HIGHEST K in the whole schedule,
    * after the emergency ceiling, so {@code H:0,H+165000:3} passes and {@code H:0} on its own does
@@ -1028,8 +1025,9 @@ public final class PqAnchorConfig {
         .append(expected)
         .append('\n')
         .append("  FIX       correct BESU_OPTS on THIS node and restart ONLY this node\n")
-        .append("  WARNING   if the same value is on all seven: restart one at a time,\n")
-        .append("            never in parallel. At quorum 5 of 7 you lose the chain.\n")
+        .append("  WARNING   if the same value is on every node: restart one at a time,\n")
+        .append("            never in parallel. The chain stops as soon as more than f\n")
+        .append("            validators are down at once, whatever the set size is today.\n")
         .append("  EMERGENCY ")
         .append(PROPERTY_DISABLE)
         .append("=true starts the node with the anchor off and shouts at every block");
@@ -1232,7 +1230,7 @@ public final class PqAnchorConfig {
    * and forces A to be reproduced, which needs a Falcon quorum. What an adversary holding every
    * classical validator key can still rewrite is the TAIL since the last anchor. Therefore
    * {@code fork depth <= interval}. At ~523 ms a block, an interval of 100 is about 52 seconds of
-   * rewritable tail, against about half a second at interval 1, at a hundredth of the header cost.
+   * rewritable tail, against about half a second at interval 1, and it costs a hundredth of the disk.
    *
    * @param interval the interval, or empty for every block
    * @return a copy of this configuration carrying the interval

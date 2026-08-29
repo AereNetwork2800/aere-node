@@ -1,5 +1,5 @@
 /*
- * Copyright contributors to Besu / Aere Network.
+ * Copyright contributors to Besu / AERE Network.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -51,8 +51,8 @@ import org.slf4j.LoggerFactory;
  * remove.
  *
  * <p><b>Inert when the anchor is not configured.</b> With no {@code aere.pq.anchorBlock} this method
- * returns before it looks at the sync mode, so a binary carrying it behaves exactly as it did
- * before on any chain where the anchor is not configured on any node.
+ * returns before it looks at the sync mode, so a binary carrying it behaves exactly as today on
+ * chain 2800 as it stands, where the anchor is not configured on any node.
  */
 public final class PqAnchorSyncModeGuard {
 

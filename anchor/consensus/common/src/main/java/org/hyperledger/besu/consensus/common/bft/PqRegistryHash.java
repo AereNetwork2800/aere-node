@@ -34,7 +34,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * AERE GENESIS BINDING: bind the Falcon validator-index-to-public-key REGISTRY to consensus.
+ * AERE A8: bind the Falcon validator-index-to-public-key REGISTRY to consensus.
  *
  * <p>THE DEFECT THIS EXISTS TO CLOSE. Measured by reading {@code FalconSealSupport}: the registry
  * that answers "which Falcon public key is validator index i" can be loaded from a plain local
@@ -81,7 +81,7 @@ public final class PqRegistryHash {
   public static final String DOMAIN_V1 = "AERE-PQ-REGISTRY-1";
 
   /**
-   * Domain tag of the canonical v2 pre-image: the same registry PLUS the row binding proofs. A
+   * Domain tag of the canonical v2 pre-image: the same registry PLUS the D-146 binding proofs. A
    * separate tag, and not a flag inside v1, so that a v1 file and a v2 file can never hash equal and
    * a downgrade that strips the proofs cannot satisfy a schedule entry that was written for v2.
    */
@@ -126,8 +126,8 @@ public final class PqRegistryHash {
     private final int index;
     private final byte[] address; // 20 bytes, or null when the source is not address-bound
     private final byte[] publicKey;
-    private final byte[] possessionProof; // row binding proof, or null in a v1 registry
-    private final byte[] claimProof; // row binding proof, or null in a v1 registry
+    private final byte[] possessionProof; // D-146, or null in a v1 registry
+    private final byte[] claimProof; // D-146, or null in a v1 registry
 
     Entry(final int index, final byte[] address, final byte[] publicKey) {
       this(index, address, publicKey, null, null);
@@ -174,7 +174,7 @@ public final class PqRegistryHash {
     }
 
     /**
-     * ROW BINDING. The Falcon signature by this row's own key over the binding pre-image, proving somebody
+     * D-146. The Falcon signature by this row's own key over the binding pre-image, proving somebody
      * holds the matching secret.
      *
      * @return the possession proof, or null in a v1 registry
@@ -184,9 +184,8 @@ public final class PqRegistryHash {
     }
 
     /**
-     * ROW BINDING. The ECDSA signature by this row's own VALIDATOR key over the binding pre-image.
-     * This is the half a registry writer cannot forge, and therefore the half that closes both
-     * rebinding a row to another validator's address and swapping two rows.
+     * D-146. The ECDSA signature by this row's own VALIDATOR key over the binding pre-image. This is
+     * the half a registry writer cannot forge, and therefore the half that closes T3 and T6.
      *
      * @return the claim proof, or null in a v1 registry
      */
@@ -209,9 +208,9 @@ public final class PqRegistryHash {
     private final String sourcePath;
     private final List<Entry> entries; // ascending index, contiguous from 0
     private final boolean addressBound;
-    private final boolean proofBound; // every row carries both binding proofs
-    private final long declaredChainId; // the chainId the proofs were signed over
-    private final long bindHeight; // the activation height the proofs were signed over
+    private final boolean proofBound; // D-146: every row carries both binding proofs
+    private final long declaredChainId; // D-146: the chainId the proofs were signed over
+    private final long bindHeight; // D-146: the activation height the proofs were signed over
 
     Registry(
         final SourceKind kind,
@@ -284,7 +283,7 @@ public final class PqRegistryHash {
     }
 
     /**
-     * ROW BINDING. Whether every row carries a verified Falcon possession proof and a verified validator
+     * D-146. Whether every row carries a verified Falcon possession proof and a verified validator
      * claim. False for every registry written before 2026-08-06.
      *
      * @return true iff proof-bound
@@ -294,7 +293,7 @@ public final class PqRegistryHash {
     }
 
     /**
-     * ROW BINDING. The chain id the binding proofs were signed over, as the FILE declares it. Cross-checked
+     * D-146. The chain id the binding proofs were signed over, as the FILE declares it. Cross-checked
      * against the node's real chain id by {@link #verifyOrAbort}: a registry lifted from the scratch
      * chain carries proofs that verify perfectly among themselves and belong to another chain.
      *
@@ -305,7 +304,7 @@ public final class PqRegistryHash {
     }
 
     /**
-     * ROW BINDING. The pqRegistryHash schedule height the binding proofs were signed over, so a row
+     * D-146. The pqRegistryHash schedule height the binding proofs were signed over, so a row
      * retired at one rotation cannot be replayed into a later registry.
      *
      * @return the bind height, or -1 when not proof-bound
@@ -382,7 +381,7 @@ public final class PqRegistryHash {
   }
 
   /**
-   * ROW BINDING. The canonical v2 pre-image: everything v1 commits to, plus the activation height and the
+   * D-146. The canonical v2 pre-image: everything v1 commits to, plus the activation height and the
    * two binding proofs of every row.
    *
    * <pre>
@@ -407,7 +406,7 @@ public final class PqRegistryHash {
    * outside it, they would be advisory: a node could be handed the same registry with the proof
    * fields deleted, it would hash the same, satisfy the schedule, and load without ever verifying
    * anything. With them inside, stripping a proof is a different registry with a different hash and
-   * the existing genesis-binding guard refuses it. That is also why v2 has its OWN domain tag: a v1 file cannot
+   * the existing A8 guard refuses it. That is also why v2 has its OWN domain tag: a v1 file cannot
    * collide with a v2 schedule entry, so a format downgrade is refused by machinery that already
    * exists rather than by a new rule that could be forgotten.
    *
@@ -436,7 +435,7 @@ public final class PqRegistryHash {
   }
 
   /**
-   * ROW BINDING. keccak256 of the canonical v2 pre-image, as 64-hex with no {@code 0x}.
+   * D-146. keccak256 of the canonical v2 pre-image, as 64-hex with no {@code 0x}.
    *
    * @param registry the loaded registry, which must be proof-bound
    * @param chainId the chain id this registry is bound to
@@ -447,7 +446,7 @@ public final class PqRegistryHash {
   }
 
   /**
-   * ROW BINDING. The canonical hash OF THIS REGISTRY: v2 when it carries binding proofs, v1 when it does
+   * D-146. The canonical hash OF THIS REGISTRY: v2 when it carries binding proofs, v1 when it does
    * not. Every comparison against a schedule entry goes through here, so a proof-bound registry is
    * compared as v2 everywhere and a legacy one keeps exactly the number it had before this change.
    *
@@ -460,13 +459,13 @@ public final class PqRegistryHash {
   }
 
   /**
-   * ROW BINDING. The ARMING precondition: refuse to arm the anchor over a registry whose rows are not
+   * D-146. The ARMING precondition: refuse to arm the anchor over a registry whose rows are not
    * bound to their validator addresses by signatures.
    *
    * <p>The shape is deliberately the same as {@code AERE-PQC-REG-ARM-01}, which already refuses to
    * arm over a registry with no validator addresses at all, and for the same reason: arming is the
    * last moment at which the registry format can still be changed. The anchor contract is immutable
-   * once written, so a fleet armed over unbound rows carries that defect for the life of the chain.
+   * once written, so a fleet armed over unbound rows carries D-146 for the life of the chain.
    *
    * <p>WIRED 2026-08-06. It is called from {@code
    * FalconSealSupport.requireRegistryBindingProofsOrAbort()}, in the constructor, immediately after
@@ -484,7 +483,7 @@ public final class PqRegistryHash {
     }
     throw new RegistryConfigException(
         "AERE-PQC-REG-ARM-02",
-        "AERE PQC ROW-BINDING: REFUSING TO ARM (fail-closed) over the registry "
+        "AERE PQC D-146: REFUSING TO ARM (fail-closed) over the registry "
             + (registry == null ? "(none)" : "'" + registry.sourcePath() + "'")
             + ", which carries NO binding proofs. Nothing in such a registry connects a Falcon "
             + "public key to the validator address on the same row, so whoever writes the file "
@@ -569,7 +568,7 @@ public final class PqRegistryHash {
     } catch (final IOException e) {
       throw new RegistryConfigException(
           "AERE-PQC-REG-LOAD-01",
-          "AERE PQC GENESIS-BINDING: cannot read the Falcon registry file '"
+          "AERE PQC A8: cannot read the Falcon registry file '"
               + path
               + "': "
               + e
@@ -582,7 +581,7 @@ public final class PqRegistryHash {
     if (countRaw == null) {
       throw new RegistryConfigException(
           "AERE-PQC-REG-LOAD-02",
-          "AERE PQC GENESIS-BINDING: the Falcon registry '"
+          "AERE PQC A8: the Falcon registry '"
               + path
               + "' has no 'count' property. Refusing to continue (fail-closed): without a declared "
               + "count there is no way to tell a complete registry from one that lost its last "
@@ -591,7 +590,7 @@ public final class PqRegistryHash {
     }
     final int count = parsePositiveInt(countRaw, "count", path.toString());
 
-    // AERE ROW BINDING. Header fields of the v2 format. A v1 node reading a v2 file does NOT silently
+    // AERE D-146. Header fields of the v2 format. A v1 node reading a v2 file does NOT silently
     // ignore these: parseIndexOrThrow refuses an unrecognised key, so an old binary handed a bound
     // registry REFUSES rather than loading it with the proofs dropped. That is the correct
     // direction of failure and it is why the fields are plain top-level names.
@@ -628,7 +627,7 @@ public final class PqRegistryHash {
         if (a.length != 20) {
           throw new RegistryConfigException(
               "AERE-PQC-REG-LOAD-03",
-              "AERE PQC GENESIS-BINDING: registry '"
+              "AERE PQC A8: registry '"
                   + path
                   + "' entry "
                   + i
@@ -679,7 +678,7 @@ public final class PqRegistryHash {
     if (cfg.isMissingNode()) {
       throw new RegistryConfigException(
           "AERE-PQC-REG-LOAD-04",
-          "AERE PQC GENESIS-BINDING: genesis '"
+          "AERE PQC A8: genesis '"
               + genesisPath
               + "' has no config.aereFalconRegistry manifest. Refusing to continue (fail-closed).");
     }
@@ -700,7 +699,7 @@ public final class PqRegistryHash {
     } catch (final IOException e) {
       throw new RegistryConfigException(
           "AERE-PQC-REG-LOAD-01",
-          "AERE PQC GENESIS-BINDING: cannot read '" + path + "': " + e + ". Refusing to continue (fail-closed).");
+          "AERE PQC A8: cannot read '" + path + "': " + e + ". Refusing to continue (fail-closed).");
     }
     int i = 0;
     while (i < raw.length && Character.isWhitespace((char) (raw[i] & 0xff))) {
@@ -721,7 +720,7 @@ public final class PqRegistryHash {
     if (cfg == null || cfg.isMissingNode() || !cfg.has("count")) {
       throw new RegistryConfigException(
           "AERE-PQC-REG-LOAD-05",
-          "AERE PQC GENESIS-BINDING: manifest '" + source + "' has no 'count'. Refusing (fail-closed).");
+          "AERE PQC A8: manifest '" + source + "' has no 'count'. Refusing (fail-closed).");
     }
     final int count = parsePositiveInt(cfg.get("count").asText(), "count", source);
 
@@ -749,7 +748,7 @@ public final class PqRegistryHash {
       } catch (final NumberFormatException e) {
         throw new RegistryConfigException(
             "AERE-PQC-REG-LOAD-18",
-            "AERE PQC GENESIS-BINDING: manifest '"
+            "AERE PQC A8: manifest '"
                 + source
                 + "' has the unrecognised field '"
                 + n
@@ -762,7 +761,7 @@ public final class PqRegistryHash {
     if (!strays.isEmpty()) {
       throw new RegistryConfigException(
           "AERE-PQC-REG-LOAD-09",
-          "AERE PQC GENESIS-BINDING: manifest '"
+          "AERE PQC A8: manifest '"
               + source
               + "' declares count="
               + count
@@ -795,7 +794,7 @@ public final class PqRegistryHash {
       if (e == null) {
         throw new RegistryConfigException(
             "AERE-PQC-REG-LOAD-06",
-            "AERE PQC GENESIS-BINDING: manifest '"
+            "AERE PQC A8: manifest '"
                 + source
                 + "' declares count="
                 + count
@@ -809,7 +808,7 @@ public final class PqRegistryHash {
         if (a == null || !a.isTextual() || k == null || !k.isTextual()) {
           throw new RegistryConfigException(
               "AERE-PQC-REG-LOAD-07",
-              "AERE PQC GENESIS-BINDING: manifest '"
+              "AERE PQC A8: manifest '"
                   + source
                   + "' entry "
                   + i
@@ -819,7 +818,7 @@ public final class PqRegistryHash {
         if (addr.length != 20) {
           throw new RegistryConfigException(
               "AERE-PQC-REG-LOAD-03",
-              "AERE PQC GENESIS-BINDING: manifest '"
+              "AERE PQC A8: manifest '"
                   + source
                   + "' entry "
                   + i
@@ -842,7 +841,7 @@ public final class PqRegistryHash {
       } else {
         throw new RegistryConfigException(
             "AERE-PQC-REG-LOAD-08",
-            "AERE PQC GENESIS-BINDING: manifest '"
+            "AERE PQC A8: manifest '"
                 + source
                 + "' entry "
                 + i
@@ -859,7 +858,7 @@ public final class PqRegistryHash {
    * -Werror}, so a concrete collection type in a method signature is a build FAILURE, not a style
    * note. This file had been type-checked standalone with {@code javac -Xlint:all} and reported
    * clean; that is a weaker statement than it sounds, and the difference is the whole reason the
-   * wiring had to be compiled in the real tree before this could be called closed. {@code
+   * wiring had to be compiled in the real tree before A8 could be called closed. {@code
    * NavigableMap} keeps the guarantee the code actually relies on, which is ascending key order.
    */
   private static Registry assemble(
@@ -877,7 +876,7 @@ public final class PqRegistryHash {
     if (pks.size() != count) {
       throw new RegistryConfigException(
           "AERE-PQC-REG-LOAD-09",
-          "AERE PQC GENESIS-BINDING: registry '"
+          "AERE PQC A8: registry '"
               + source
               + "' declares count="
               + count
@@ -894,7 +893,7 @@ public final class PqRegistryHash {
       if (!pks.containsKey(i)) {
         throw new RegistryConfigException(
             "AERE-PQC-REG-LOAD-10",
-            "AERE PQC GENESIS-BINDING: registry '"
+            "AERE PQC A8: registry '"
                 + source
                 + "' is missing index "
                 + i
@@ -907,7 +906,7 @@ public final class PqRegistryHash {
       if (pks.get(i).length == 0) {
         throw new RegistryConfigException(
             "AERE-PQC-REG-LOAD-11",
-            "AERE PQC GENESIS-BINDING: registry '" + source + "' index " + i + " has an EMPTY public key. "
+            "AERE PQC A8: registry '" + source + "' index " + i + " has an EMPTY public key. "
                 + "Refusing (fail-closed).");
       }
     }
@@ -920,7 +919,7 @@ public final class PqRegistryHash {
         if (!addrs.containsKey(i)) {
           throw new RegistryConfigException(
               "AERE-PQC-REG-LOAD-12",
-              "AERE PQC GENESIS-BINDING: registry '"
+              "AERE PQC A8: registry '"
                   + source
                   + "' binds addresses for "
                   + addrs.keySet()
@@ -932,7 +931,7 @@ public final class PqRegistryHash {
     } else {
       throw new RegistryConfigException(
           "AERE-PQC-REG-LOAD-12",
-          "AERE PQC GENESIS-BINDING: registry '"
+          "AERE PQC A8: registry '"
               + source
               + "' is MIXED: "
               + addrs.size()
@@ -943,7 +942,7 @@ public final class PqRegistryHash {
     }
 
     // ===============================================================================
-    // AERE ROW BINDING (2026-08-06). UNIQUENESS. Nothing here needs a signature, and it is the half that
+    // AERE D-146 (2026-08-06). UNIQUENESS. Nothing here needs a signature, and it is the half that
     // makes the THRESHOLD real again.
     //
     // MEASURED on the real verification path: a registry carrying ONE public key at TWO indices was
@@ -965,7 +964,7 @@ public final class PqRegistryHash {
       if (first != null) {
         throw new RegistryConfigException(
             "AERE-PQC-REG-LOAD-19",
-            "AERE PQC ROW-BINDING: registry '"
+            "AERE PQC D-146: registry '"
                 + source
                 + "' carries the SAME Falcon public key at index "
                 + first
@@ -987,7 +986,7 @@ public final class PqRegistryHash {
         if (first != null) {
           throw new RegistryConfigException(
               "AERE-PQC-REG-LOAD-20",
-              "AERE PQC ROW-BINDING: registry '"
+              "AERE PQC D-146: registry '"
                   + source
                   + "' binds the SAME validator address 0x"
                   + a
@@ -1002,7 +1001,7 @@ public final class PqRegistryHash {
       }
     }
 
-    // AERE ROW BINDING. FORMAT COHERENCE. Binding proofs are all-or-nothing, exactly like address binding,
+    // AERE D-146. FORMAT COHERENCE. Binding proofs are all-or-nothing, exactly like address binding,
     // and for the same reason: one unproven row counts toward the threshold like a proven one.
     final boolean anyProof = !pops.isEmpty() || !claims.isEmpty();
     final boolean proofBound;
@@ -1010,7 +1009,7 @@ public final class PqRegistryHash {
       if (pops.size() != count || claims.size() != count) {
         throw new RegistryConfigException(
             "AERE-PQC-REG-LOAD-21",
-            "AERE PQC ROW-BINDING: registry '"
+            "AERE PQC D-146: registry '"
                 + source
                 + "' declares count="
                 + count
@@ -1025,7 +1024,7 @@ public final class PqRegistryHash {
       if (declaredChainId < 0 || bindHeight < 0) {
         throw new RegistryConfigException(
             "AERE-PQC-REG-LOAD-22",
-            "AERE PQC ROW-BINDING: registry '"
+            "AERE PQC D-146: registry '"
                 + source
                 + "' carries binding proofs but does not declare both 'chainId' and 'bindHeight'. "
                 + "Both are inside the signed message, so without them the proofs cannot even be "
@@ -1047,7 +1046,7 @@ public final class PqRegistryHash {
               proofBound ? claims.get(i) : null));
       if (pks.get(i).length != FALCON_512_PK_LENGTH) {
         LOG.warn(
-            "AERE PQC GENESIS-BINDING: registry '{}' index {} carries a {}-byte public key; Falcon-512 public "
+            "AERE PQC A8: registry '{}' index {} carries a {}-byte public key; Falcon-512 public "
                 + "keys are {} bytes. The registry is NOT rejected for this (the canonical form is "
                 + "length-prefixed and handles any length), but it is almost certainly the wrong "
                 + "file or a truncated copy.",
@@ -1059,18 +1058,18 @@ public final class PqRegistryHash {
     }
     final Registry assembled =
         new Registry(kind, source, entries, bound, proofBound, declaredChainId, bindHeight);
-    // AERE ROW BINDING. THE VERIFICATION ITSELF, on the single path every loader funnels through, so it
+    // AERE D-146. THE VERIFICATION ITSELF, on the single path every loader funnels through, so it
     // runs at every restart on every node and not only once at the ceremony. Fail-closed, and O(N)
     // per process start with zero cost per block.
     PqRegistryBinding.verifyOrThrow(assembled);
     if (!proofBound) {
       LOG.warn(
-          "AERE PQC ROW-BINDING: registry '{}' ({} rows) carries NO binding proofs. Nothing in it "
+          "AERE PQC D-146: registry '{}' ({} rows) carries NO binding proofs. Nothing in it "
               + "connects a Falcon public key to the validator address on the same row, so whoever "
               + "wrote this file decided who every seal is credited to. Measured 2026-08-06 on the "
               + "real verification path: swapping two rows produces an ACCEPTED header with no "
-              + "duplicate key and no duplicate address. This is the row-binding defect, and it "
-              + "is not closed on this node.",
+              + "duplicate key and no duplicate address. This is D-146 and it is not closed on this "
+              + "node.",
           source,
           count);
     }
@@ -1206,7 +1205,7 @@ public final class PqRegistryHash {
       if (node.isEmpty()) {
         throw new RegistryConfigException(
             "AERE-PQC-REG-SCHED-01",
-            "AERE PQC GENESIS-BINDING: "
+            "AERE PQC A8: "
                 + source
                 + " is an EMPTY array. Refusing to start (fail-closed): an empty schedule is not "
                 + "the same statement as an absent one, and guessing which was meant is exactly how "
@@ -1218,7 +1217,7 @@ public final class PqRegistryHash {
         if (!e.isObject() || !e.has("block") || !e.has("hash")) {
           throw new RegistryConfigException(
               "AERE-PQC-REG-SCHED-02",
-              "AERE PQC GENESIS-BINDING: "
+              "AERE PQC A8: "
                   + source
                   + " entry "
                   + e
@@ -1228,7 +1227,7 @@ public final class PqRegistryHash {
         if (block < 0) {
           throw new RegistryConfigException(
               "AERE-PQC-REG-SCHED-03",
-              "AERE PQC GENESIS-BINDING: "
+              "AERE PQC A8: "
                   + source
                   + " has a negative or unparseable block in "
                   + e
@@ -1237,7 +1236,7 @@ public final class PqRegistryHash {
         if (block <= previous) {
           throw new RegistryConfigException(
               "AERE-PQC-REG-SCHED-04",
-              "AERE PQC GENESIS-BINDING: "
+              "AERE PQC A8: "
                   + source
                   + " blocks are not STRICTLY INCREASING ("
                   + previous
@@ -1253,7 +1252,7 @@ public final class PqRegistryHash {
     } else {
       throw new RegistryConfigException(
           "AERE-PQC-REG-SCHED-05",
-          "AERE PQC GENESIS-BINDING: "
+          "AERE PQC A8: "
               + source
               + " must be a 0x-prefixed 32-byte hash or an array of {block, hash}; found "
               + node.getNodeType()
@@ -1320,11 +1319,11 @@ public final class PqRegistryHash {
   }
 
   // ===================================================================================
-  // HEIGHT SCHEDULE: the whole scheduled history, not only the entry in force at the head
+  // D-081: the whole scheduled history, not only the entry in force at the head
   // ===================================================================================
 
   /**
-   * HEIGHT SCHEDULE. The registries a node holds, indexed by the SCHEDULE ENTRY each one satisfies.
+   * D-081. The registries a node holds, indexed by the SCHEDULE ENTRY each one satisfies.
    *
    * <p>THE DEFECT THIS EXISTS TO CLOSE, measured and not assumed. {@code config.pqRegistryHash} is a
    * schedule, and a second entry is how a key rotation or a revocation is expressed. Enforcement,
@@ -1361,7 +1360,7 @@ public final class PqRegistryHash {
     private final List<Long> entryBlocks; // ascending, one per COVERED schedule entry
     private final List<Registry> entryRegistries; // parallel to entryBlocks
     private final List<Long> uncovered; // schedule entry blocks with no matching registry
-    private final List<Misbound> misbound; // signed height did not match the scheduled one
+    private final List<Misbound> misbound; // D-B: hash matched, signed height did not
 
     RegistrySet(
         final List<Registry> loaded,
@@ -1404,7 +1403,7 @@ public final class PqRegistryHash {
     }
 
     /**
-     * SIGNED-HEIGHT CHECK. The schedule entries a held registry reproduces BY HASH and yet was not signed for.
+     * D-B. The schedule entries a held registry reproduces BY HASH and yet was not signed for.
      *
      * @return an unmodifiable list, empty when every covered entry is coherently signed
      */
@@ -1471,7 +1470,7 @@ public final class PqRegistryHash {
   }
 
   /**
-   * HEIGHT SCHEDULE. Bind a set of loaded registries to the schedule by canonical hash.
+   * D-081. Bind a set of loaded registries to the schedule by canonical hash.
    *
    * <p>The binding is by HASH and never by order or by file name: a registry covers the entry whose
    * required hash it reproduces, and nothing else makes it cover anything. An operator therefore
@@ -1500,8 +1499,8 @@ public final class PqRegistryHash {
         if (!hashFor(r, chainId).equalsIgnoreCase(e.hash)) {
           continue;
         }
-        // AERE SIGNED-HEIGHT CHECK (2026-08-06). THE LINK THAT WAS NEVER DRAWN. Both numbers have been in this
-        // lexical scope since the height schedule was written and they were never put on the same expression.
+        // AERE D-B (2026-08-06). THE LINK THAT WAS NEVER DRAWN. Both numbers have been in this
+        // lexical scope since D-081 was written and they were never put on the same expression.
         //
         // bindHeight is the height every row's possession proof and every row's validator claim
         // were SIGNED OVER (PqRegistryBinding.bindingPreimage). e.block is the height from which
@@ -1513,9 +1512,9 @@ public final class PqRegistryHash {
         // The node and the tool disagreed and nothing put them face to face.
         //
         // WHAT THAT BUYS AN OPERATOR WHO IS NOT SUPPOSED TO HAVE IT: moving the activation day
-        // costs 14 fresh signatures if this is checked, and ZERO if it is not. The seven
-        // validators' agreement on a height is only an agreement if something refuses the heights
-        // they did not sign.
+        // costs two fresh signatures per validator if this is checked, and ZERO if it is not.
+        // The validators' agreement on a height is only an agreement if something refuses the
+        // heights they did not sign.
         if (r.proofBound() && r.bindHeight() != e.block) {
           misbound.add(new Misbound(e.block, e.hash, r.sourcePath(), r.bindHeight()));
           continue;
@@ -1534,7 +1533,7 @@ public final class PqRegistryHash {
   }
 
   /**
-   * SIGNED-HEIGHT CHECK. One schedule entry whose required hash a held registry reproduces, and whose height that
+   * D-B. One schedule entry whose required hash a held registry reproduces, and whose height that
    * registry's binding proofs were not signed over.
    *
    * @param entryBlock the height genesis puts the registry in force from
@@ -1546,7 +1545,7 @@ public final class PqRegistryHash {
       long entryBlock, String entryHash, String registryPath, long signedHeight) {}
 
   /**
-   * HEIGHT SCHEDULE. Load every registry named and bind the result to the schedule.
+   * D-081. Load every registry named and bind the result to the schedule.
    *
    * @param schedule the parsed schedule
    * @param paths the registry files this node holds
@@ -1564,7 +1563,7 @@ public final class PqRegistryHash {
   }
 
   /**
-   * HEIGHT SCHEDULE. Split a comma-separated list of registry paths. Blank elements are dropped; a null or
+   * D-081. Split a comma-separated list of registry paths. Blank elements are dropped; a null or
    * blank list gives an empty result rather than a path named "".
    *
    * @param raw the configured value, may be null
@@ -1585,7 +1584,7 @@ public final class PqRegistryHash {
   }
 
   /**
-   * HEIGHT SCHEDULE. The registry in force at a height: the one bound to the schedule entry active there.
+   * D-081. The registry in force at a height: the one bound to the schedule entry active there.
    *
    * <p>This is the function Falcon verification needs. A certificate in a block at height h was
    * produced under the key set the chain required at h, so it must be checked against that key set
@@ -1606,7 +1605,7 @@ public final class PqRegistryHash {
   }
 
   /**
-   * HEIGHT SCHEDULE. Whether the registries this node holds satisfy the binding active at a height.
+   * D-081. Whether the registries this node holds satisfy the binding active at a height.
    *
    * <p>The hash is RECOMPUTED here rather than trusted from the binding built earlier, so that this
    * answer is a positive proof about the bytes the node is holding right now and not a restatement
@@ -1712,9 +1711,9 @@ public final class PqRegistryHash {
   }
 
   /**
-   * AERE HELD-SET SCOPE (2026-08-06). THE SAME GUARD, ASKED OF EVERY REGISTRY THIS NODE HOLDS.
+   * AERE D-A (2026-08-06). THE SAME GUARD, ASKED OF EVERY REGISTRY THIS NODE HOLDS.
    *
-   * <p>WHY THIS OVERLOAD HAD TO EXIST, and it is not tidiness. The height schedule gave a node a HISTORY of
+   * <p>WHY THIS OVERLOAD HAD TO EXIST, and it is not tidiness. D-081 gave a node a HISTORY of
    * registry files, one per rotation the chain has ever performed, precisely so that a node can
    * validate blocks produced under a retired key set. The startup guard was never told. It compared
    * the schedule against ONE registry, the one named by {@code registrySourcePath}, and the history
@@ -1741,19 +1740,19 @@ public final class PqRegistryHash {
       final long chainHeadNumber,
       final long chainId) {
 
-    // AERE ROW BINDING. The proofs are signed over a chainId the FILE declares. A registry lifted from
+    // AERE D-146. The proofs are signed over a chainId the FILE declares. A registry lifted from
     // the scratch chain 442807 carries proofs that verify perfectly among themselves - they are
     // internally consistent, just for another chain - and would otherwise pass. Fail-closed here,
     // where the node's real chain id is known and the file's is not yet trusted.
     //
-    // AERE HELD-SET SCOPE (2026-08-06): over EVERY held file, not only the primary. A history file lifted from
+    // AERE D-A (2026-08-06): over EVERY held file, not only the primary. A history file lifted from
     // the scratch chain is exactly as dangerous as a primary one - it is the file that answers for
     // an interval of history - and before this it was never asked.
     for (final Registry r : set.loaded()) {
       if (r.proofBound() && r.declaredChainId() != chainId) {
         throw new RegistryConfigException(
             "AERE-PQC-REG-BIND-07",
-            "AERE PQC ROW-BINDING: registry '"
+            "AERE PQC D-146: registry '"
                 + r.sourcePath()
                 + "' declares chainId="
                 + r.declaredChainId()
@@ -1768,7 +1767,7 @@ public final class PqRegistryHash {
 
     if (!schedule.enforced()) {
       LOG.warn(
-          "AERE PQC GENESIS-BINDING: pqRegistryHash is NOT CONFIGURED ({}), so the Falcon registry is NOT bound "
+          "AERE PQC A8: pqRegistryHash is NOT CONFIGURED ({}), so the Falcon registry is NOT bound "
               + "to consensus on this node. The registry currently loaded is {} ({}, {} entries, "
               + "address-bound={}), canonical hash 0x{}. Two nodes holding DIFFERENT registry files "
               + "will disagree about which public key validator index i has, so the same "
@@ -1779,18 +1778,18 @@ public final class PqRegistryHash {
           registry == null ? SourceKind.NONE : registry.kind(),
           registry == null ? 0 : registry.count(),
           registry != null && registry.addressBound(),
-          // GENESIS BINDING, measured on a fleet of seven on 2026-08-06: this printed hashV1 next
-          // to the text "put this in config.pqRegistryHash", while THE GATE compares hashFor,
-          // which for a registry carrying proofs is hashV2. With the printed value put into
-          // genesis, all seven nodes start, all seven report the registry loaded, and THE CHAIN
-          // STOPS AT H-1. The guard shouts NOT CORRECTLY STAGED, so it is not a silent halt, but
-          // the operator who follows the node's own instruction halts the fleet. A wrong
-          // instruction is more dangerous than no instruction at all.
+          // A8, measured on a fleet of seven on 2026-08-06: this printed hashV1 next to the text
+          // "put this in config.pqRegistryHash", while THE GATE compares hashFor, which for a
+          // registry carrying proofs is hashV2. With the printed value put into genesis, all seven
+          // nodes start, all seven report the registry loaded, and THE CHAIN STOPS AT H-1. The
+          // guard shouts NOT CORRECTLY STAGED, so it is not a silent halt, but the operator who
+          // follows the node's own instruction halts the fleet. A wrong instruction is more
+          // dangerous than no instruction at all.
           registry == null ? "(no registry)" : hashFor(registry, chainId));
       return GateState.NOT_ENFORCED_NO_SCHEDULE;
     }
 
-    // AERE SIGNED-HEIGHT CHECK (2026-08-06). THE SILENT DEFERRAL. Placed HERE, below the not-enforced exit above,
+    // AERE D-B (2026-08-06). THE SILENT DEFERRAL. Placed HERE, below the not-enforced exit above,
     // and that position is a rule and not a preference: on chain 2800 config.pqRegistryHash does not
     // exist, schedule.enforced() is false, and the return above is the first executable statement
     // this guard reaches. Nothing new is ever put above it.
@@ -1815,7 +1814,7 @@ public final class PqRegistryHash {
       }
       throw new RegistryConfigException(
           "AERE-PQC-REG-BIND-08",
-          "AERE PQC SIGNED-HEIGHT: REFUSING TO START - a registry this node holds is scheduled at a height "
+          "AERE PQC D-B: REFUSING TO START - a registry this node holds is scheduled at a height "
               + "its validators never signed for.\n"
               + "  FIELD:  'bindHeight', inside the registry file, versus 'block' of the matching "
               + "entry of config.pqRegistryHash in genesis ("
@@ -1857,8 +1856,8 @@ public final class PqRegistryHash {
     //   - the operator puts the OLD registry back: the node starts and still cannot pass X.
     //     Measured.
     // Old registry: starts, cannot advance. New registry: cannot start. There was no third file,
-    // and the only exit measured was to set the emergency bypass on every node, i.e. to switch
-    // the genesis binding off across the whole fleet in order to cross a PLANNED rotation.
+    // and the only exit measured was to set the emergency bypass on every node, i.e. to switch A8
+    // off across the whole fleet in order to cross a PLANNED rotation.
     //
     // chainHead + 1 is the question the node can actually act on: the only header it will be
     // offered next is chainHead + 1, and PqRegistryBindingRule judges that header against the entry
@@ -1873,13 +1872,13 @@ public final class PqRegistryHash {
 
     if (active.isEmpty()) {
       final ScheduleEntry first = schedule.entries.get(0);
-      // AERE HELD-SET SCOPE: ask the SET, not only the primary. A node staged for the activation may already
+      // AERE D-A: ask the SET, not only the primary. A node staged for the activation may already
       // hold the activation registry as history while still signing under the current one.
       final Registry staged = set.forEntryBlock(first.block());
       final String computed = registry == null ? null : hashFor(registry, chainId);
       if (staged != null) {
         LOG.info(
-            "AERE PQC GENESIS-BINDING: registry binding is scheduled to start at block {} and this node's chain "
+            "AERE PQC A8: registry binding is scheduled to start at block {} and this node's chain "
                 + "head is {}, so nothing is enforced yet. The registry already loaded ({}, {} "
                 + "entries) ALREADY MATCHES the hash required from block {}: 0x{}. This node is "
                 + "correctly staged for the activation.",
@@ -1891,7 +1890,7 @@ public final class PqRegistryHash {
             hashFor(staged, chainId));
       } else {
         LOG.error(
-            "AERE PQC GENESIS-BINDING: registry binding starts at block {} and this node's chain head is {}, so "
+            "AERE PQC A8: registry binding starts at block {} and this node's chain head is {}, so "
                 + "nothing is enforced yet AND THIS NODE IS NOT CORRECTLY STAGED. Required from "
                 + "block {}: 0x{}. Loaded here: {}. This node will run normally and will then "
                 + "REFUSE the header at block {} (AERE-PQC-REG-BLOCK-01) and stop there. Install "
@@ -1915,7 +1914,7 @@ public final class PqRegistryHash {
     if (set.count() == 0) {
       throw new RegistryConfigException(
           "AERE-PQC-REG-MISMATCH-02",
-          "AERE PQC GENESIS-BINDING: REFUSING TO START.\n"
+          "AERE PQC A8: REFUSING TO START.\n"
               + "  EXPECTED: a Falcon validator registry whose canonical hash is\n"
               + "              0x"
               + required.hash()
@@ -1954,14 +1953,14 @@ public final class PqRegistryHash {
     }
 
     final String computed = hashFor(registry, chainId);
-    // AERE HELD-SET SCOPE (2026-08-06): the binding is satisfied by ANY file this node holds for this entry,
+    // AERE D-A (2026-08-06): the binding is satisfied by ANY file this node holds for this entry,
     // not only by the one it signs with. Before this line the answer came from the primary registry
     // alone, and after the first rotation the primary is by definition NOT the file that answers for
     // the interval below the rotation.
     final Registry bound = set.forEntryBlock(required.block());
     if (bound != null) {
       LOG.info(
-          "AERE PQC GENESIS-BINDING: registry binding SATISFIED. Loaded {} ({}, {} entries, address-bound={}); "
+          "AERE PQC A8: registry binding SATISFIED. Loaded {} ({}, {} entries, address-bound={}); "
               + "canonical hash 0x{} equals the hash required from block {} by genesis "
               + "config.pqRegistryHash, read from [{}]. Chain head {}, chainId {}. This node holds "
               + "{} registry file(s) in total. {}",
@@ -1971,7 +1970,7 @@ public final class PqRegistryHash {
           bound.addressBound(),
           hashFor(bound, chainId),
           required.block(),
-          // AERE GENESIS BINDING: naming the PROVENANCE of the schedule is not decoration. The whole defect
+          // AERE A8: naming the PROVENANCE of the schedule is not decoration. The whole defect
           // class is "a value that came from somewhere nobody checked", so a line that says the
           // binding is satisfied without saying what it was read from asserts more than it knows.
           schedule.source(),
@@ -2001,7 +2000,7 @@ public final class PqRegistryHash {
 
     throw new RegistryConfigException(
         "AERE-PQC-REG-MISMATCH-01",
-        "AERE PQC GENESIS-BINDING: REFUSING TO START - the Falcon validator registry on this node is NOT the one "
+        "AERE PQC A8: REFUSING TO START - the Falcon validator registry on this node is NOT the one "
             + "this chain requires.\n"
             + "  EXPECTED hash: 0x"
             + required.hash()
@@ -2053,7 +2052,7 @@ public final class PqRegistryHash {
   }
 
   /**
-   * AERE HELD-SET SCOPE. Every registry file this node holds and which scheduled interval each one answers for.
+   * AERE D-A. Every registry file this node holds and which scheduled interval each one answers for.
    * Without this an operator reading {@code MISMATCH-01} cannot tell "I gave this node one file and
    * it is the wrong one" from "I gave it four and none covers this height", which are different
    * mistakes with different fixes.
@@ -2097,12 +2096,11 @@ public final class PqRegistryHash {
     b.append("    entries     : ").append(registry.count()).append('\n');
     b.append("    addressBound: ").append(registry.addressBound()).append('\n');
     b.append("    format:       ")
-        .append(registry.proofBound() ? "v2, binding proofs present" : "v1, NO binding proofs")
+        .append(registry.proofBound() ? "v2, D-146 binding proofs present" : "v1, NO binding proofs")
         .append('\n');
-    // GENESIS BINDING: the report printed both v1 and v2 without saying WHICH one goes into
-    // genesis, and whoever took the last value off the screen took v1 and halted the fleet at
-    // H-1. The one that matters is now named explicitly, and it is the very one the gate
-    // compares: hashFor.
+    // A8: the report printed both v1 and v2 without saying WHICH one goes into genesis, and
+    // whoever took the last value off the screen took v1 and halted the fleet at H-1. The one
+    // that matters is now named explicitly, and it is the very one the gate compares: hashFor.
     b.append("    >>> FOR config.pqRegistryHash: 0x")
         .append(hashFor(registry, chainId))
         .append("   <<< this one, and only this one\n");
@@ -2147,7 +2145,7 @@ public final class PqRegistryHash {
     } catch (final IOException e) {
       throw new RegistryConfigException(
           "AERE-PQC-REG-LOAD-13",
-          "AERE PQC GENESIS-BINDING: cannot read or parse JSON at '"
+          "AERE PQC A8: cannot read or parse JSON at '"
               + path
               + "': "
               + e
@@ -2165,7 +2163,7 @@ public final class PqRegistryHash {
     } catch (final NumberFormatException e) {
       throw new RegistryConfigException(
           "AERE-PQC-REG-LOAD-14",
-          "AERE PQC GENESIS-BINDING: registry '"
+          "AERE PQC A8: registry '"
               + source
               + "' has the unrecognised key '"
               + raw
@@ -2177,7 +2175,7 @@ public final class PqRegistryHash {
   }
 
   /**
-   * AERE ROW BINDING. Parse an OPTIONAL non-negative header field: absent means -1, present means it must
+   * AERE D-146. Parse an OPTIONAL non-negative header field: absent means -1, present means it must
    * be a well formed non-negative number. Absent-or-garbage is never collapsed into a default,
    * because a default is how a threshold quietly becomes zero.
    */
@@ -2192,7 +2190,7 @@ public final class PqRegistryHash {
     } catch (final NumberFormatException e) {
       throw new RegistryConfigException(
           "AERE-PQC-REG-LOAD-23",
-          "AERE PQC ROW-BINDING: registry '"
+          "AERE PQC D-146: registry '"
               + source
               + "' has "
               + what
@@ -2203,7 +2201,7 @@ public final class PqRegistryHash {
     if (v < 0) {
       throw new RegistryConfigException(
           "AERE-PQC-REG-LOAD-23",
-          "AERE PQC ROW-BINDING: registry '"
+          "AERE PQC D-146: registry '"
               + source
               + "' has a negative "
               + what
@@ -2224,7 +2222,7 @@ public final class PqRegistryHash {
     } catch (final NumberFormatException e) {
       throw new RegistryConfigException(
           "AERE-PQC-REG-LOAD-15",
-          "AERE PQC GENESIS-BINDING: registry '"
+          "AERE PQC A8: registry '"
               + source
               + "' has a malformed "
               + what
@@ -2249,7 +2247,7 @@ public final class PqRegistryHash {
     if (s.isEmpty() || (s.length() & 1) == 1) {
       throw new RegistryConfigException(
           "AERE-PQC-REG-LOAD-16",
-          "AERE PQC GENESIS-BINDING: registry '"
+          "AERE PQC A8: registry '"
               + source
               + "' "
               + what
@@ -2267,7 +2265,7 @@ public final class PqRegistryHash {
       if (hi < 0 || lo < 0) {
         throw new RegistryConfigException(
             "AERE-PQC-REG-LOAD-17",
-            "AERE PQC GENESIS-BINDING: registry '"
+            "AERE PQC A8: registry '"
                 + source
                 + "' "
                 + what
@@ -2289,7 +2287,7 @@ public final class PqRegistryHash {
     if (s.length() != 64) {
       throw new RegistryConfigException(
           "AERE-PQC-REG-SCHED-06",
-          "AERE PQC GENESIS-BINDING: "
+          "AERE PQC A8: "
               + source
               + " carries the hash '"
               + raw
@@ -2301,7 +2299,7 @@ public final class PqRegistryHash {
       if (Character.digit(s.charAt(i), 16) < 0) {
         throw new RegistryConfigException(
             "AERE-PQC-REG-SCHED-07",
-            "AERE PQC GENESIS-BINDING: " + source + " hash '" + raw + "' is not hexadecimal. Refusing to start.");
+            "AERE PQC A8: " + source + " hash '" + raw + "' is not hexadecimal. Refusing to start.");
       }
     }
     return s;

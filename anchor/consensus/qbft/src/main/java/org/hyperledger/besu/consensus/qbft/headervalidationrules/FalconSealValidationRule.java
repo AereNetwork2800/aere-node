@@ -1,5 +1,5 @@
 /*
- * Copyright contributors to Besu / Aere Network.
+ * Copyright contributors to Besu / AERE Network.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -43,12 +43,27 @@ import org.slf4j.LoggerFactory;
 /**
  * Verifies the PARALLEL Falcon-512 post-quantum QUORUM CERTIFICATE embedded in a QBFT block header.
  *
+ * <p><b>RETIRED ON CHAIN 2800, AND EVERYTHING BELOW DESCRIBES A RULE THAT NO LONGER APPLIES THERE
+ * (finding D-235, corrected 2026-08-19).</b> This rule stands down at
+ * {@code PqAnchorConfig.legacyFalconRuleRetirementBlock()}, which is the anchor block itself
+ * ({@code everActive() ? anchorBlock : NEVER}). On chain 2800 the anchor block is 13,014,000 and
+ * {@code aere.falcon.forkBlock} is 14,050,000 - the arming height is ABOVE the retirement height,
+ * so this rule has never once been in force there, and arming that property changes nothing. What
+ * actually carries the post-quantum verdict on 2800 is the pair of V2 anchor rules: at every 32nd
+ * height, a certificate of at least K valid Falcon-512 seals under the block hash.
+ *
+ * <p>The text below is kept because the rule is real code and can be armed on a chain that never
+ * reached an anchor block; it is not kept as a description of 2800. Until 2026-08-19 the site, the
+ * whitepaper and seven press releases said a per-block 2f+1 Falcon quorum had been blocking since
+ * 14,050,000. That claim was withdrawn in public the same day, and the withdrawal is the reason
+ * this paragraph exists: an auditor reading the code must not find here the claim we retracted.
+ *
  * <p>A Falcon quorum certificate is the set of Falcon-512 seals gossiped by validators on their QBFT
  * commit messages (each a signature over the same commit hash the ECDSA committed seal signs),
  * aggregated by the block assembler into the header's parallel Falcon-seal list.
  *
- * <p><b>AERE audit fix, ELIGIBLE-SIGNER BINDING (2026-07-18).</b> Both the Falcon quorum threshold
- * AND the counted-seal set are now bound to ONE well-defined set:
+ * <p><b>AERE audit fix (AUD-CONSENSUS-1 / AUD-CONSENSUS-2, 2026-07-18).</b> Both the Falcon quorum
+ * threshold AND the counted-seal set are now bound to ONE well-defined set:
  *
  * <pre>
  *   eligibleSigners = currentValidators (getValidatorsAfterBlock(parent))
@@ -87,13 +102,12 @@ import org.slf4j.LoggerFactory;
  *       boundary, i.e. arm time), NEVER an implicit accept.
  * </ul>
  *
- * <p>ARMING INVARIANT (eligible-signer binding): blocking should be armed only when the registry
- * COVERS the validator set (every current validator has a Falcon key), so that {@code
- * eligibleSigners == currentValidators} and the Falcon quorum equals the ECDSA quorum with full
- * fault margin. When coverage is incomplete the rule stays LIVE on the intersection (it does not
- * halt) but logs a LOUD warning that the margin is reduced and a registry re-anchor is required.
- * This is the "either the intersection keeps it live, or it fail-closes at arm time, never as a
- * silent halt" contract.
+ * <p>ARMING INVARIANT (AUD-CONSENSUS-1): blocking should be armed only when the registry COVERS the
+ * validator set (every current validator has a Falcon key), so that {@code eligibleSigners ==
+ * currentValidators} and the Falcon quorum equals the ECDSA quorum with full fault margin. When
+ * coverage is incomplete the rule stays LIVE on the intersection (it does not halt) but logs a LOUD
+ * warning that the margin is reduced and a registry re-anchor is required. This is the "either the
+ * intersection keeps it live, or it fail-closes at arm time, never as a silent halt" contract.
  *
  * <p>STAGE-2 LATE-ANCHOR activation: when the node is configured with a late-anchor manifest
  * ({@code aere.falcon.manifest} + {@code aere.falcon.anchor.address}) on a chain that launched
@@ -113,9 +127,8 @@ public class FalconSealValidationRule implements AttachedBlockHeaderValidationRu
    * <p>WHY THIS EXISTS, measured on a live node. The summary was written at INFO on EVERY imported
    * block. On chain 2800 at ~523 ms per block that is <b>2295 lines in twenty minutes, about 165.000
    * a day per node</b>, and every one of them said the same thing: {@code 0 of 0 seals,
-   * |eligible|=0, no-eligible-signers}. A line that cannot change carries no information, and a log
-   * that repeats one at that rate is a log an operator stops reading, which is how a real error
-   * gets missed.
+   * |eligible|=0, no-eligible-signers}. A line that cannot change carries no information, and seven
+   * validators had just come out of a disk emergency.
    *
    * <p>WHAT IS KEPT. Every CHANGE of outcome still logs at INFO immediately, so an operator sees the
    * transition into and out of quorum on the block it happens. Unchanged state logs once per
@@ -182,14 +195,14 @@ public class FalconSealValidationRule implements AttachedBlockHeaderValidationRu
    * @return true to log at INFO, false to drop to DEBUG
    */
   boolean shouldLogAtInfo(final String rezumat, final long blockNumber) {
-    final boolean seSchimba = !rezumat.equals(lastLoggedOutcome);
+    final boolean hasChanged = !rezumat.equals(lastLoggedOutcome);
     // Long.MIN_VALUE as "never logged" cannot be subtracted from without overflowing, and an
     // overflow here would silently invert the comparison: the first block would take the DEBUG
     // branch and the very first line, the one that tells an operator the rule is alive at all,
     // would never appear.
     final boolean bataieDeInima =
         lastLoggedBlock == Long.MIN_VALUE || blockNumber - lastLoggedBlock >= LOG_HEARTBEAT_BLOCKS;
-    if (seSchimba || bataieDeInima) {
+    if (hasChanged || bataieDeInima) {
       lastLoggedOutcome = rezumat;
       lastLoggedBlock = blockNumber;
       return true;
@@ -232,7 +245,7 @@ public class FalconSealValidationRule implements AttachedBlockHeaderValidationRu
     // BLOCKING was simply never armed and the whole PQC layer degraded to LOG-ONLY - it failed OPEN
     // on exactly the input an attacker controls. FAILED now fails CLOSED at and after the fork
     // block, while PENDING keeps the deliberate log-only behaviour that lets a legitimate anchor
-    // transaction still land (see the ARMING PRECONDITION note below).
+    // transaction still land (see AUD-CONSENSUS-4 below).
     final long forkBlock = pqc.forkBlock();
     if (header.getNumber() >= forkBlock && pqc.lateAnchorFailed()) {
       LOG.error(
@@ -246,8 +259,8 @@ public class FalconSealValidationRule implements AttachedBlockHeaderValidationRu
           pqc.anchorAddress());
       return false;
     }
-    // ARMING PRECONDITION: entering BLOCKING mode requires BOTH the fork height AND an ACTIVE
-    // anchored registry (genesis-anchored, or a late anchor already activated by tryActivateLateAnchor
+    // AUD-CONSENSUS-4: entering BLOCKING mode requires BOTH the fork height AND an ACTIVE anchored
+    // registry (genesis-anchored, or a late anchor already activated by tryActivateLateAnchor
     // above). If forkBlock is armed at or before the late-anchor observation height, the registry is
     // not yet active when the fork block is validated; blocking there rejects every block (empty
     // registry => no eligible seal) and permanently HALTS the chain before the anchor-deploy
@@ -258,12 +271,12 @@ public class FalconSealValidationRule implements AttachedBlockHeaderValidationRu
     final boolean forkReached = header.getNumber() >= forkBlock;
     final boolean registryActive = pqc.genesisAnchored() || pqc.lateAnchored();
     final boolean blocking = forkReached && registryActive;
-    // ARMED WITHOUT AN ACTIVE REGISTRY: leave a MARK, not only a line. The log-only answer below is
-    // the right answer for a header rule, and it is also how this condition used to vanish: the node
-    // was configured to enforce a post-quantum quorum, enforced nothing, and said so once per block
-    // into a file. The counter is readable from a test and from a JMX/diagnostic path; the WARN is
-    // emitted only on the first occurrence, because one line per block at a sub-second block period
-    // is itself a hazard.
+    // AERE D-079: leave a MARK, not only a line. The log-only answer below is the right answer for a
+    // header rule, and it is also how this condition used to vanish: the node was configured to
+    // enforce a post-quantum quorum, enforced nothing, and said so once per block into a file. The
+    // counter is readable from a test and from a JMX/diagnostic path; the WARN is emitted only on
+    // the first occurrence, because one line per block at a sub-second block period is itself a
+    // hazard on this fleet.
     if (forkReached
         && !registryActive
         && pqc.noteBlockingArmedWithoutActiveRegistry(header.getNumber())) {
@@ -295,7 +308,7 @@ public class FalconSealValidationRule implements AttachedBlockHeaderValidationRu
       // The gate refuses to attach until the anchored registry covers ALL of these addresses.
       pqc.observeValidators(header.getNumber(), validators);
 
-      // AERE audit fix, ELIGIBLE-SIGNER BINDING: the eligible-signer set is the intersection of the
+      // AERE audit fix (AUD-CONSENSUS-1 / -2): the eligible-signer set is the intersection of the
       // CURRENT validator set with the address-bound signer registry. BOTH the quorum and the
       // counted-seal set are derived from this ONE set, so neither can drift from the other.
       final Set<Address> registered = pqc.registeredValidatorAddresses();
@@ -314,18 +327,17 @@ public class FalconSealValidationRule implements AttachedBlockHeaderValidationRu
       // A seal counts only if its registry-bound address is an eligible signer (i.e. a current
       // validator with a registered key); seals from registered-but-removed validators, or from
       // unregistered indices, are excluded.
-      // REGISTRY HEIGHT BINDING (2026-08-06): resolve the key set AT THE HEIGHT OF THE HEADER
-      // CARRYING THE SEAL, not at this node's head. These seals are over THIS header's committed-seal
-      // hash, so the height is this header's own - unlike R2, whose certificate commits to the
-      // PARENT. The adversarial review measured this rule asking a height-less registry; below the
-      // arming height the resolver still answers from the head registry, so the 11.8 million blocks
-      // already on chain 2800 are checked exactly as before, but the rule can no longer be the
-      // reason a rotation makes history unverifiable.
+      // D2 (2026-08-06): resolve the key set AT THE HEIGHT OF THE HEADER CARRYING THE SEAL, not at
+      // this node's head. These seals are over THIS header's committed-seal hash, so the height is
+      // this header's own - unlike R2, whose certificate commits to the PARENT. The adversarial
+      // review measured this rule asking a height-less registry; below the arming height the
+      // resolver still answers from the head registry, so the 11.8 million blocks already on chain
+      // 2800 are checked exactly as before, but the rule can no longer be the reason a rotation
+      // makes history unverifiable.
       final Set<Address> counted = new HashSet<>();
       for (final FalconSeal seal : falconSeals) {
-        // REGISTRY HEIGHT BINDING, the HISTORY door: R1's seals are over THIS header's
-        // committed-seal hash, so the height is the header's own; the header still came from
-        // outside.
+        // D2 (b-v2): the HISTORY door. R1's seals are over THIS header's committed-seal hash,
+        // so the height is the header's own; the header still came from outside.
         final Address signer =
             pqc.addressForIndexAtHistoric(header.getNumber(), seal.getValidatorIndex());
         if (signer == null || !eligible.contains(signer) || counted.contains(signer)) {
@@ -374,7 +386,7 @@ public class FalconSealValidationRule implements AttachedBlockHeaderValidationRu
                   + "(|eligible|={} < N={}). Running on the eligible intersection (LIVE, quorum={}), "
                   + "but two-fault liveness margin is reduced. A validator was added without an "
                   + "atomic registry re-anchor: RE-ANCHOR the Falcon manifest for the full validator "
-                  + "set, in the same change that adds the validator, never as a later step.",
+                  + "set (see PQ-CONSENSUS-LIVE-READINESS validator-expansion procedure).",
               header.getNumber(),
               eligible.size(),
               validators.size(),
@@ -406,15 +418,15 @@ public class FalconSealValidationRule implements AttachedBlockHeaderValidationRu
       }
 
       // Pre-fork: log-only, never blocks.
-      final String stare =
+      final String state =
           eligible.isEmpty()
               ? "no-eligible-signers"
               : (valid >= quorum ? "PQC-QUORUM-MET" : "PQC-quorum-not-yet");
       // The verdict is already decided above. Everything below only picks a LOG LEVEL.
       final String rezumat =
-          stare + "|" + valid + "|" + falconSeals.size() + "|" + eligible.size() + "|" + validators.size();
+          state + "|" + valid + "|" + falconSeals.size() + "|" + eligible.size() + "|" + validators.size();
       final boolean laInfo = shouldLogAtInfo(rezumat, header.getNumber());
-      final String mesaj =
+      final String message =
           "AERE PQC (LOG-ONLY): block {} -> {} of {} Falcon seal(s) verified over |eligible|={} "
               + "(N={}); 2/3 eligible quorum would be {} [{}]. This check never blocks pre-fork; "
               + "ECDSA committed seals remain decisive.";
@@ -422,24 +434,24 @@ public class FalconSealValidationRule implements AttachedBlockHeaderValidationRu
         lastLoggedOutcome = rezumat;
         lastLoggedBlock = header.getNumber();
         LOG.info(
-            mesaj,
+            message,
             header.getNumber(),
             valid,
             falconSeals.size(),
             eligible.size(),
             validators.size(),
             quorum,
-            stare);
+            state);
       } else {
         LOG.debug(
-            mesaj,
+            message,
             header.getNumber(),
             valid,
             falconSeals.size(),
             eligible.size(),
             validators.size(),
             quorum,
-            stare);
+            state);
       }
       return true;
     } catch (final Exception e) {

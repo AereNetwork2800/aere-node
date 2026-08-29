@@ -1,5 +1,5 @@
 /*
- * Copyright contributors to Besu / Aere Network.
+ * Copyright contributors to Besu / AERE Network.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -23,8 +23,8 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * REGISTRY SCHEDULE TOOL. The tool that writes and checks the two configuration values without
- * which the height-indexed registry repair changes nothing.
+ * D-145. The tool that writes and checks the two configuration values without which the D2 repair
+ * changes nothing.
  *
  * <p>WHY IT LIVES IN THE CONSENSUS MODULE AND NOT IN A SCRIPT. The value being computed is a
  * keccak digest over a domain-separated, length-prefixed, chain-bound pre-image, and the node
@@ -36,8 +36,8 @@ import java.util.Optional;
  *
  * <pre>
  *   java -cp 'besu/lib/*' org.hyperledger.besu.consensus.common.bft.PqRegistryHashTool \
- *        verify --chain-id 2800 --genesis &lt;config-dir&gt;/genesis.json \
- *        --history &lt;config-dir&gt;/falcon/registry-epoca-0.properties
+ *        verify --chain-id 2800 --genesis ./genesis-2800.json \
+ *        --history ./falcon/registry-epoch-0.properties
  * </pre>
  *
  * <p>THREE VERBS.
@@ -117,13 +117,13 @@ public final class PqRegistryHashTool {
     System.out.println("chainId=" + chainId + "  (goes INTO the pre-image; 2800 and 442807 give different hashes for the same registry)");
     for (final Path p : files) {
       final PqRegistryHash.Registry r = PqRegistryHash.loadAuto(p);
-      // AERE CANONICAL FINGERPRINT (2026-08-06): hashFor, not hashV1. For a registry that carries
-      // binding proofs, hashV1 is a number NOTHING in the node ever compares against: the guard
-      // compares hashFor, that is hashV2. The same mistake, in the `generate` verb below, writes
-      // into genesis a hash the node will never recognise, and then all seven start and the chain
-      // stops at H-1. On top of that, hashV1 does NOT tell two rotation epochs of the same fleet
-      // apart, because the bind height does not enter the v1 pre-image; so it cannot serve even as
-      // an epoch identifier for diagnostics.
+      // AERE D-C (2026-08-06): hashFor, not hashV1. For a registry that carries binding proofs,
+      // hashV1 is a number NOTHING in the node ever compares against: the guard compares hashFor,
+      // that is hashV2. The same mistake, in the `generate` verb below, writes into genesis a hash
+      // the node will never recognise, and then all seven start and the chain stops at H-1.
+      // On top of that, hashV1 does NOT tell two rotation epochs of the same fleet apart, because the
+      // bind height does not enter the v1 pre-image; so it cannot serve even as an epoch identifier
+      // for diagnostics.
       System.out.println(
           "0x"
               + PqRegistryHash.hashFor(r, chainId)
@@ -146,8 +146,8 @@ public final class PqRegistryHashTool {
     final String armingHeightRaw = o.get("arming-height");
     if (armingHeightRaw == null) {
       System.out.println("NOT MEASURED: --arming-height <H> is missing. The first entry of the");
-      System.out.println("              schedule must be EXACTLY at aere.pq.anchorBlock: a later");
-      System.out.println("              first entry leaves the arming height with no scheduled registry.");
+      System.out.println("              schedule must be EXACTLY at aere.pq.anchorBlock; see case D");
+      System.out.println("              of dovezi-d2-2026-08-06.");
       return 2;
     }
     final long h = Long.parseLong(armingHeightRaw);
@@ -180,7 +180,7 @@ public final class PqRegistryHashTool {
     // The fragment LOOKS fine and CANNOT BE USED: genesis is read with Jackson without
     // ALLOW_COMMENTS, so a node handed one of those refuses to start with
     // [AERE-PQC-REG-LOAD-13] "Unexpected character ('/')", and it then refuses EVERY header from
-    // the arming height upwards. Measured 2026-08-06, with two controls that reproduce the refusal.
+    // the arming height upwards. Measured 2026-08-06, cases U3/U4 in d2-v2/dovezi/controale/.
     // Whatever is explanation is printed outside the JSON, on lines beginning with #.
     final StringBuilder json = new StringBuilder();
     json.append("    \"pqRegistryHash\": [\n");
@@ -190,17 +190,17 @@ public final class PqRegistryHashTool {
       final long b = inaltimi.get(i);
       final Path p = epoci.get(b);
       final PqRegistryHash.Registry reg = PqRegistryHash.loadAuto(p);
-      // AERE CANONICAL FINGERPRINT (2026-08-06). THIS IS THE DANGEROUS VERB: what is printed here
-      // gets pasted into genesis, and genesis is the document all seven nodes hold identical.
-      // hashV1 next to a registry that carries proofs writes into genesis a number the node's guard
-      // (hashFor) never produces, so all seven nodes start, all report the registry loaded, and the
-      // chain stops at H-1. A wrong indication is more dangerous than a missing one.
+      // AERE D-C (2026-08-06). THIS IS THE DANGEROUS VERB: what is printed here gets pasted into
+      // genesis, and genesis is the document all seven nodes hold identical. hashV1 next to a
+      // registry that carries proofs writes into genesis a number the node's guard (hashFor) never
+      // produces, so all seven nodes start, all report the registry loaded, and the chain stops at
+      // H-1. A wrong indication is more dangerous than a missing one.
       final String hash = PqRegistryHash.hashFor(reg, chainId);
-      // AERE SIGNED-HEIGHT CHECK (2026-08-06). The recipe we print has to be the one the NEW code
-      // accepts. Since 2026-08-06 the node refuses to start (AERE-PQC-REG-BIND-08) on a registry
-      // forced in at a height its proofs did not sign. If the tool printed that recipe, it would
-      // manufacture exactly the configuration the node rejects, and it would do so in a file that
-      // reaches all seven at once.
+      // AERE D-B (2026-08-06). The recipe we print has to be the one the NEW code accepts. Since
+      // 2026-08-06 the node refuses to start (AERE-PQC-REG-BIND-08) on a registry forced in at a
+      // height its proofs did not sign. If the tool printed that recipe, it would manufacture
+      // exactly the configuration the node rejects, and it would do so in a file that reaches all
+      // seven at once.
       if (reg.proofBound() && reg.bindHeight() != b) {
         System.out.println(
             "RED: registry "
@@ -271,10 +271,10 @@ public final class PqRegistryHashTool {
       System.out.println(
           "RED: "
               + genesis
-              + " does not carry config.pqRegistryHash. The height-indexed registry schedule "
-              + "exists, it is complete, and it is OFF. A node armed without a schedule falls back "
-              + "on TODAY's registry and says ACCEPTED for a header it has bound to no "
-              + "height.");
+              + " does not carry config.pqRegistryHash. This is D-145 exactly as it was measured: "
+              + "the machinery exists, it is complete, and it is OFF. A node armed without a "
+              + "schedule falls back on TODAY's registry and says ACCEPTED for a header it has "
+              + "bound to no height (case D of dovezi-d2-2026-08-06).");
       return 1;
     }
 
@@ -311,10 +311,9 @@ public final class PqRegistryHashTool {
     }
     System.out.println("registries held  = " + set.count());
     for (final Path p : history) {
-      // AERE CANONICAL FINGERPRINT: hashFor. This line sits immediately under the list of scheduled
-      // epochs printed with their hashes; two numbers laid one under the other so that they get
-      // compared by eye, and computed with two different functions, are a comparison that can never
-      // match.
+      // AERE D-C: hashFor. This line sits immediately under the list of scheduled epochs printed
+      // with their hashes; two numbers laid one under the other so that they get compared by eye,
+      // and computed with two different functions, are a comparison that can never match.
       final PqRegistryHash.Registry r = PqRegistryHash.loadAuto(p);
       System.out.println(
           "  "
@@ -325,9 +324,9 @@ public final class PqRegistryHashTool {
     }
     final String armareRaw = o.get("arming-height");
     int rc = 0;
-    // AERE SIGNED-HEIGHT CHECK: the registries that reproduce the required hash and did NOT sign
-    // that height. This is exactly what the node now refuses to start on; until 2026-08-06 the node
-    // started and the tool said nothing.
+    // AERE D-B: the registries that reproduce the required hash and did NOT sign that height. This
+    // is exactly what the node now refuses to start on; until 2026-08-06 the node started and the
+    // tool said nothing.
     for (final PqRegistryHash.Misbound m : set.misbound()) {
       System.out.println(
           "RED: "
@@ -341,11 +340,11 @@ public final class PqRegistryHashTool {
     }
     if (armareRaw != null) {
       final long h = Long.parseLong(armareRaw);
-      final long prima = schedule.entries().get(0).block();
-      if (prima != h) {
+      final long first = schedule.entries().get(0).block();
+      if (first != h) {
         System.out.println(
             "RED: the first entry of the schedule is at "
-                + prima
+                + first
                 + ", while aere.pq.anchorBlock is "
                 + h
                 + ". They must be EQUAL. If the first entry is higher, the heights between H and it "
@@ -429,9 +428,9 @@ public final class PqRegistryHashTool {
     }
   }
 
-  private static List<Path> files(final Map<String, String> o, final String cheie) {
+  private static List<Path> files(final Map<String, String> o, final String key) {
     final List<Path> out = new ArrayList<>();
-    for (final String s : list(o.get(cheie))) {
+    for (final String s : list(o.get(key))) {
       out.add(Path.of(s));
     }
     return out;
@@ -469,7 +468,7 @@ public final class PqRegistryHashTool {
   }
 
   private static void utilizare() {
-    System.out.println("The height-indexed registry schedule: hash, generate, verify.");
+    System.out.println("D-145. The height-indexed registry schedule: hash, generate, verify.");
     System.out.println();
     System.out.println("  hash  --chain-id 2800 --registry <f>[,<f>...]");
     System.out.println("  generate --chain-id 2800 --arming-height <H> --registry <f>");

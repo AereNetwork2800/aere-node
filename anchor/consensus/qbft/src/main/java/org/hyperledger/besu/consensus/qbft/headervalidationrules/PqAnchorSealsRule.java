@@ -1,5 +1,5 @@
 /*
- * Copyright contributors to Besu / Aere Network.
+ * Copyright contributors to Besu / AERE Network.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -161,13 +161,13 @@ public class PqAnchorSealsRule implements AttachedBlockHeaderValidationRule {
         return false;
       }
 
-      // AERE REGISTRY-COVERAGE REPORT (2026-08-02). DIAGNOSTIC ONLY, and deliberately before every
-      // early return below so it runs at every height from H, including the warm-up where K is 0
-      // and the certificate is empty. It feeds FalconSealSupport's coverage report, whose only
-      // previous source was FalconSealValidationRule - a rule that stands down at exactly the
-      // height THIS rule takes over. Above H nothing updated it, so the report was either frozen at
-      // a set from below H or, on a node whose process started above H, never set at all. Nothing
-      // here can change this rule's verdict: the call cannot throw and its result is not read.
+      // AERE D-078 (2026-08-02). DIAGNOSTIC ONLY, and deliberately before every early return below
+      // so it runs at every height from H, including the warm-up where K is 0 and the certificate is
+      // empty. It feeds FalconSealSupport's registry-coverage report, whose only previous source was
+      // FalconSealValidationRule - a rule that stands down at exactly the height THIS rule takes
+      // over. Above H nothing updated it, so the coverage report was either frozen at a set from
+      // below H or, on a node whose process started above H, never set at all. Nothing here can
+      // change this rule's verdict: the call cannot throw and its result is not read.
       observeValidatorsForDiagnostics(parent, protocolContext);
 
       final BftExtraData extraData = extraDataCodec.decodeRaw(header.getExtraData());
@@ -247,11 +247,11 @@ public class PqAnchorSealsRule implements AttachedBlockHeaderValidationRule {
       final Set<Address> counted = new HashSet<>();
       for (final FalconSeal seal : certificate) {
         final int index = seal.getValidatorIndex();
-        // REGISTRY ROTATION: the key set is resolved AT THE PARENT'S HEIGHT, because that is the
-        // block these seals commit to. Resolving at this block's height would be wrong by one block,
-        // and at a rotation height "wrong by one block" is a different key set.
-        // REGISTRY HEIGHT BINDING, the HISTORY door: this rule judges a header this node received,
-        // at the PARENT's height, which is the height the certificate commits to. It must refuse a
+        // D-081: the key set is resolved AT THE PARENT'S HEIGHT, because that is the block these
+        // seals commit to. Resolving at this block's height would be wrong by one block, and at a
+        // rotation height "wrong by one block" is a different key set and a permanent chain stop.
+        // D2 (b-v2): the HISTORY door. This rule judges a header this node received, at the
+        // PARENT's height, which is the height the certificate commits to. It must refuse a
         // height it has no registry binding for rather than answer from its own head.
         final Address signer =
             registry.addressForIndexAtHistoric(parent.getNumber(), index);
@@ -360,10 +360,9 @@ public class PqAnchorSealsRule implements AttachedBlockHeaderValidationRule {
   }
 
   /**
-   * AERE REGISTRY-COVERAGE REPORT: hand the parent's validator set to {@link FalconSealSupport} so
-   * its coverage report is about the height the chain is actually at. Swallows everything: a rule
-   * that rejected a header because a diagnostic threw would be a worse defect than the one this
-   * repairs.
+   * AERE D-078: hand the parent's validator set to {@link FalconSealSupport} so its registry-
+   * coverage report is about the height the chain is actually at. Swallows everything: a rule that
+   * rejected a header because a diagnostic threw would be a worse defect than the one this repairs.
    *
    * @param parent the parent header
    * @param protocolContext the protocol context

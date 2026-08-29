@@ -1,5 +1,5 @@
 /*
- * Copyright contributors to Besu / Aere Network.
+ * Copyright contributors to Besu / AERE Network.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -37,18 +37,17 @@ import org.apache.tuweni.bytes.Bytes;
 public interface PqSignerRegistry {
 
   /**
-   * HEIGHT-INDEXED REGISTRY, LOOKUP HARDENING (a). The validator address bound to a registry index
-   * AT A HEIGHT.
+   * D-081 / D2 HARDENING (a). The validator address bound to a registry index AT A HEIGHT.
    *
    * <p>WHY THERE IS NO HEIGHT-LESS FORM HERE, and why this is the change and not a nicety. Until
    * 2026-08-06 this interface carried BOTH {@code addressForIndex(int)} and a {@code
    * addressForIndexAt(long,int)} whose body was {@code default { return addressForIndex(idx); }}.
-   * That default is precisely the defect an adversarial review of 2026-08-02 measured: a registry
+   * That default is precisely what the adversarial review of 2026-08-02 measured as D2: a registry
    * has no height argument, so a header that verified yesterday is refused the moment index 0's
-   * Falcon key is rotated. The default made the defect INVISIBLE TO ITS OWN PROOF - that review's
-   * probe injected a registry that overrides only the height-less pair, inherits the default, and
-   * therefore returns exactly the same verdict on repaired and unrepaired code. A probe that cannot
-   * go red is not a probe.
+   * Falcon key is rotated. The default made the defect INVISIBLE TO ITS OWN PROOF - the D2 harness
+   * (adversar-2026-08-02/harness/RuleProbe.java lines 115-131) injects a registry that overrides
+   * only the height-less pair, inherits the default, and therefore returns exactly the same verdict
+   * on repaired and unrepaired code. A probe that cannot go red is not a probe.
    *
    * <p>So the height-less pair is DELETED rather than deprecated, and both survivors are abstract.
    * The compiler is now the negative control: any implementation, test double included, that cannot
@@ -56,7 +55,7 @@ public interface PqSignerRegistry {
    * on {@link FalconSealSupport} and under a name that cannot be mistaken for a verification path -
    * see {@code FalconSealSupport.localSigningAddress()}.
    *
-   * <p>LOOKUP HARDENING (b-v2), 2026-08-06: this is the HISTORY half of the pair. It is reachable
+   * <p>D2 HARDENING (b-v2), 2026-08-06: this is the HISTORY half of the pair. It is reachable
    * only from the two header-validation rules, and it REFUSES an unbound height at or above the
    * arming height. The own-head half is {@link #addressForIndexAtOwnHead}, which carries the
    * measurement that forced the split.
@@ -69,18 +68,16 @@ public interface PqSignerRegistry {
   Address addressForIndexAtHistoric(long blockNumber, int validatorIndex);
 
   /**
-   * LOOKUP HARDENING (b-v2). The address bound to a registry index at a height, asked about THIS
-   * NODE'S
+   * D2 HARDENING (b-v2). The address bound to a registry index at a height, asked about THIS NODE'S
    * OWN HEAD: a block this node is building, or the head it has just restarted onto.
    *
    * <p>WHY THIS SECOND NAME EXISTS, and it is a measurement and not a taste. The first shape of
    * hardening (b) refused every unbound height at or above the arming height and decided that from
    * the block NUMBER alone. On 2026-08-06 that turned six tests red - five in {@code
    * PqSealPersistenceTest}, the restart path, and one in {@code PqForkValidatorSetChangeTest}, the
-   * proposer - and that test's message states the operational consequence in one line: the node
-   * stops producing blocks. In all six the number handed to the guard was 1030 with an arming
-   * height of 1000, which is exactly what a genuinely historical question at the same instant would
-   * hand it.
+   * proposer - and the D078 message states the operational consequence in one line: the node stops
+   * producing blocks. In all six the number handed to the guard was 1030 with an arming height of
+   * 1000, which is exactly what a genuinely historical question at the same instant would hand it.
    * There is no arithmetic on the height that separates the two. What separates them is WHO SUPPLIES
    * THE SUBJECT, and that is known at every call site and was being thrown away at the boundary.
    *
@@ -99,8 +96,7 @@ public interface PqSignerRegistry {
   Address addressForIndexAtOwnHead(long blockNumber, int validatorIndex);
 
   /**
-   * HEIGHT-INDEXED REGISTRY, LOOKUP HARDENING (a). Verify a Falcon signature by a registry index AT
-   * A HEIGHT. Must never
+   * D-081 / D2 HARDENING (a). Verify a Falcon signature by a registry index AT A HEIGHT. Must never
    * throw. Abstract for the reason given on {@link #addressForIndexAtHistoric}.
    *
    * @param blockNumber the height of the header carrying the seal
@@ -112,8 +108,7 @@ public interface PqSignerRegistry {
   boolean verifyAtHistoric(long blockNumber, int validatorIndex, Bytes message, Bytes signature);
 
   /**
-   * LOOKUP HARDENING (b-v2). Verify a Falcon signature over a block THIS NODE holds as its own head
-   * or
+   * D2 HARDENING (b-v2). Verify a Falcon signature over a block THIS NODE holds as its own head or
    * is building right now. Never refuses for a missing height binding; see {@link
    * #addressForIndexAtOwnHead} for the measurement that forced the split and for what it still does
    * refuse.

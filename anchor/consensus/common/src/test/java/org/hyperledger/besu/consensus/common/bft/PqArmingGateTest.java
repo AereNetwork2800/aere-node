@@ -1,5 +1,5 @@
 /*
- * Copyright contributors to Besu / Aere Network.
+ * Copyright contributors to Besu / AERE Network.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -33,10 +33,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * REGISTRY BINDING AT ARM TIME, THE LINE THAT WAS MISSING. {@code
- * PqRegistryHash.requireBindingsOrThrow} was delivered with its own tests, and nothing called it.
- * Its own javadoc said so: "NOT WIRED YET ... the call belongs beside AERE-PQC-REG-ARM-01 in
- * FalconSealSupport". This class measures the wire.
+ * D-146, THE LINE THAT WAS MISSING. {@code PqRegistryHash.requireBindingsOrThrow} was delivered on
+ * 2026-08-06 with its own tests, and nothing called it. Its own javadoc said so: "NOT WIRED YET ...
+ * the call belongs beside AERE-PQC-REG-ARM-01 in FalconSealSupport, which is being edited by another
+ * stream". This class measures the wire.
  *
  * <p>WHAT THE WIRE BUYS, stated as the thing that is actually true. Before it, an ARMED node loaded
  * a v1 registry without a word, and the registry decides who a Falcon seal is credited to. Measured
@@ -207,7 +207,7 @@ public class PqArmingGateTest {
                 + "trigger is ARMING and not the file")
         .doesNotThrowAnyException();
     assertThat(FalconSealSupport.instance().registrySize())
-        .describedAs("and an unarmed node's registry is loaded exactly as it was before this guard")
+        .describedAs("and an unarmed node's registry is loaded exactly as it was before D-146")
         .isEqualTo(N);
   }
 
@@ -227,8 +227,7 @@ public class PqArmingGateTest {
    * An ARMED node with no registry file at all is deliberately NOT this guard's business, and this
    * test is what stops that from being a silent decision.
    *
-   * <p>This guard is about mis-ATTRIBUTION, which needs rows; an empty registry credits nobody. The
-   * condition
+   * <p>D-146 is mis-ATTRIBUTION, which needs rows; an empty registry credits nobody. The condition
    * is owned by AERE-PQC-CFG-UNSAFE-08 when the threshold is positive, and MEASURED here: with a
    * threshold of zero, which is the warm-up regime the fleet is meant to arm INTO, the node starts.
    * An earlier revision of this guard refused here, and the cost was exactly that - the intended
@@ -243,7 +242,7 @@ public class PqArmingGateTest {
     System.setProperty("aere.falcon.testnetAllowSmallFleet", "true");
 
     assertThatCode(FalconSealSupport::instance)
-        .describedAs("K=0 over an empty registry is the warm-up regime, not a mis-attribution defect")
+        .describedAs("K=0 over an empty registry is the warm-up regime, not a D-146 defect")
         .doesNotThrowAnyException();
   }
 
@@ -253,7 +252,7 @@ public class PqArmingGateTest {
 
   /**
    * A row that carries a Falcon possession proof and no ECDSA claim proves that SOMEBODY holds the
-   * key, and says nothing about which validator asked for it - which is the whole of this guard.
+   * key, and says nothing about which validator asked for it - which is the whole of D-146.
    *
    * <p>MEASURED, and the assertion was CHANGED to match the measurement rather than the other way
    * round. The expectation written first was AERE-PQC-REG-ARM-02. What actually happens is a refusal
@@ -291,8 +290,8 @@ public class PqArmingGateTest {
 
   /**
    * Arm through the CERTIFICATE ANCHOR only, leaving {@code aere.falcon.forkBlock} unset. The
-   * threshold is 2, which {@code worstCaseKeyedSigners(4, 4)} = 3 guarantees, so the
-   * threshold-reachability guard next door stays silent and cannot be mistaken for this one.
+   * threshold is 2, which {@code worstCaseKeyedSigners(4, 4)} = 3 guarantees, so the D-078 guard
+   * next door stays silent and cannot be mistaken for this one.
    */
   private void armWithAnchorOnly() {
     System.setProperty(PqAnchorConfig.PROPERTY_ANCHOR_BLOCK, Long.toString(FORK));

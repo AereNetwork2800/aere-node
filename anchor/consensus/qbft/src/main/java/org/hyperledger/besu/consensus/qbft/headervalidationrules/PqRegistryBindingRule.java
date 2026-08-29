@@ -1,5 +1,5 @@
 /*
- * Copyright contributors to Besu / Aere Network.
+ * Copyright contributors to Besu / AERE Network.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -19,18 +19,17 @@ import org.hyperledger.besu.ethereum.core.BlockHeader;
 import org.hyperledger.besu.ethereum.mainnet.DetachedBlockHeaderValidationRule;
 
 /**
- * REGISTRY BINDING, the PER-BLOCK half.
+ * A8, the PER-BLOCK half of the registry binding.
  *
- * <p><b>The hole this closes, stated as the measurement that found it.</b> The startup guard asks
+ * <p><b>The hole this closes, stated as the measurement that found it.</b> The A8 startup guard asks
  * "does the registry on this node match what genesis requires" exactly once, against the chain head
  * that existed when the process started. {@code config.pqRegistryHash} is a SCHEDULE, so it can have
  * a second entry: a key rotation, or a validator-set change that re-anchors the manifest. A node
  * that was already running when such a height passes underneath it is never asked the question
  * again. It keeps verifying certificates against a registry the chain has moved off, and it keeps
- * reporting itself healthy while it does so. That is the same defect the startup guard exists to
- * remove, arriving through a different door, and the guard's own honest-limits note said so in
- * writing: "the guard runs at startup; it cannot stop a node that is already running when a rotation
- * height passes underneath it."
+ * reporting itself healthy while it does so. That is defect A8 arriving through a different door,
+ * and the honest limits section of the A8 dossier said so in writing: "the guard runs at startup; it
+ * cannot stop a node that is already running when a rotation height passes underneath it."
  *
  * <p><b>Why a header rule and not a background timer.</b> A timer would have to invent its own
  * notion of "the current height" and its own reaction, and would be a second, drifting source of
@@ -44,9 +43,9 @@ import org.hyperledger.besu.ethereum.mainnet.DetachedBlockHeaderValidationRule;
  * per height naming the hash required, the height it is required from, the hash found, the file in
  * use and a fingerprint per registry row. Refusing looks harsh, and the alternative is worse: a node
  * that imports a header whose certificate it cannot correctly verify has asserted a check it did not
- * perform, which is precisely the behaviour the whole registry-binding repair exists to remove.
- * Stopping at the first header past the rotation, loudly, is recoverable in one restart; importing
- * 200,000 blocks under the wrong registry is not.
+ * perform, which is precisely the behaviour the whole A8 repair exists to remove. Stopping at the
+ * first header past the rotation, loudly, is recoverable in one restart; importing 200,000 blocks
+ * under the wrong registry is not.
  *
  * <p><b>Inert unless somebody armed it, three times over.</b> The rule returns true when the startup
  * guard never ran on this node, when genesis carries no {@code config.pqRegistryHash} at all, and at

@@ -1,5 +1,5 @@
 /*
- * Copyright contributors to Besu / Aere Network.
+ * Copyright contributors to Besu / AERE Network.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -44,7 +44,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.quality.Strictness;
 
 /**
- * SEAL-ATTACHMENT GATE, THE OTHER HALF: who feeds it above the anchor height.
+ * D-078, THE OTHER HALF: who feeds the seal-attachment gate above the anchor height.
  *
  * <p>The gate's registry-coverage report reads a validator set recorded by {@code
  * FalconSealSupport.observeValidators}. Until 2026-08-02 the ONLY caller of that method was {@link
@@ -62,6 +62,8 @@ import org.mockito.quality.Strictness;
  *   <li>{@link PqAnchorSealsRule}, which runs at every height from H, really does feed it.
  * </ul>
  */
+// The D-078 label is our internal finding id. It names a fact about this
+// code, not anything outside it.
 public class PqForkGateFeedTest {
 
   private static final PqAnchorConfig ARMED =
@@ -151,8 +153,8 @@ public class PqForkGateFeedTest {
   private static final class NoRegistry
       implements org.hyperledger.besu.consensus.common.bft.PqSignerRegistry {
 
-    // HEIGHT-INDEXED REGISTRY: the height-less pair was deleted from PqSignerRegistry, so this
-    // double now has to answer "at which height" like everything else. It still binds nothing.
+    // D2 (2026-08-06): the height-less pair was deleted from PqSignerRegistry, so this double now
+    // has to answer "at which height" like everything else. It still binds nothing.
     @Override
     public Address addressForIndexAtOwnHead(final long blockNumber, final int validatorIndex) {
       return addressForIndexAtHistoric(blockNumber, validatorIndex);

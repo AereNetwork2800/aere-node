@@ -1,5 +1,5 @@
 /*
- * Copyright contributors to Besu / Aere Network.
+ * Copyright contributors to Besu / AERE Network.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -52,12 +52,12 @@ import org.junit.jupiter.api.io.TempDir;
 import org.mockito.quality.Strictness;
 
 /**
- * VALIDATOR-SET CHANGE UNDER AN ARMED ANCHOR. THE MEASUREMENT THAT DID NOT EXIST.
+ * D-078. THE MEASUREMENT THAT DID NOT EXIST.
  *
- * <p>The concern, as it was written down, was this: if PQC were armed, an ordinary add-validator
- * vote would stop the chain, because the Falcon blocking quorum follows the dynamic set and cannot
- * be reached inside the vote window. It was carried as UNMEASURED, on the argument that the direct
- * measurement would require ARMING PQC on a chain, which is exactly the thing that stops the chain.
+ * <p>The registry entry reads: "if PQC were armed, an ordinary add-validator vote would stop the
+ * chain: the Falcon blocking quorum follows the dynamic set and cannot be reached inside the vote
+ * window", and it carried {@code verifica: NICIUNA} because "the direct measurement would require
+ * ARMING PQC on a chain, which is exactly the thing that stops the chain".
  *
  * <p>That is true of a whole chain. It is NOT true of the decision that stops it. Every step from
  * "the validator set changed" to "no block can be proposed" is taken by three objects in this
@@ -65,16 +65,16 @@ import org.mockito.quality.Strictness;
  * decides whether this node emits a Falcon seal at all, {@link PqSealCache} holds what was heard,
  * and {@link PqAnchorProducer#apply} decides whether this node may propose. This class drives those
  * three with a REAL address-bound genesis-anchored registry and REAL Falcon-512 keys, and asks the
- * question that was held to be unaskable.
+ * question the registry says cannot be asked.
  *
  * <p>WHAT EACH TEST MEASURES, and why each of them can fail:
  *
  * <ol>
  *   <li>{@link #baselineTheGateIsArmedWhileTheRegistryCoversTheSet()} - the negative control for
  *       every other test here. If the gate were simply always off, or the registry never loaded,
- *       the three tests below would "pass" for a reason that has nothing to do with the question
- *       under test. This one fails if the fixture is not genuinely armed.
- *   <li>{@link #addingOneValidatorMustNotTurnSealAttachmentOff()} - the concern itself, on the exact
+ *       the three tests below would "pass" for a reason that has nothing to do with D-078. This one
+ *       fails if the fixture is not genuinely armed.
+ *   <li>{@link #addingOneValidatorMustNotTurnSealAttachmentOff()} - D-078 itself, on the exact
  *       stimulus in the title: one more validator in the set, with no Falcon key.
  *   <li>{@link #aNodeStartedAboveTheAnchorHeightMustStillAttach()} - the SAME halt through a much
  *       more ordinary door than a vote: a restart. Above the anchor height the only caller of
@@ -90,6 +90,8 @@ import org.mockito.quality.Strictness;
  * live fleet takes to stop once every proposer refuses, and what a syncing node does meanwhile.
  * Those need a network, and the network run is separate evidence.
  */
+// The D-078 label is our internal finding id. It names a fact about this
+// code, not anything outside it.
 public class PqForkValidatorSetChangeTest {
 
   /** Anchor activation height H used throughout. */
@@ -121,7 +123,7 @@ public class PqForkValidatorSetChangeTest {
     // equals the hash stored in the genesis alloc. The digest is accumulated here in lockstep with
     // the manifest text, so the fixture is anchored the same way a real genesis is.
     //
-    // REGISTRY BINDING: v2, proof-bound, bound at H. The addresses come from PqV2Fixture and
+    // AERE D-146 (2026-08-06): v2, proof-bound, bound at H. The addresses come from PqV2Fixture and
     // are DERIVED from real secp256k1 keys, because a claim has to be signed by the validator whose
     // address is on the row and no key produces the 0xA00+i addresses this used to spell.
     final KeccakDigest kd = new KeccakDigest(256);
@@ -213,7 +215,7 @@ public class PqForkValidatorSetChangeTest {
   }
 
   // -----------------------------------------------------------------------------------------
-  // 2. The concern on its own stimulus: one validator added.
+  // 2. D-078 on its own stimulus: one validator added.
   // -----------------------------------------------------------------------------------------
 
   @Test
@@ -231,9 +233,10 @@ public class PqForkValidatorSetChangeTest {
 
     assertThat(pqc.attachmentArmed(H + 3L))
         .describedAs(
-            "one ordinary add-validator vote must not switch Falcon seal ATTACHMENT off. It is a "
-                + "fleet-wide fact, so it turns off on EVERY node at the same height, and with no "
-                + "node attaching no proposer can gather the K=%d seals an anchored header needs.",
+            "D-078: one ordinary add-validator vote must not switch Falcon seal ATTACHMENT off. "
+                + "It is a fleet-wide fact, so it turns off on EVERY node at the same height; with "
+                + "no node attaching, no proposer can gather K=%d seals and the chain stops with no "
+                + "way to carry the re-anchoring transaction that would repair it.",
             K)
         .isTrue();
     assertThat(pqc.sign(H + 3L, message(H + 2L)))
@@ -350,7 +353,7 @@ public class PqForkValidatorSetChangeTest {
    * Every other test here asserts that the gate says YES. Replace {@code attachmentArmed} with
    * {@code return true} and all of them still pass, which would make this file a proof that cannot
    * fail. These four assertions are what makes that substitution impossible: each names a condition
-   * the attachment repair deliberately did NOT touch.
+   * the D-078 repair deliberately did NOT touch.
    *
    * @throws Exception if the fixture cannot be rebuilt
    */

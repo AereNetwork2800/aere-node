@@ -1,5 +1,5 @@
 /*
- * Copyright contributors to Besu / Aere Network.
+ * Copyright contributors to Besu / AERE Network.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -28,8 +28,8 @@ package org.hyperledger.besu.consensus.common.bft;
  * <p>WHEN IT CAN HAPPEN. Only above the activation height, and only once the operator has raised K
  * past zero: the first stage is required to be K=0, so activation itself can never refuse. In
  * steady state the usual cause is a node that restarted and has not yet taken part in a commit, at
- * most one proposer turn. The other cause, f validators withholding Falcon seals, is a measured
- * exposure of its own and is the reason the validator set must grow to N&gt;=9 before K is raised to
+ * most one proposer turn. The other cause, f validators withholding Falcon seals, is the measured
+ * A10 exposure and is the reason the validator set must grow to N&gt;=9 before K is raised to
  * quorum, because at N=7, f=2 the margin is exactly zero.
  *
  * <p>Callers on the consensus path must catch this and simply not propose. It carries the numbers a

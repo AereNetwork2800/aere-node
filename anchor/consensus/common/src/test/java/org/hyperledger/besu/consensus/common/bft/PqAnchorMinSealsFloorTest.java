@@ -1,16 +1,15 @@
 /*
- * AERE, 2026-08-07. THE THRESHOLD FLOOR: a schedule whose effective K is zero everywhere leaves the
- * anchor armed and completely toothless, forever, and every tool reports GREEN the whole time it is
- * happening, because they all measure what was ASKED FOR and the request is valid.
+ * AERE D-147, 2026-08-07. THE THRESHOLD FLOOR: a schedule whose effective K is zero everywhere
+ * leaves the anchor armed and completely toothless, forever, and every tool reports GREEN the whole
+ * time it is happening, because they all measure what was ASKED FOR and the request is valid.
  *
  * The loader already guarded this consequence in its own words, "K would be 0 at every height
  * and an ARMED node would accept empty certificates", but only for a MISSING schedule. A schedule
  * that is PRESENT and of the form "<H>:0" reaches the same state, and it used to pass.
  *
- * And it is not theoretical: the recommended activation schedule has the form "<H>:0,<H+165000>:3",
- * that is, it STARTS at zero, precisely in order to leave a warm-up window. If the second half is
- * lost to a stray quote or a truncated variable, what remains is exactly the dangerous form, and
- * that is why the floor looks at the WHOLE schedule.
+ * And it is not theoretical: PLAN-ACTIVARE recommends "<H>:0,<H+165000>:3", which STARTS at zero.
+ * If the second half is lost to a stray quote or a truncated variable, what remains is exactly the
+ * dangerous form.
  */
 package org.hyperledger.besu.consensus.common.bft;
 

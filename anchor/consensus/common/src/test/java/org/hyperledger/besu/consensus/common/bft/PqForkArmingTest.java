@@ -1,5 +1,5 @@
 /*
- * Copyright contributors to Besu / Aere Network.
+ * Copyright contributors to Besu / AERE Network.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -30,11 +30,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * FORK-HEIGHT ARMING. THE MEASUREMENT THAT DID NOT EXIST.
+ * D-079. THE MEASUREMENT THAT DID NOT EXIST.
  *
- * <p>The concern, as it was written down: a malformed forkBlock falls OPEN, with only a log line,
- * and arming it at or before the anchor observation height passes undetected. It stood as an
- * assertion with no command behind it for months. This file is the command that can fail.
+ * <p>The registry entry reads: "a malformed forkBlock falls OPEN, with only a log line, and arming
+ * it at or before the anchor observation height passes undetected", and it carried {@code verifica:
+ * NICIUNA} since 18 July. This file is the command that can fail.
  *
  * <p>Both halves of the finding are about the SAME shape of defect, the one the Holesky Pectra
  * incident of February 2025 made expensive for everybody: a fork-activation parameter that is wrong
@@ -75,6 +75,8 @@ import org.junit.jupiter.api.io.TempDir;
  * the guards that already abort, and nothing in this tree catches {@code
  * FalconSealSupport.ActivationConfigException}.
  */
+// The D-079 label is our internal finding id. It names a fact about this
+// code, not anything outside it.
 public class PqForkArmingTest {
 
   /** Fleet size; nine, because the blocking guard refuses to arm below nine. */
@@ -92,8 +94,8 @@ public class PqForkArmingTest {
   private static final String ANCHOR_ADDRESS = "0x0000000000000000000000000000000000000fa1";
 
   /**
-   * REGISTRY BINDING: the chain this fixture's registries are BOUND to. Every proof commits to it,
-   * so it has to be stated rather than defaulted.
+   * AERE D-146: the chain this fixture's registries are BOUND to. Every proof commits to it, so it
+   * has to be stated rather than defaulted.
    */
   private static final long CHAIN_ID = 2_800L;
 
@@ -104,7 +106,7 @@ public class PqForkArmingTest {
 
   @BeforeEach
   public void setUp() throws Exception {
-    // REGISTRY BINDING: both registries below are v2 and PROOF-BOUND, bound at FORK, the
+    // AERE D-146 (2026-08-06): both registries below are v2 and PROOF-BOUND, bound at FORK, the
     // height this fixture arms from. They used to carry addresses spelled 0xB00+i, which no
     // secp256k1 key can sign for, so this whole fixture became unstartable the moment
     // AERE-PQC-REG-ARM-02 was wired into the constructor.

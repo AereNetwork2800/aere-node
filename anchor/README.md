@@ -52,7 +52,8 @@ The threat is not ours to claim. It is the long-range attack, and the peer-revie
 Azouvi, Danezis and Nikolaenko, "Winkle: Foiling Long-Range Attacks in Proof-of-Stake Systems"
 (IACR 2019/1440; AFT 2020, pp. 189-201). Two things should be said plainly about that citation,
 because we checked it rather than repeated it. **Winkle does not mention quantum adversaries at
-all**: it treats old validator keys becoming compromised, by any means. The quantum framing is
+all**: it treats the case where a validator's old signing keys reach an adversary, by any
+means. The quantum framing is
 ours. And **Winkle's own defence is not ours**: it adds a secondary layer of client-based
 validation, where clients sign a hash of the previously sequenced block. A second published defence
 for the same threat, Azouvi and Vukolic, "Pikachu: Securing PoS Blockchains from
@@ -122,6 +123,45 @@ now pinned: change one byte of it and the digest no longer matches, and the head
 
 ## What is in here
 
+Updated 2026-08-29. The first publication of this directory, on 2026-08-11, was staged by hand and
+was never refreshed: by 29 August, 63 of the 78 files here had changed in the tree we actually run
+and 50 files had never been published at all. That is fixed at the root rather than by one copy —
+`stage-anchor.cjs` in our repository derives this directory from the authoritative overlay, refuses
+to run if the two files this README tells you to read first are missing, deletes what we removed
+rather than letting the published set grow monotonically, and stops on the secret-scanner's verdict
+instead of around it. The per-file SHA-256 list is in `MANIFEST-sha256.txt`.
+
+**Three of the files in the overlay are not here, and it is the same three every time**: the
+negative-control harnesses. They plant a defect on purpose to prove a guard can fail, so they are a
+recipe for disabling a guard rather than a description of one. Everything they prove is stated in
+"What is proven, and by what" below, and every guard they exercise is here.
+
+### What is armed on chain 2800, and what is only present
+
+This matters more than the file list, so it is stated before it.
+
+| Layer | In this directory | Armed on chain 2800 |
+|---|---|---|
+| Anchor certificate under the block hash | yes | **yes**, since block 13,014,000 |
+| Enforced minimum seals at an anchor height | yes | **yes**, 6 of 9 since 14,961,456 |
+| Legacy per-block Falcon rule (`aere.falcon.forkBlock`) | yes | **no** — retired at the anchor block |
+| Post-quantum seal on PREPARE, emission | yes | **no** — no node sets the property |
+| Post-quantum seal on PREPARE, enforcement | yes | **no** — no node sets the property |
+| Hybrid Falcon + SLH-DSA certificate | yes | **no** — needs new keys, not generated |
+
+Everything in the "no" rows is **disarmed by absence, not by a flag**: the properties that arm them
+are unset, and unset means never. Each refuses loudly on a value it cannot parse rather than booting
+a node that believes itself armed — a node that disarms itself because of a mistyped character looks
+exactly like a correctly configured one, right up to the day it matters. The tests for that
+behaviour are in this directory and they are the ones to read if you doubt the claim.
+
+The PREPARE layer is newer than the anchor and stronger where it applies: an armed node that refuses
+unsealed PREPAREs never reaches the prepared state, so it never sends COMMIT at all. That also means
+it has no safety net during an activation, which is why it is not armed anywhere and why its
+activation height is a decision that has not been taken.
+
+### The files
+
 - `consensus/common/.../bft/` — the anchor itself: configuration, the digest, the seal cache and
   store, the producer that attaches seals, the Falcon registry that maps a validator to a key.
 - `consensus/qbft/.../headervalidationrules/` — the validation rules: the digest must match, the
@@ -173,6 +213,14 @@ and the validation rules.
   upgraded every node.
 - **Nothing here demonstrates what is configured on any live network.** These files show what the
   code does when armed. They are not evidence about any running fleet, and should not be read as any.
+- **The PREPARE layer has not run on a live network.** It has been exercised on a test network,
+  including a mixed run against a second, independent client implementation, and it has not been
+  armed on chain 2800 or anywhere else that carries value. Test-network evidence is evidence about a
+  test network.
+- **The hybrid Falcon + SLH-DSA certificate has never been signed with a real key.** The scheme
+  layer is here and a second algorithm passes through the same consensus code untouched, which is
+  what the tests measure. Generating hybrid validator keys is a separate decision that has not been
+  taken, so no hybrid certificate exists on any chain.
 
 ## One claim we retracted, on purpose
 

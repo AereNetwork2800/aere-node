@@ -20,8 +20,8 @@ import java.nio.file.Paths;
 import org.hyperledger.besu.consensus.common.bft.PqRegistryHash;
 
 /**
- * AERE GENESIS BINDING: compute the canonical hash of a Falcon validator registry so it can be put
- * into genesis as {@code config.pqRegistryHash}.
+ * AERE A8: compute the canonical hash of a Falcon validator registry so it can be put into genesis
+ * as {@code config.pqRegistryHash}.
  *
  * <p>This tool calls THE SAME code the startup guard calls. That is the whole point of it existing
  * as a class inside {@code consensus:common} rather than as a shell script: a tool that computed the
@@ -94,11 +94,11 @@ public final class PqRegistryHashTool {
       return;
     }
 
-    // AERE CANONICAL FINGERPRINT (2026-08-06). hashFor, not hashV1, and this is the line an
-    // operator pastes into genesis. For a proof-bound (v2) registry the node's gate compares
-    // hashV2; printing hashV1 here gives the whole fleet a value NOTHING on a node ever computes.
-    // Measured on a network of seven on 2026-08-06: all seven start, all seven report the registry
-    // loaded, and the chain stops at H-1. A wrong instruction is more dangerous than a missing one.
+    // AERE D-C (2026-08-06). hashFor, not hashV1, and this is the line an operator pastes into
+    // genesis. For a proof-bound (v2) registry the node's gate compares hashV2; printing hashV1 here
+    // gives the whole fleet a value NOTHING on a node ever computes. Measured on a network of seven
+    // on 2026-08-06: all seven start, all seven report the registry loaded, and the chain stops at
+    // H-1. A wrong instruction is more dangerous than a missing one.
     //
     // hashV1 is also useless as an epoch identifier, which is the other reason it cannot merely be
     // kept alongside: the bind height is not in the v1 pre-image, so two rotation epochs of the same
@@ -110,7 +110,7 @@ public final class PqRegistryHashTool {
       return;
     }
 
-    System.out.println("AERE PQC GENESIS-BINDING - canonical Falcon registry hash");
+    System.out.println("AERE PQC A8 - canonical Falcon registry hash");
     System.out.println("  file          : " + reg.sourcePath());
     System.out.println("  source kind   : " + reg.kind());
     System.out.println("  entries       : " + reg.count());
@@ -130,7 +130,7 @@ public final class PqRegistryHashTool {
     if (reg.proofBound()) {
       System.out.println();
       System.out.println(
-          "  AERE HEIGHT BINDING: schedule this registry at block "
+          "  AERE D-B: schedule this registry at block "
               + reg.bindHeight()
               + " AND NOWHERE ELSE. Every row's possession proof and validator claim sign that");
       System.out.println(
@@ -160,10 +160,10 @@ public final class PqRegistryHashTool {
     System.out.println();
     System.out.println("  Paste into genesis under \"config\":");
     System.out.println();
-    // AERE HEIGHT BINDING: the recipe this tool prints has to be the recipe the node accepts.
-    // Since 2026-08-06 a proof-bound registry scheduled at a block other than its bindHeight is
-    // refused at startup, so printing one here would be manufacturing the configuration the node
-    // rejects - in a file that goes to all seven nodes at once.
+    // AERE D-B: the recipe this tool prints has to be the recipe the node accepts. Since 2026-08-06
+    // a proof-bound registry scheduled at a block other than its bindHeight is refused at startup,
+    // so printing one here would be manufacturing the configuration the node rejects - in a file
+    // that goes to all seven nodes at once.
     final long at = block == 0L && reg.proofBound() ? reg.bindHeight() : block;
     if (reg.proofBound() && at != reg.bindHeight()) {
       System.err.println();

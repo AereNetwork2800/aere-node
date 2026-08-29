@@ -161,7 +161,7 @@ public class QbftBlockCreatorAdaptor implements QbftBlockCreator {
       final Hash commitHash =
           new BftBlockHashing(bftExtraDataCodec).calculateDataHashForCommittedSeal(sealedHeader);
 
-      // AERE audit fix, ELIGIBLE-SIGNER BINDING: restrict the embedded certificate to ELIGIBLE
+      // AERE audit fix (AUD-CONSENSUS-1 / -2): restrict the embedded certificate to ELIGIBLE
       // signers (current validators carried in extraData INTERSECT the address-bound registry), so
       // the assembler never embeds a seal the header rule would later reject as ineligible.
       final Set<Address> registered = pqc.registeredValidatorAddresses();
@@ -172,11 +172,9 @@ public class QbftBlockCreatorAdaptor implements QbftBlockCreator {
         }
       }
 
-      // AERE HEADER GROWTH 2026-08-08: the interval gate. Measured on chain 2800 the same day: with
-      // every validator attaching, this assembler wrote FIVE seals into EVERY header, taking it from
-      // 525 to 3844 bytes. That is roughly SEVEN TIMES the header bytes stored per block, on every
-      // node, for as long as the chain runs, which is what makes the interval a design constraint
-      // and not a tuning knob.
+      // AERE DISC 2026-08-08: the interval gate. Measured on chain 2800 the same day: with all
+      // seven validators attaching, this assembler wrote FIVE seals into EVERY header, 525 -> 3844
+      // bytes, about 200 GB per node per year against 12 GB free on the tightest host.
       //
       // The anchor producer has had an interval and a cap since 7 August. This assembler, the one
       // that runs BEFORE the activation height, had neither, so the controls were unreachable
@@ -205,11 +203,10 @@ public class QbftBlockCreatorAdaptor implements QbftBlockCreator {
       // can sign AND is itself an eligible signer, attach its own seal so a single-signer
       // certificate is still produced.
       if (quorumCert.isEmpty() && pqc.signingEnabled()) {
-        // REGISTRY HEIGHT BINDING (2026-08-06): this is the ONE registry question in the stack with
-        // no honest height - "am I, right now, an eligible signer", asked before signing with the
-        // single private key this process holds. It gets its own name rather than a fabricated
-        // height, so that no future reader mistakes it for a verification path. See
-        // FalconSealSupport#localSigningAddress.
+        // D2 (2026-08-06): this is the ONE registry question in the stack with no honest height -
+        // "am I, right now, an eligible signer", asked before signing with the single private key
+        // this process holds. It gets its own name rather than a fabricated height, so that no
+        // future reader mistakes it for a verification path. See FalconSealSupport#localSigningAddress.
         final Address self = pqc.localSigningAddress();
         if (self != null && eligible.contains(self)) {
           // AERE FIX-OPRIRE-CONSENS (b): height-gated like every other attachment point.
@@ -249,12 +246,11 @@ public class QbftBlockCreatorAdaptor implements QbftBlockCreator {
     return new QbftBlockAdaptor(sealedBesuBlock);
   }
 
-  // REGISTRY HEIGHT BINDING (2026-08-06): takes the height of the block being sealed. The seals
-  // gathered here are over THIS block's committed-seal hash, so the height is this block's own and
-  // is known at the call site. It matters at exactly one moment - a rotation height - where
-  // assembling a certificate under the head key set while every validator checks it under the
-  // scheduled one produces a block every other node rejects, with nothing in any log naming the
-  // reason.
+  // D2 (2026-08-06): takes the height of the block being sealed. The seals gathered here are over
+  // THIS block's committed-seal hash, so the height is this block's own and is known at the call
+  // site. It matters at exactly one moment - a rotation height - where assembling a certificate
+  // under the head key set while every validator checks it under the scheduled one produces a block
+  // the fleet rejects, with nothing in any log naming the reason.
   private static List<FalconSeal> verifiedDistinctSeals(
       final FalconSealSupport pqc,
       final long blockNumber,
@@ -279,7 +275,7 @@ public class QbftBlockCreatorAdaptor implements QbftBlockCreator {
       }
       // Bind each seal to its registered validator address and keep it only if that address is an
       // eligible signer (a current validator with a registered key), de-duplicated by address.
-      // REGISTRY HEIGHT BINDING, the OWN-HEAD door: this is the block this node is sealing now.
+      // D2 (b-v2): the OWN-HEAD door. This is the block this node is sealing right now.
       final Address signer = pqc.addressForIndexAtOwnHead(blockNumber, seal.getValidatorIndex());
       if (signer == null || !eligible.contains(signer) || seen.contains(signer)) {
         continue;

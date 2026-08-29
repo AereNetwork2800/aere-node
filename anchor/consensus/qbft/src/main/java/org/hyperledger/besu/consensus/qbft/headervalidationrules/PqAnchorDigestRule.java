@@ -1,5 +1,5 @@
 /*
- * Copyright contributors to Besu / Aere Network.
+ * Copyright contributors to Besu / AERE Network.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -55,8 +55,8 @@ import org.slf4j.LoggerFactory;
  *       no fast sync here to speak of. [MEASURED: enumerated from the compiled {@code SyncMode}.]
  *   <li>With the anchor armed, {@code PqAnchorSyncModeGuard} REFUSES TO START any node whose mode is
  *       not {@code FULL}. {@code SNAP}, null, blank and unrecognised all abort. Refusing to start is
- *       not catching anything. [MEASURED: 7 of 7 assertions against the compiled guard, and
- *       reproduced on a running node.]
+ *       not catching anything. [MEASURED: 7 of 7 assertions against the compiled guard, and on a
+ *       real node in {@code dovezi-sincronizare-2026-08-02/evidence/SNAP-AFTER-armed.txt}.]
  *   <li>With the anchor NOT armed, or disarmed by the emergency option, every mode starts again and
  *       this rule is inert by its own height gate. [MEASURED: both negative controls of the same
  *       probe, which is what shows the probe is measuring the anchor and not the mode string.]
@@ -68,10 +68,9 @@ import org.slf4j.LoggerFactory;
  * applied to closed ones, and {@link PqAnchorDigestAttachedRule}, which carries the identical verdict
  * on the ATTACHED side so that it survives {@code SKIP_DETACHED} at import. Before those two existed
  * an honest node with its data directory deleted imported stripped-certificate headers in silence and
- * reached head 350 with ZERO occurrences of this rule. [MEASURED on a node restarted from an empty
- * data directory; and the NEGATIVE CONTROL, the same run with the two guards stubbed out,
- * reproduces exactly that silence, which is what shows the observation is about the guards and not
- * about the run.]
+ * reached head 350 with ZERO occurrences of this rule. [MEASURED:
+ * {@code dovezi-sincronizare-2026-08-02/evidence/OBS-BEFORE.txt}; and the negative control
+ * {@code OBS-CONTROL-STUBBED.txt} reproduces exactly that silence once the two guards are stubbed.]
  *
  * <p><b>includeInLightValidation, measured.</b> Both {@code DetachedBlockHeaderValidationRule} and
  * {@code AttachedBlockHeaderValidationRule} declare {@code includeInLightValidation()} with a DEFAULT

@@ -1,5 +1,5 @@
 /*
- * Copyright contributors to Besu / Aere Network.
+ * Copyright contributors to Besu / AERE Network.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -42,7 +42,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.mockito.quality.Strictness;
 
 /**
- * ARMED WITHOUT A REGISTRY, THE RESIDUAL: the accident the configuration guard cannot refuse.
+ * D-079, THE RESIDUAL: the accident the configuration guard cannot refuse.
  *
  * <p>{@code FalconSealSupport.validateAnchorObservationHeightOrAbort} refuses to start a node whose
  * blocking height is armed at or before the height at which its registry can become active. That
@@ -57,6 +57,8 @@ import org.mockito.quality.Strictness;
  *
  * <p>These three tests measure the mark it now leaves, in both directions.
  */
+// The D-079 label is our internal finding id. It names a fact about this
+// code, not anything outside it.
 public class PqArmedWithoutRegistryTest {
 
   private static final int N = 9;
@@ -69,16 +71,14 @@ public class PqArmedWithoutRegistryTest {
 
   private static final String ANCHOR_ADDRESS = "0x0000000000000000000000000000000000000fa1";
 
-  /**
-   * REGISTRY BINDING: the chain this fixture's registry is BOUND to. Inside every proof, so stated.
-   */
+  /** AERE D-146: the chain this fixture's registry is BOUND to. Inside every proof, so stated. */
   private static final long CHAIN_ID = 2_800L;
 
   @TempDir private Path tmp;
 
   @BeforeEach
   public void setUp() throws Exception {
-    // REGISTRY BINDING: a v2 manifest, proof-bound, bound at FORK. This manifest used to spell its
+    // AERE D-146 (2026-08-06): v2, proof-bound, bound at FORK. This manifest used to spell its
     // addresses 0xC00+i; no secp256k1 key produces those, so once AERE-PQC-REG-ARM-02 was wired
     // this armed fixture could not start at all. PqV2Fixture lives in consensus:common's test
     // source set and reaches here through the testArtifacts dependency this module already had.

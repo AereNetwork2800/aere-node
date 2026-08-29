@@ -57,8 +57,9 @@ import org.slf4j.LoggerFactory;
  * <p>NAMING, and this is not pedantry. This line used to read "for the hybrid post-quantum
  * consensus seal". AERE DOES NOT HAVE POST-QUANTUM CONSENSUS and must never be described as having
  * it: proposer selection and finality are classical secp256k1 ECDSA QBFT, and the post-quantum
- * layer is signature, precompile and account level. Our audit scope tells reviewers to FLAG that
- * phrase wherever it appears in code comments. It appeared here.
+ * layer is signature, precompile and account level. Our own audit scope dossier
+ * ({@code audit-package-pq-consensus/scope/AUDIT-SCOPE-DOSSIER-2026-07-12.md}, section 3) tells
+ * reviewers to FLAG that phrase wherever it appears in code comments. It appeared here.
  *
  * <p>This deliberately does NOT ride the shared secp256k1 {@code NodeKey} / {@code SecurityModule}
  * singleton (that interface returns ECDSA R,S and is used chain-wide for transactions and devp2p).
@@ -111,7 +112,7 @@ import org.slf4j.LoggerFactory;
  * whenever {@link #addressForIndex} returns null or {@link #verify} returns false. A node whose
  * registry file fails to load therefore rejects every header carrying a certificate, i.e. it halts
  * itself, and two nodes with DIFFERENT registry files disagree about which headers are valid. That
- * is the unbound-registry defect, and it is why the registry has to be bound to genesis by {@code pqRegistryHash}
+ * is defect A8 and it is why the registry has to be bound to genesis by {@code pqRegistryHash}
  * before any of this is armed. While both of those gates are unset - which is the state of chain
  * 2800 today - the subsystem is log-only and the old sentence holds; it is not a property of this
  * file, it is a property of the configuration.
@@ -135,6 +136,10 @@ public final class FalconSealSupport {
   private static final String ANCHOR_SLOT =
       "0000000000000000000000000000000000000000000000000000000000000000";
 
+  /** Cate sigilii a emis acest nod pe PREPARE. Vezi {@link #preparesSealed()}. */
+  private final java.util.concurrent.atomic.AtomicLong preparesSealed =
+      new java.util.concurrent.atomic.AtomicLong();
+
   private final boolean signingEnabled;
   private final int localIndex;
   private final FalconPrivateKeyParameters localPrivateKey;
@@ -150,7 +155,7 @@ public final class FalconSealSupport {
   private final boolean genesisAnchored;
 
   /**
-   * AERE GENESIS BINDING: the registry file this node ACTUALLY used, and which of the three sources it came from.
+   * AERE A8: the registry file this node ACTUALLY used, and which of the three sources it came from.
    * Recorded so the consensus-binding guard can re-read exactly that file and hash it, rather than
    * hashing something adjacent to it. Null when no registry is configured at all.
    */
@@ -158,11 +163,11 @@ public final class FalconSealSupport {
 
   private final PqRegistryHash.SourceKind registrySourceKind;
 
-  /** Outcome of the genesis-binding guard; NOT_CHECKED equivalent is null until it has run. */
+  /** Outcome of the A8 registry-binding guard; NOT_CHECKED equivalent is null until it has run. */
   private volatile PqRegistryHash.GateState registryBindingState;
 
   /**
-   * AERE GENESIS BINDING (per-block half): the schedule the startup guard actually enforced, the registry object
+   * AERE A8 (per-block half): the schedule the startup guard actually enforced, the registry object
    * it hashed, and the chain id it hashed under. Held so that {@link #registryBindingSatisfiedAt}
    * can answer the SAME question on the per-block consensus path without re-reading a file 61
    * million times a year, and without a second, drifting copy of the decision.
@@ -176,17 +181,17 @@ public final class FalconSealSupport {
   private volatile PqRegistryHash.Registry registryBindingLoaded;
 
   /**
-   * HEIGHT SCHEDULE: every registry this node holds, bound to the schedule entry each one satisfies.
+   * D-081: every registry this node holds, bound to the schedule entry each one satisfies.
    *
    * <p>{@link #registryBindingLoaded} above is the registry for the HEAD, and it is what the node
    * signs with. It is kept because every diagnostic message names it. This field is the whole
    * scheduled history, and it is what the per-block binding question and height-resolved
    * verification are answered from. With no history configured the set holds exactly the one
-   * registry above, so both answers are bit-for-bit what they were before the height schedule existed.
+   * registry above, so both answers are bit-for-bit what they were before D-081.
    */
   private volatile PqRegistryHash.RegistrySet registryBindingSet;
 
-  /** HEIGHT SCHEDULE: per (schedule entry, index) Falcon public keys, built on demand from the set. */
+  /** D-081: per (schedule entry, index) Falcon public keys, built on demand from the set. */
   private final Map<String, FalconPublicKeyParameters> historicalKeys = new ConcurrentHashMap<>();
 
   private volatile long registryBindingChainId;
@@ -199,7 +204,7 @@ public final class FalconSealSupport {
    * AERE OPTIUNI-URGENTA (2026-08-02): the operator has EXPLICITLY asked this node to run even
    * though its Falcon registry does not satisfy the binding genesis requires.
    *
-   * <p>WHY THIS EXISTS AT ALL. The genesis-binding guard is a CONFIGURATION guard: it refuses to start a node
+   * <p>WHY THIS EXISTS AT ALL. The A8 guard is a CONFIGURATION guard: it refuses to start a node
    * whose registry file is not the one the chain names. That refusal is correct and it is
    * fail-closed, and it also means a single bad registry file pushed to the fleet takes the fleet
    * down and the only documented way back was to rebuild or to hand-edit a service unit at whatever
@@ -289,8 +294,8 @@ public final class FalconSealSupport {
    * chain head at startup. Sized from the measured startup-to-first-commit window (45.2 s, i.e. ~46
    * blocks on the 1 s scratch fleet) with a wide safety factor, so that a node which is still
    * opening its database, syncing and joining the network cannot have the activation height arrive
-   * underneath it. Chains with a sub-second block period must RAISE this in proportion: the
-   * margin has to cover the same wall-clock startup window at the faster block rate.
+   * underneath it. Chains with a sub-second block period must RAISE this: see
+   * GARDA-ACTIVARE-2026-08-01.md for the sizing formula.
    */
   private static final long DEFAULT_MIN_ATTACH_FUTURE_MARGIN = 1024L;
 
@@ -311,7 +316,7 @@ public final class FalconSealSupport {
   private static final String ADMISSION_RECEIPT_FILE = "aere-falcon-activation.receipt";
 
   /**
-   * HEIGHT SCHEDULE: the registries this node holds for SCHEDULED HEIGHTS IT IS NO LONGER AT, as a
+   * D-081: the registries this node holds for SCHEDULED HEIGHTS IT IS NO LONGER AT, as a
    * comma-separated list of files. Env: {@code AERE_FALCON_REGISTRY_HISTORY}.
    *
    * <p>WHY A SECOND PROPERTY AND NOT A LIST IN THE FIRST. {@code aere.falcon.registry} names the
@@ -338,7 +343,7 @@ public final class FalconSealSupport {
   public static final String ENV_REGISTRY_MISMATCH_ALLOW = "AERE_PQ_REGISTRY_MISMATCH_ALLOW";
 
   /**
-   * AERE LATE-ANCHOR HEIGHT: the DECLARED height at or after which the on-chain late-anchor registry contract is
+   * AERE D-079: the DECLARED height at or after which the on-chain late-anchor registry contract is
    * expected to be observable. Mandatory whenever a blocking fork height is armed over a late-anchor
    * registry that is still pending; see {@link #validateAnchorObservationHeightOrAbort}.
    */
@@ -351,7 +356,7 @@ public final class FalconSealSupport {
   private final long attachBlock;
 
   /**
-   * AERE LATE-ANCHOR HEIGHT: the BLOCKING height, resolved and validated exactly ONCE, at construction, and
+   * AERE D-079: the BLOCKING height, resolved and validated exactly ONCE, at construction, and
    * owned thereafter. Long.MAX_VALUE means never blocking.
    *
    * <p>It used to be a property read on every call to {@link #forkBlock()}, with a
@@ -364,7 +369,7 @@ public final class FalconSealSupport {
   private final long forkBlock;
 
   /**
-   * AERE LATE-ANCHOR HEIGHT: the height at and after which the on-chain LATE-ANCHOR registry contract is expected
+   * AERE D-079: the height at and after which the on-chain LATE-ANCHOR registry contract is expected
    * to be observable, as DECLARED by the operator. Long.MAX_VALUE when undeclared.
    *
    * <p>This value does not activate anything. It exists because without it the ordering that the
@@ -376,7 +381,7 @@ public final class FalconSealSupport {
   private final long anchorObserveBlock;
 
   /**
-   * AERE LATE-ANCHOR HEIGHT: first height at which this node validated a header at or after the blocking height
+   * AERE D-079: first height at which this node validated a header at or after the blocking height
    * while the anchored registry was NOT active, or -1 if that has never happened.
    *
    * <p>This is the residual the configuration guard cannot close: an operator may declare the
@@ -407,13 +412,13 @@ public final class FalconSealSupport {
   private final AtomicBoolean loggedCoverageBlocked = new AtomicBoolean(false);
 
   /**
-   * LOOKUP HARDENING (b): the once-only latch for the refusal to resolve keys at an armed height with no
+   * D2 HARDENING (b): the once-only latch for the refusal to resolve keys at an armed height with no
    * height-to-registry binding. One line per block at a 523 ms period is a hazard, not a diagnostic.
    */
   private final AtomicBoolean loggedUnboundArmedHeight = new AtomicBoolean(false);
 
   /**
-   * AERE COVERAGE MARGIN (2026-08-02): the last coverage situation this node reported, as "N/R", so the
+   * AERE D-078 (2026-08-02): the last coverage situation this node reported, as "N/R", so the
    * coverage line is emitted exactly when the situation CHANGES and not once per block. Null means
    * nothing has been reported yet.
    */
@@ -467,7 +472,7 @@ public final class FalconSealSupport {
             manifestPath);
       }
     } else if (registryPath != null) {
-      // AERE GENESIS BINDING REPAIR (2026-08-02): the properties source the design prescribed was measured to
+      // AERE A8 REPAIR (2026-08-02): the properties source the design prescribed was measured to
       // HALT EVERY NODE at the activation height. Not by being mutable, and not by disagreeing with
       // a hash: by carrying public keys and NO ADDRESSES. addressForIndex() then returns null for
       // every index, and the V2 seals rule (R2) refuses every header that carries a certificate.
@@ -515,13 +520,13 @@ public final class FalconSealSupport {
         }
         // Address binding is ALL-OR-NOTHING. A half-bound registry is worse than an unbound one:
         // some indices would resolve and some would not, so the fleet would reject a header that
-        // one operator can verify and another cannot, which is the same defect wearing a different hat.
+        // one operator can verify and another cannot, which is defect A8 wearing a different hat.
         final boolean fullyBound = !reg.isEmpty() && propAddr.keySet().equals(reg.keySet());
         if (fullyBound) {
           regAddr.putAll(propAddr);
         } else if (!propAddr.isEmpty()) {
           LOG.error(
-              "AERE PQC GENESIS-BINDING: LEGACY registry file {} carries {} '<i>.addr' rows for {} keys. A "
+              "AERE PQC A8: LEGACY registry file {} carries {} '<i>.addr' rows for {} keys. A "
                   + "PARTIALLY address-bound registry is refused as a binding source (all-or-"
                   + "nothing): some indices would resolve to a validator address and some would "
                   + "not, so two nodes would disagree about which headers are valid. Treating this "
@@ -589,7 +594,7 @@ public final class FalconSealSupport {
     this.pendingLateHash = lateHash;
     this.anchorContractAddress = anchorAddr;
 
-    // AERE GENESIS BINDING: remember WHICH file the registry came from, so the consensus-binding guard hashes
+    // AERE A8: remember WHICH file the registry came from, so the consensus-binding guard hashes
     // the file this node is really running on and not a different one that happens to be nearby.
     if (genesisPath != null) {
       this.registrySourcePath = genesisPath;
@@ -628,7 +633,7 @@ public final class FalconSealSupport {
     // before anything else. A present-but-unparseable aere.falcon.forkBlock must not silently
     // degrade to never-blocking (log-only); it aborts node init here (config time, NOT the per-block
     // consensus path).
-    // AERE LATE-ANCHOR HEIGHT: the result is TAKEN, not merely checked. Nothing re-reads the property afterwards.
+    // AERE D-079: the result is TAKEN, not merely checked. Nothing re-reads the property afterwards.
     this.forkBlock = validateForkBlockConfigOrAbort();
 
     // AERE FIX-OPRIRE-CONSENS (b): resolve and validate the ATTACHMENT gate. Every inconsistent
@@ -636,7 +641,7 @@ public final class FalconSealSupport {
     // surprise mid-chain.
     this.attachBlock = validateAndResolveAttachBlockOrAbort(this.forkBlock);
 
-    // AERE LATE-ANCHOR HEIGHT: the ORDER between the blocking height and the height at which the registry that
+    // AERE D-079: the ORDER between the blocking height and the height at which the registry that
     // backs it can become active. Aborts here, at config time, for the same reason as everything
     // above it: after the node has joined, the same error is a silent degradation to log-only.
     this.anchorObserveBlock =
@@ -650,7 +655,7 @@ public final class FalconSealSupport {
     // is still empty until activation, which is expected.)
     armingReadinessDiagnostic();
 
-    // AERE ROW BINDING (2026-08-06): the SECOND arming question, and the one AERE-PQC-REG-ARM-01 cannot
+    // AERE D-146 (2026-08-06): the SECOND arming question, and the one AERE-PQC-REG-ARM-01 cannot
     // answer. Address-bound says every index has SOME address next to it. It does not say that the
     // validator at that address ever held the Falcon key filed under it. Measured on the real
     // verification path on 2026-08-06: a registry with two rows' public keys swapped - no duplicate
@@ -658,7 +663,7 @@ public final class FalconSealSupport {
     // header, and one key placed at two indices satisfied a threshold of two on its own.
     requireRegistryBindingProofsOrAbort();
 
-    // AERE COVERAGE MARGIN (2026-08-03): the arm-time comparison the repair above NAMED and did not make.
+    // AERE D-078 (2026-08-03): the arm-time comparison the repair above NAMED and did not make.
     // armingReadinessDiagnostic() answers "is the manifest address-bound"; it never asks whether the
     // threshold the fleet is about to arm is one the fleet can be guaranteed to MEET.
     validateThresholdReachabilityOrAbort();
@@ -674,7 +679,7 @@ public final class FalconSealSupport {
    * validation, so it never throws on the consensus path. An UNSET value keeps the safe
    * never-blocking log-only default.
    *
-   * <p>AERE LATE-ANCHOR HEIGHT (2026-08-03): it now RETURNS the validated height and the constructor keeps it in
+   * <p>AERE D-079 (2026-08-03): it now RETURNS the validated height and the constructor keeps it in
    * a final field. Validating a value and then re-reading its source on every use leaves the
    * original defect intact one level down, which is exactly where it was found.
    *
@@ -712,7 +717,7 @@ public final class FalconSealSupport {
   }
 
   /**
-   * AERE LATE-ANCHOR HEIGHT: the ordering guard between the BLOCKING height and the height at which the registry
+   * AERE D-079: the ordering guard between the BLOCKING height and the height at which the registry
    * that backs it can first be active.
    *
    * <p>THE HOLE THIS CLOSES, in the words of the code that documented it and did nothing about it.
@@ -873,7 +878,7 @@ public final class FalconSealSupport {
    *       {@code aere.falcon.testnetAllowSmallFleet=true}, which logs an ERROR every start.
    * </ol>
    *
-   * @param fork the already-validated blocking height (AERE LATE-ANCHOR HEIGHT: passed in rather than re-parsed
+   * @param fork the already-validated blocking height (AERE D-079: passed in rather than re-parsed
    *     from the property, so this method and {@link #forkBlock()} cannot disagree about it)
    * @return the resolved attachment height, or {@link Long#MAX_VALUE} when unset
    */
@@ -1480,9 +1485,8 @@ public final class FalconSealSupport {
    * AERE_FALCON_ATTACHINTERVAL}.
    *
    * <p>WHY THIS EXISTS, measured on chain 2800 on 2026-08-08. Attachment was armed on all seven
-   * validators and the header went from 525 to 3844 bytes, five Falcon seals on EVERY block: more
-   * than seven times the header bytes, on nodes whose free space could not absorb it. The anchor
-   * producer
+   * validators and the header went from 525 to 3844 bytes, five Falcon seals on EVERY block, about
+   * 200 GB per node per year against 12 GB of free disk on the tightest host. The anchor producer
    * already has both an interval and a seal cap, but the assembler reached when the anchor is NOT
    * armed has neither, and that assembler is the one that runs before the activation height. So the
    * cheap-by-design path was unreachable precisely during the window it was needed.
@@ -1665,10 +1669,10 @@ public final class FalconSealSupport {
     return chainRelativeState;
   }
 
-  // ---- AERE GENESIS BINDING (2026-08-01): BIND THE REGISTRY TO CONSENSUS ----
+  // ---- AERE A8 (2026-08-01): BIND THE REGISTRY TO CONSENSUS ----
 
   /**
-   * GENESIS BINDING GUARD: refuse to start when the Falcon registry this node loaded is not the one the chain
+   * A8 GUARD: refuse to start when the Falcon registry this node loaded is not the one the chain
    * requires at this height.
    *
    * <p>THE DEFECT, read out of the constructor above and not guessed at. The registry that answers
@@ -1712,7 +1716,7 @@ public final class FalconSealSupport {
     final PqRegistryHash.Schedule schedule;
     if (genesisForSchedule == null) {
       LOG.warn(
-          "AERE PQC GENESIS-BINDING: no genesis file is reachable to read config.pqRegistryHash from (neither "
+          "AERE PQC A8: no genesis file is reachable to read config.pqRegistryHash from (neither "
               + "aere.pq.genesis nor aere.falcon.genesis is set), so the Falcon registry on this "
               + "node is NOT bound to consensus. The registry in use is {} ({}). Two nodes holding "
               + "different registry files would disagree about which public key validator index i "
@@ -1728,7 +1732,7 @@ public final class FalconSealSupport {
   }
 
   /**
-   * AERE GENESIS BINDING, the form the caller should actually use: verify the registry binding against a
+   * AERE A8, the form the caller should actually use: verify the registry binding against a
    * schedule that came from the genesis configuration BESU ITSELF PARSED AND BOOTED WITH.
    *
    * <p>WHY THIS OVERLOAD EXISTS, and it is not tidiness. The single-argument form above reads
@@ -1754,11 +1758,11 @@ public final class FalconSealSupport {
       loaded = PqRegistryHash.loadAuto(Paths.get(registrySourcePath));
     }
 
-    // HEIGHT SCHEDULE: build the height-resolved set BEFORE anything is published, from the registry this
+    // D-081: build the height-resolved set BEFORE anything is published, from the registry this
     // node signs with plus every registry named in the history list. With no history configured the
-    // set holds exactly the one registry and every answer below is what it was before the height schedule existed.
+    // set holds exactly the one registry and every answer below is what it was before D-081.
     //
-    // AERE HELD-SET SCOPE (2026-08-06). THIS BLOCK USED TO SIT 41 LINES LOWER, AND THAT WAS THE DEFECT. The
+    // AERE D-A (2026-08-06). THIS BLOCK USED TO SIT 41 LINES LOWER, AND THAT WAS THE DEFECT. The
     // startup guard below was handed the single primary registry and threw
     // AERE-PQC-REG-MISMATCH-01 before this code ever ran, so a node holding exactly the right files
     // - the post-rotation registry as its own, the pre-rotation one as history - refused to start
@@ -1799,7 +1803,7 @@ public final class FalconSealSupport {
       registryOverrideEngaged = true;
       LOG.error(
           "AERE PQC EMERGENCY [AERE-PQC-REG-UNSAFE-01]: STARTING ANYWAY WITH AN UNVERIFIED FALCON "
-              + "REGISTRY. The genesis-binding guard REFUSED this node ({}), and {} is set, so "
+              + "REGISTRY. The A8 registry-binding guard REFUSED this node ({}), and {} is set, so "
               + "the refusal has been overridden BY EXPLICIT OPERATOR REQUEST. What that means, "
               + "stated plainly: from the first height at which genesis requires a registry hash, "
               + "this node cannot correctly decide whether a header's Falcon certificate is valid, "
@@ -1819,7 +1823,7 @@ public final class FalconSealSupport {
       // refuses at exactly the heights that are uncovered, which is the narrowest fail-closed
       // action that still names the problem. What must never happen is silence.
       LOG.error(
-          "AERE PQC HEIGHT-SCHEDULE: this node holds {} registry file(s) and the chain's pqRegistryHash "
+          "AERE PQC D-081: this node holds {} registry file(s) and the chain's pqRegistryHash "
               + "schedule has {} entr(ies), of which the heights {} are covered by NOTHING this "
               + "node holds. Every header at or after such a height will be REFUSED, and a node "
               + "syncing from genesis will stop there. Name the missing registry file(s) in {} "
@@ -1844,13 +1848,13 @@ public final class FalconSealSupport {
   }
 
   /**
-   * AERE SIGNED-HEIGHT CHECK (2026-08-06), THE LOCAL HALF. The height this node ARMS at must be a height the fleet
+   * AERE D-B (2026-08-06), THE LOCAL HALF. The height this node ARMS at must be a height the fleet
    * actually signed a registry for.
    *
    * <p>WHY THIS CANNOT BE THE SAME KIND OF GUARD AS THE ONE ABOVE, and the difference is the whole
-   * honest limitation of that check. {@code aere.pq.anchorBlock} is a SYSTEM PROPERTY, set per node through
-   * {@code BESU_OPTS}. It is in no genesis. Nothing in the document the seven validators hold
-   * byte-identically constrains it. So the agreement of seven nodes on an arming height CANNOT BE
+   * honest limitation of D-B. {@code aere.pq.anchorBlock} is a SYSTEM PROPERTY, set per node through
+   * {@code BESU_OPTS}. It is in no genesis. Nothing in the document the validators hold
+   * byte-identically constrains it. So the agreement of the nodes on an arming height CANNOT BE
    * ENFORCED by any code that runs on one node - it can only be DETECTED locally, and that is what
    * this does. Enforcement would require the height to move into genesis, which is a change to the
    * chain's configuration and not to this class. That is written here as a limitation, not as a
@@ -1901,7 +1905,7 @@ public final class FalconSealSupport {
     }
     throw new PqRegistryHash.RegistryConfigException(
         "AERE-PQC-REG-BIND-09",
-        "AERE PQC SIGNED-HEIGHT: REFUSING TO START - this node arms at a height no validator signed for.\n"
+        "AERE PQC D-B: REFUSING TO START - this node arms at a height no validator signed for.\n"
             + "  FIELD:  aere.pq.anchorBlock (system property, per node, read through "
             + "PqAnchorConfig) versus the 'block' values of config.pqRegistryHash in genesis ("
             + schedule.source()
@@ -1919,30 +1923,30 @@ public final class FalconSealSupport {
             + "one the fleet signed, the day the chain starts enforcing post-quantum seals is a "
             + "number one operator typed.\n"
             + "  WHY NOTHING ELSE CATCHES IT: aere.pq.anchorBlock is not in genesis. It is not in "
-            + "the document all seven nodes hold identically, so no node can hold another node to "
+            + "the document every node holds identically, so no node can hold another node to "
             + "it. This refusal is DETECTION on this node only. Two nodes with different "
             + "aere.pq.anchorBlock still do not disagree about a header until the lower of the two "
             + "heights, and this guard cannot see the other node's value.\n"
-            + "  WHAT TO DO: EITHER set aere.pq.anchorBlock to one of the heights above, on all "
-            + "seven nodes and in the same change - a node armed alone validates differently from "
+            + "  WHAT TO DO: EITHER set aere.pq.anchorBlock to one of the heights above, on every "
+            + "node and in the same change - a node armed alone validates differently from "
             + "the rest. OR, if the activation day genuinely moved, re-run the key ceremony for the "
             + "new height, put the re-signed registry's NEW hash in config.pqRegistryHash at that "
             + "height, and roll it to the whole fleet. Moving the day is 14 signatures. It is "
             + "supposed to be.\n"
-            + "  CHECK THE WHOLE FLEET BEFORE RESTARTING ANYTHING: this property has to read "
-            + "the same on every node, and a split state is a fault, "
-            + "not a warning.");
+            + "  CHECK THE WHOLE FLEET BEFORE RESTARTING ANYTHING: this property is per node and "
+            + "is in no genesis, so two nodes can disagree about it silently. Compare it across "
+            + "every validator and treat a split state as a fault, not as a detail.");
   }
 
   /**
-   * AERE GENESIS BINDING, the PER-BLOCK half: does the registry this node is running on satisfy the binding the
+   * AERE A8, the PER-BLOCK half: does the registry this node is running on satisfy the binding the
    * chain requires AT THIS HEIGHT? Never throws.
    *
    * <p>WHY A STARTUP GUARD IS NOT ENOUGH, measured as a gap and not assumed. The startup guard
    * answers the question once, against the chain head that existed at startup. A node that is
    * already running when a ROTATION height in the schedule passes underneath it is never asked
    * again: it keeps validating with a registry the chain has moved off, and it keeps reporting
-   * itself healthy while doing it. That is the same failure mode the genesis binding was opened for, arriving by a
+   * itself healthy while doing it. That is the same failure mode A8 was opened for, arriving by a
    * different door. With a schedule of one entry the two guards are equivalent; with two or more,
    * only this one covers the interval after the second entry.
    *
@@ -1966,7 +1970,7 @@ public final class FalconSealSupport {
       return true; // below the first scheduled height: the 11.8 million existing blocks are untouched
     }
     final PqRegistryHash.Registry loaded = this.registryBindingLoaded;
-    // HEIGHT SCHEDULE: ask the whole scheduled history, not only the entry in force at the head. Before this
+    // D-081: ask the whole scheduled history, not only the entry in force at the head. Before this
     // change a node held one registry, so one rotation left NO configuration that satisfied both
     // the pre-rotation interval and the head, and the chain became permanently unjoinable.
     final boolean ok =
@@ -2029,11 +2033,10 @@ public final class FalconSealSupport {
         blockNumber,
         required.hash(),
         required.block(),
-        // GENESIS BINDING: this used to print hashV1 next to `required.hash()`, which is computed
-        // with hashFor. Two numbers set side by side to be compared, but computed differently: for
-        // a registry that carries proofs the two can NEVER match, and the message sends the
-        // operator hunting for the defect where it is not. Measured on a fleet of seven on
-        // 2026-08-06.
+        // A8: this used to print hashV1 next to `required.hash()`, which is computed with hashFor.
+        // Two numbers set side by side to be compared, but computed differently: for a registry
+        // that carries proofs the two can NEVER match, and the message sends the operator hunting
+        // for the defect where it is not. Measured on a fleet of seven on 2026-08-06.
         loaded == null
             ? "(no registry loaded)"
             : PqRegistryHash.hashFor(loaded, registryBindingChainId),
@@ -2058,7 +2061,7 @@ public final class FalconSealSupport {
       return;
     }
     LOG.error(
-        "AERE PQC GENESIS-BINDING [AERE-PQC-REG-BLOCK-01]: REFUSING header at height {} (fail-closed). The "
+        "AERE PQC A8 [AERE-PQC-REG-BLOCK-01]: REFUSING header at height {} (fail-closed). The "
             + "chain requires registry hash {} from height {} (schedule source {}), and the "
             + "registry this node is running has hash {}. Registry in use: {} ({}), {} entries, "
             + "address-bound={}. WHY THIS FIRES NOW AND NOT AT STARTUP: this node started under an "
@@ -2069,8 +2072,8 @@ public final class FalconSealSupport {
         required.hash(),
         required.block(),
         this.registryBindingSchedule == null ? "(none)" : this.registryBindingSchedule.source(),
-        // GENESIS BINDING, same reason as above: this is compared against required.hash(), which
-        // is computed with hashFor.
+        // A8, same reason as above: this is compared against required.hash(), which is computed
+        // with hashFor.
         loaded == null ? "(no registry loaded)" : PqRegistryHash.hashFor(loaded, registryBindingChainId),
         loaded == null ? "(none)" : loaded.sourcePath(),
         loaded == null ? "(none)" : loaded.kind(),
@@ -2095,7 +2098,7 @@ public final class FalconSealSupport {
   }
 
   /**
-   * Outcome of the genesis-binding guard.
+   * Outcome of the A8 registry-binding guard.
    *
    * @return the gate state, or null when the guard has not run
    */
@@ -2312,9 +2315,9 @@ public final class FalconSealSupport {
       }
       final Iterator<Map.Entry<String, JsonNode>> sit = storage.fields();
       while (sit.hasNext()) {
-        final Map.Entry<String, JsonNode> se = sit.next();
-        if (norm(se.getKey(), 64).equals(ANCHOR_SLOT)) {
-          return norm(se.getValue().asText(), 64);
+        final Map.Entry<String, JsonNode> entry = sit.next();
+        if (norm(entry.getKey(), 64).equals(ANCHOR_SLOT)) {
+          return norm(entry.getValue().asText(), 64);
         }
       }
     }
@@ -2352,14 +2355,59 @@ public final class FalconSealSupport {
     return instance;
   }
 
-  private static String resolve(final String sysProp, final String envVar) {
-    final String v = System.getProperty(sysProp);
-    if (v != null && !v.isBlank()) {
-      return v;
+  /**
+   * D-177 (2026-08-28): every legacy {@code aere.falcon.*} switch now has a first-class
+   * algorithm-neutral twin, {@code aere.pq.sig.*} (env {@code AERE_PQ_SIG_*}). The protocol
+   * surface an operator touches must not name a primitive: the founder's next step is the
+   * Falcon+SPHINCS+ hybrid, and a second algorithm must not mean a second set of sixteen
+   * parallel switches. Precedence, and why it is shaped this way:
+   *
+   * <ul>
+   *   <li>the NEUTRAL name wins when only it is set - new fleets never need the legacy name;
+   *   <li>the LEGACY name still works alone - the live fleet keeps running untouched;
+   *   <li>both set to the SAME value is fine - that is what a migration window looks like;
+   *   <li>both set to DIFFERENT values REFUSES to start. A node that silently prefers one
+   *       spelling turns a typo into a consensus divergence, and on 2026-08-09 a silent
+   *       property rewrite already cost this fleet a live fork for two days.
+   * </ul>
+   */
+  static String resolve(final String sysProp, final String envVar) {
+    final String neutralProp =
+        sysProp.startsWith("aere.falcon.")
+            ? "aere.pq.sig." + sysProp.substring("aere.falcon.".length())
+            : null;
+    final String neutralEnv =
+        envVar.startsWith("AERE_FALCON_")
+            ? "AERE_PQ_SIG_" + envVar.substring("AERE_FALCON_".length())
+            : null;
+    final String neutral = firstNonBlank(
+        neutralProp == null ? null : System.getProperty(neutralProp),
+        neutralEnv == null ? null : System.getenv(neutralEnv));
+    final String legacy = firstNonBlank(System.getProperty(sysProp), System.getenv(envVar));
+    if (neutral != null && legacy != null && !neutral.trim().equals(legacy.trim())) {
+      throw new ActivationConfigException(
+          ActivationConfigException.Kind.SYNTAX,
+          "AERE-PQC-CFG-DUAL-NAME-01",
+          "AERE PQC: "
+              + neutralProp
+              + " and its legacy twin "
+              + sysProp
+              + " are BOTH set, to DIFFERENT values ('"
+              + neutral
+              + "' vs '"
+              + legacy
+              + "'). Refusing to start: a node that silently prefers one spelling turns a typo "
+              + "into a consensus divergence. Set exactly one, or both to the same value.");
     }
-    final String e = System.getenv(envVar);
-    if (e != null && !e.isBlank()) {
-      return e;
+    return neutral != null ? neutral : legacy;
+  }
+
+  private static String firstNonBlank(final String a, final String b) {
+    if (a != null && !a.isBlank()) {
+      return a;
+    }
+    if (b != null && !b.isBlank()) {
+      return b;
     }
     return null;
   }
@@ -2529,12 +2577,12 @@ public final class FalconSealSupport {
    * <p>Nothing else catches it. Not startup, not the log, not the block rhythm, not rejections, not
    * the divergence detector - every node agrees, because the certificate is valid. Until today the
    * only guard was a PROCEDURE step run by hand on each target, and a procedure step can be skipped.
-   * The written procedure claimed it "shows up as R2 rejections at the anchor height"; measured, it does not.
+   * The runbook claimed it "shows up as R2 rejections at the anchor height"; measured, it does not.
    *
    * <p>WHY IT IS SAFE TO REFUSE HERE. Same argument as the other startup guards: this runs before
    * the network and the QBFT state machine start, so it is a clean refusal to start rather than a
    * mid-flight halt. It is INERT unless a Falcon key is configured AND the registry is address-bound,
-   * so wherever no {@code aere.falcon.key} is configured, it cannot fire.
+   * so on chain 2800 as it stands today - no {@code aere.falcon.key} anywhere - it cannot fire.
    *
    * <p>A null bound address is NOT treated as a failure: that means a pubkey-only registry, which is
    * already refused elsewhere for the paths that matter, and turning it into a second refusal here
@@ -2600,16 +2648,16 @@ public final class FalconSealSupport {
   }
 
   /**
-   * LOOKUP HARDENING (a). THIS NODE's own signing identity, which is the one place in the stack that
+   * D2 HARDENING (a). THIS NODE's own signing identity, which is the one place in the stack that
    * legitimately has no height.
    *
    * <p>WHY IT IS A SEPARATE METHOD AND NOT {@code addressForIndex(localIndex())}. The adversarial
-   * review of 2026-08-02 found the verification path asking the registry questions with no
+   * review of 2026-08-02 (D2) found the verification path asking the registry questions with no
    * height. Deleting the height-less pair from {@link PqSignerRegistry} left exactly one honest
    * caller behind: {@code QbftBlockCreatorAdaptor} asking "am I, right now, an eligible signer",
    * before signing with the single private key this process holds. There is no historical question
    * in that, and inventing a height for it would be a lie dressed as rigour. Giving it its own name
-   * means the two uses can no longer be confused by a future reader, which is how the defect arrived in the
+   * means the two uses can no longer be confused by a future reader, which is how D2 arrived in the
    * first place.
    *
    * @return this node's registry-bound address, or null when it holds no key or the registry is not
@@ -2620,16 +2668,16 @@ public final class FalconSealSupport {
   }
 
   /**
-   * LOOKUP HARDENING (b). The height at and above which this node is ARMED, i.e. from which a header's
+   * D2 HARDENING (b). The height at and above which this node is ARMED, i.e. from which a header's
    * Falcon certificate carries consensus weight.
    *
    * <p>WHY THE HEIGHT-RESOLVED LOOKUPS NEED IT. Before this, {@code keyAt} and {@code
    * addressForIndexAt} fell back to the HEAD registry whenever no {@code config.pqRegistryHash}
    * entry was in force - and {@code pqRegistryHash} is in no genesis this fleet runs (measured
-   * 2026-08-05: a search for {@code pqRegistryHash} across the deployment configuration returns
-   * nothing). So the whole height-schedule machinery was inert and the answer above the arming
-   * height was still "verify this year-old header against today's keys", which IS the height-less
-   * lookup defect, unrepaired. Falling back is correct BELOW the arming height, where no certificate is being judged; at and above it,
+   * 2026-08-05: {@code grep -rn pqRegistryHash --include=*.json deploy/ monitoring/} returns
+   * nothing). So the whole D-081 machinery was inert and the answer above the arming height was
+   * still "verify this year-old header against today's keys", which IS D2/T2, unrepaired. Falling
+   * back is correct BELOW the arming height, where no certificate is being judged; at and above it,
    * the honest answer to "which keys were in force here" is a refusal, not a guess.
    *
    * <p>Read through {@link PqAnchorProducer#config()} so the value is the same one the producer and
@@ -2708,13 +2756,21 @@ public final class FalconSealSupport {
   }
 
   /**
-   * The block number at and after which the Falcon quorum certificate becomes BLOCKING (a valid
-   * &gt;= 2f+1 Falcon quorum is required for a block to be accepted). Before this block the Falcon
-   * seals are additive / log-only. Configured via {@code aere.falcon.forkBlock} / {@code
-   * AERE_FALCON_FORKBLOCK}; defaults to {@link Long#MAX_VALUE} (never blocking, pure log-only) so
-   * an unconfigured node behaves exactly like the additive baseline.
+   * The block number at and after which the LEGACY per-block Falcon rule
+   * ({@link org.hyperledger.besu.consensus.qbft.headervalidationrules.FalconSealValidationRule})
+   * becomes blocking. Configured via {@code aere.falcon.forkBlock} / {@code AERE_FALCON_FORKBLOCK};
+   * defaults to {@link Long#MAX_VALUE} (never blocking, pure log-only) so an unconfigured node
+   * behaves exactly like the additive baseline.
    *
-   * <p>AERE LATE-ANCHOR HEIGHT (2026-08-03): this used to re-read the property on every call and swallow a
+   * <p><b>ON CHAIN 2800 THIS ARMS A RULE THAT IS ALREADY RETIRED, so setting it changes nothing
+   * (finding D-235, corrected 2026-08-19).</b> The legacy rule stands down at
+   * {@code PqAnchorConfig.legacyFalconRuleRetirementBlock()} = the anchor block, 13,014,000, and
+   * this property is set to 14,050,000 - above it. Until 2026-08-19 our own public texts said a
+   * per-block 2f+1 Falcon quorum had been blocking since that height; the claim was withdrawn the
+   * same day. What is defensible: at every 32nd height a certificate of at least K valid Falcon-512
+   * seals sits under the block hash, and without it that block does not finalize.
+   *
+   * <p>AERE D-079 (2026-08-03): this used to re-read the property on every call and swallow a
    * NumberFormatException into {@link Long#MAX_VALUE} with a WARN line. That is the finding, in one
    * method: the single value the entire post-quantum enforcement layer is gated on could silently
    * become "never blocking", and the only trace was a log line nothing reads. The value is now
@@ -2729,7 +2785,7 @@ public final class FalconSealSupport {
   }
 
   /**
-   * AERE LATE-ANCHOR HEIGHT: the DECLARED height at or after which the on-chain late-anchor registry contract is
+   * AERE D-079: the DECLARED height at or after which the on-chain late-anchor registry contract is
    * expected to be observable, or {@link Long#MAX_VALUE} when undeclared.
    *
    * @return the declared anchor observation height
@@ -2739,7 +2795,7 @@ public final class FalconSealSupport {
   }
 
   /**
-   * AERE LATE-ANCHOR HEIGHT: the first height at which this node validated a header at or after the blocking
+   * AERE D-079: the first height at which this node validated a header at or after the blocking
    * height while the anchored registry was NOT active, or -1 if that has never happened.
    *
    * <p>The configuration guard refuses the misconfiguration that CAUSES this. It cannot refuse the
@@ -2806,7 +2862,7 @@ public final class FalconSealSupport {
           fork);
       return;
     }
-    // AERE GENESIS BINDING REPAIR (2026-08-02). This used to be LOG.error and nothing else, and the comment
+    // AERE A8 REPAIR (2026-08-02). This used to be LOG.error and nothing else, and the comment
     // above still says "diagnostic only". That was measured to be the wrong trade. A node that
     // starts here does not stay harmless: it joins the fleet, reaches the activation height, and
     // from that height rejects every header that carries a certificate. Measured on three
@@ -2822,12 +2878,12 @@ public final class FalconSealSupport {
     // that this class never throws is a promise about the PER-BLOCK path, and it is kept: nothing
     // below this constructor throws.
     //
-    // The refusal is inert wherever forkBlock is unset, because
+    // The refusal is inert on chain 2800 as it stands today, because forkBlock is unset there, so
     // this code cannot stop a live validator that is running now.
     throw new ActivationConfigException(
         ActivationConfigException.Kind.UNSAFE,
         "AERE-PQC-REG-ARM-01",
-        "AERE PQC GENESIS-BINDING: REFUSING TO START (fail-closed). Falcon blocking is "
+        "AERE PQC A8: REFUSING TO START (fail-closed). Falcon blocking is "
             + "configured at forkBlock="
             + fork
             + " but the active Falcon registry is NOT ADDRESS-BOUND"
@@ -2855,7 +2911,7 @@ public final class FalconSealSupport {
   }
 
   /**
-   * AERE ROW BINDING (2026-08-06). REFUSE TO START when this node is ARMED and the registry it will be
+   * AERE D-146 (2026-08-06). REFUSE TO START when this node is ARMED and the registry it will be
    * held to carries no binding proofs.
    *
    * <p>WHAT IT ADDS OVER {@code AERE-PQC-REG-ARM-01}. That guard asks whether the registry is
@@ -2872,23 +2928,23 @@ public final class FalconSealSupport {
    * signature by the validator repairs ATTRIBUTION.
    *
    * <p>WHEN IT FIRES. Only when this node is armed: {@code aere.falcon.forkBlock} is configured, or
-   * the certificate anchor is active per {@link #anchorArmedFrom()}. Both are unset as it
-   * stands, so this refusal is INERT on the live fleet exactly as AERE-PQC-REG-ARM-01 is, and it
+   * the certificate anchor is active per {@link #anchorArmedFrom()}. Both are unset on chain 2800 as
+   * it stands, so this refusal is INERT on the live fleet exactly as AERE-PQC-REG-ARM-01 is, and it
    * cannot stop a validator that is running today. That inertness is not asserted here, it is
    * measured by {@code PqInertBinaryTest}, which drives a node with no {@code aere.pq.*}
    * and no {@code aere.falcon.forkBlock} property at all through this constructor.
    *
    * <p>WHAT IT DOES NOT JUDGE. A node armed with NO registry file at all returns without a word.
-   * Row binding is about a row that credits a seal to the wrong validator, and a registry with no rows
+   * D-146 is about a row that credits a seal to the wrong validator, and a registry with no rows
    * credits nobody; that condition belongs to AERE-PQC-REG-ARM-01 and AERE-PQC-CFG-UNSAFE-08, which
    * own it and name the numbers. See the comment at the return itself for what was measured when
    * this guard tried to own it too.
    *
    * <p>WHY IT IS NOT BEHIND THE EMERGENCY BYPASS. {@code aere.falcon.registry.mismatch.allow}
-   * overrides the genesis hash gate, which answers "is this the file genesis named" - a question about
+   * overrides the A8 hash gate, which answers "is this the file genesis named" - a question about
    * configuration drift, recoverable by installing the right file. This one answers "can this
    * registry be trusted to say who signed", and the anchor contract is IMMUTABLE once written: a
-   * fleet armed over unbound rows carries that defect for the life of the chain. The way out of THIS one
+   * fleet armed over unbound rows carries D-146 for the life of the chain. The way out of THIS one
    * is the same as for AERE-PQC-REG-ARM-01 - do not arm, or disarm: unset {@code
    * aere.falcon.forkBlock}, or set {@code aere.pq.anchor.disable=true}, which makes {@link
    * #anchorArmedFrom()} return {@link Long#MAX_VALUE} and leaves {@code PqEmergencyShoutRule}
@@ -2911,11 +2967,11 @@ public final class FalconSealSupport {
    */
   private void requireRegistryBindingProofsOrAbort() {
     if (forkBlock() == Long.MAX_VALUE && anchorArmedFrom() == Long.MAX_VALUE) {
-      return; // nothing armed on this node; inert
+      return; // nothing armed on this node; inert, exactly as on chain 2800 today
     }
     if (registrySourcePath == null) {
-      // AN ARMED NODE WITH NO REGISTRY AT ALL IS NOT A ROW-BINDING DEFECT, and this return is the
-      // difference between a guard and a blanket. Row binding is about mis-ATTRIBUTION: a row that credits a
+      // AN ARMED NODE WITH NO REGISTRY AT ALL IS NOT A D-146 DEFECT, and this return is the
+      // difference between a guard and a blanket. D-146 is mis-ATTRIBUTION: a row that credits a
       // seal to a validator who never held the key on it. That requires ROWS. With no registry
       // there are no rows, indexToAddress is empty, the eligible-signer set is empty, and nobody
       // can be credited with anything - there is nothing for a forged binding to say.
@@ -2943,7 +2999,7 @@ public final class FalconSealSupport {
   }
 
   /**
-   * AERE COVERAGE MARGIN (2026-08-03). REFUSE TO START when the armed Falcon threshold K is above the number of
+   * AERE D-078 (2026-08-03). REFUSE TO START when the armed Falcon threshold K is above the number of
    * anchored-key holders this fleet is GUARANTEED to have among a block's ECDSA committers.
    *
    * <p>WHY THIS EXISTS. The 2026-08-02 repair correctly removed the fleet-wide coverage question from
@@ -2961,16 +3017,16 @@ public final class FalconSealSupport {
    * it can only LOWER K later, and a guard must not be satisfied by a lever an operator may not pull.
    *
    * <p>WHY IT MAY THROW HERE. Same reasoning, same path and same precedent as AERE-PQC-CFG-UNSAFE-04
-   * and the genesis-binding refusal directly above: this is the constructor, the network is not up, the QBFT state
+   * and the A8 refusal directly above: this is the constructor, the network is not up, the QBFT state
    * machine does not exist, and no header has been offered to anyone. The promise that this class
    * never throws is a promise about the PER-BLOCK path, and it is kept.
    *
    * <p>WHY IT IS NOT A RUNTIME CHECK. A per-block version of this comparison would be exactly the
-   * defect rebuilt: a fleet-wide fact, false on every node at the same height after an
+   * defect of D-078 rebuilt: a fleet-wide fact, false on every node at the same height after an
    * ordinary vote, answered with a halting action. The runtime half stays a REPORT, in {@link
    * #reportRegistryCoverage}, and decides nothing.
    *
-   * <p>INERT WHERE {@code aere.pq.anchorBlock} IS UNSET: there is no
+   * <p>INERT ON CHAIN 2800 as it stands: {@code aere.pq.anchorBlock} is unset there, so there is no
    * threshold and no comparison. This code cannot stop a validator that is running now.
    */
   private void validateThresholdReachabilityOrAbort() {
@@ -3034,7 +3090,7 @@ public final class FalconSealSupport {
     throw new ActivationConfigException(
         ActivationConfigException.Kind.UNSAFE,
         "AERE-PQC-CFG-UNSAFE-08",
-        "AERE PQC COVERAGE: REFUSING TO START (fail-closed). The Falcon anchor is armed at height "
+        "AERE PQC D-078: REFUSING TO START (fail-closed). The Falcon anchor is armed at height "
             + anchor.anchorBlock()
             + " with a staged threshold that reaches K="
             + k
@@ -3052,7 +3108,7 @@ public final class FalconSealSupport {
             + ". WHAT THIS MEANS: with every node honest and every node up, a proposer can fail to "
             + "assemble a certificate, and it fails on every node at once because the validator set "
             + "is consensus state - the chain stops in a state where the re-anchoring transaction "
-            + "that would repair it can no longer be carried by any block. That is an unreachable threshold. WHAT TO "
+            + "that would repair it can no longer be carried by any block. That is D-078. WHAT TO "
             + "DO: re-anchor the manifest so that every validator holds a key (this is what makes "
             + "the standing 'grow to N>=9 before arming' order safe - the manifest has to grow WITH "
             + "the set, not after it), or lower the "
@@ -3064,7 +3120,7 @@ public final class FalconSealSupport {
   }
 
   /**
-   * AERE COVERAGE MARGIN: how many validators hold an anchored Falcon key, counting a late anchor that has not
+   * AERE D-078: how many validators hold an anchored Falcon key, counting a late anchor that has not
    * landed yet the same way {@link #expectedFleetSize()} does, so the two numbers being compared are
    * read at the same moment from the same manifest.
    *
@@ -3112,9 +3168,9 @@ public final class FalconSealSupport {
   }
 
   /**
-   * AERE COVERAGE MARGIN: the height at which a validator set was last observed, or {@code -1} when none ever
+   * AERE D-078: the height at which a validator set was last observed, or {@code -1} when none ever
    * was. Diagnostic, and the only way a test can tell "the gate is being fed" from "the gate happens
-   * to say yes anyway", which is the difference the coverage repair turns on.
+   * to say yes anyway", which is the difference the D-078 repair turns on.
    *
    * @return the observation height, or -1 if no validator set has been observed
    */
@@ -3134,7 +3190,7 @@ public final class FalconSealSupport {
    *   <li>that registry binds THIS node's own Falcon index to a validator address.
    * </ol>
    *
-   * <p><b>AERE COVERAGE MARGIN (2026-08-02): condition 3 used to be "that registry COVERS every validator in
+   * <p><b>AERE D-078 (2026-08-02): condition 3 used to be "that registry COVERS every validator in
    * the last observed validator set", and that is the sentence that stopped the chain.</b> Coverage
    * is a property of the validator set, which is consensus state, so an ordinary add-validator vote
    * falsifies it on every node at the same height; the old answer to that was to switch attachment
@@ -3160,7 +3216,7 @@ public final class FalconSealSupport {
    *       cannot check peer BINARY VERSION, and it is emphatically NOT what makes the halting order
    *       impossible. Until 2026-08-02 it asked the FLEET question instead - does the registry cover
    *       every observed validator - and switched attachment off when the answer was no; see the
-   *       coverage note on the method below for why that was a chain stop rather than a safeguard.
+   *       D-078 note on the method below for why that was a chain stop rather than a safeguard.
    *   <li>The CHAIN-RELATIVE guard, {@link #verifyAttachHeightAgainstChainHeadOrAbort}, is what
    *       closes that last gap. It refuses to START a node whose activation height is not safely
    *       ahead of the chain head, so the height cannot be one that the fleet has already walked
@@ -3204,7 +3260,7 @@ public final class FalconSealSupport {
       }
       return false;
     }
-    // AERE COVERAGE MARGIN (2026-08-02), CONDITION 3, REPLACED. What stands here now is a LOCAL fact: does the
+    // AERE D-078 (2026-08-02), CONDITION 3, REPLACED. What stands here now is a LOCAL fact: does the
     // anchored registry bind MY OWN index to an address, so that every verifier can resolve my seal
     // to a signer. It is a property of this node and the anchored manifest, and nothing that happens
     // to the validator set can falsify it.
@@ -3218,7 +3274,7 @@ public final class FalconSealSupport {
     //     height, because the validator set is consensus state. Every node stops attaching, so no
     //     proposer can gather K seals, so PqAnchorProducer refuses for every proposer in turn and
     //     the chain stops - and it stops in a state where the re-anchoring transaction that would
-    //     repair it can no longer be carried by any block. That is the same halt, measured in
+    //     repair it can no longer be carried by any block. That is D-078, measured in
     //     PqForkValidatorSetChangeTest.
     //   * the input it read is fed by observeValidators, whose only caller stands down at the anchor
     //     height. Above that height the answer was either FROZEN at a set from below it, or - on any
@@ -3269,7 +3325,7 @@ public final class FalconSealSupport {
   }
 
   /**
-   * AERE COVERAGE MARGIN (2026-08-02). REPORT what the anchored registry covers, and what that costs in
+   * AERE D-078 (2026-08-02). REPORT what the anchored registry covers, and what that costs in
    * liveness margin. This decides nothing: it is called after the attachment gate has already said
    * yes, and its only effect is a log line.
    *
@@ -3318,7 +3374,7 @@ public final class FalconSealSupport {
     LOG.warn(
         "AERE PQC: the anchored registry does NOT cover the validator set at block {}: {} of {} "
             + "validators hold an anchored Falcon key. Seal attachment CONTINUES - switching it off "
-            + "here is what stops a chain - but the post-quantum margin has moved: in the "
+            + "here is what stops a chain (D-078) - but the post-quantum margin has moved: in the "
             + "worst case only {} keyed validator(s) are among the {} ECDSA committers of a block. "
             + "Compare that with the Falcon threshold K in force: if it is above that number, a "
             + "proposer can legitimately fail to assemble a certificate. RE-ANCHOR the manifest for "
@@ -3331,14 +3387,14 @@ public final class FalconSealSupport {
   }
 
   /**
-   * AERE COVERAGE MARGIN. The number of anchored-key holders a block's ECDSA committer set is GUARANTEED to
+   * AERE D-078. The number of anchored-key holders a block's ECDSA committer set is GUARANTEED to
    * contain, in the worst case, when {@code validators} validators are in the set and {@code keyed}
    * of them hold an anchored Falcon key.
    *
    * <p>A block needs {@code ceil(2N/3)} ECDSA committed seals. An adversarial (or merely unlucky)
    * choice of committers takes every unkeyed validator first, so the guaranteed keyed count is
    * {@code quorum - (N - keyed)}, floored at zero. A Falcon threshold K above this number is a
-   * threshold the chain is not guaranteed to be able to meet, which is exactly the shape of that halt:
+   * threshold the chain is not guaranteed to be able to meet, which is exactly the shape of D-078:
    * at N=7 with all 7 keyed and K=5 the margin is exactly zero, one added unkeyed validator holds it
    * at zero, and a second takes it negative.
    *
@@ -3355,7 +3411,7 @@ public final class FalconSealSupport {
   }
 
   /**
-   * AERE COVERAGE MARGIN (2026-08-03). By how much a Falcon threshold {@code k} exceeds what the fleet is
+   * AERE D-078 (2026-08-03). By how much a Falcon threshold {@code k} exceeds what the fleet is
    * GUARANTEED to be able to produce. Zero means reachable; any positive number is a threshold a
    * proposer can legitimately fail to meet with every node honest and every node up.
    *
@@ -3393,15 +3449,131 @@ public final class FalconSealSupport {
     if (!attachmentArmed(blockNumber)) {
       return Optional.empty();
     }
-    try {
-      final FalconSigner signer = new FalconSigner();
-      signer.init(true, localPrivateKey);
-      final byte[] sig = signer.generateSignature(commitHash.toArray());
-      return Optional.of(new FalconSeal(localIndex, Bytes.wrap(sig)));
-    } catch (final RuntimeException e) {
-      LOG.warn("AERE PQC: Falcon signing failed (ECDSA seal unaffected): {}", e.toString());
+    // AERE AGILITY step 4 (2026-08-24): signing goes through the scheme layer. The same
+    // FalconSigner underneath, but the path is now the one the hybrid will use too; the 751
+    // baseline tests prove the equivalence.
+    final java.util.Optional<byte[]> sig =
+        ((FalconSealScheme) SealSchemes.FALCON_512).signWithParams(localPrivateKey, commitHash.toArray());
+    if (sig.isEmpty()) {
+      LOG.warn("AERE PQC: Falcon signing failed (ECDSA seal unaffected)");
       return Optional.empty();
     }
+    return Optional.of(new FalconSeal(localIndex, Bytes.wrap(sig.get())));
+  }
+
+  /**
+   * Property naming the first height at which this node ATTACHES a post-quantum seal to its own
+   * PREPARE messages. Absent = never, which is the configuration of every node today.
+   *
+   * <p>SEPARAT de {@code aere.falcon.attachBlock}, si separarea e obligatorie: daca emiterea pe
+   * PREPARE ar porni odata cu cea pe commit, ridicarea binarului pe flota ar deveni o zi de flag.
+   * Asa, binarul poate sta luni de zile pe toate nodurile inainte ca vreunul sa emita ceva nou.
+   */
+  public static final String PREPARE_ATTACH_PROPERTY = "aere.pq.preparePq.attachBlock";
+
+  /** Environment fallback for {@link #PREPARE_ATTACH_PROPERTY}. */
+  public static final String PREPARE_ATTACH_ENV = "AERE_PQ_PREPAREPQ_ATTACHBLOCK";
+
+  /**
+   * The configured PREPARE attachment height, read fresh on every call.
+   *
+   * <p>Absent = {@link Long#MAX_VALUE}, i.e. never. A value that is PRESENT but unreadable REFUSES
+   * loudly instead of disarming: the lesson paid for by the anchor loader is that a mistyped
+   * character must never boot the node DISARMED, because then nobody finds out.
+   *
+   * @return the height, or Long.MAX_VALUE when unset
+   */
+  public static long prepareAttachBlock() {
+    final String raw = resolve(PREPARE_ATTACH_PROPERTY, PREPARE_ATTACH_ENV);
+    if (raw == null || raw.isBlank()) {
+      return Long.MAX_VALUE;
+    }
+    try {
+      final long v = Long.parseLong(raw.trim());
+      if (v < 0) {
+        throw new NumberFormatException("negative");
+      }
+      return v;
+    } catch (final NumberFormatException e) {
+      throw new ActivationConfigException(
+          ActivationConfigException.Kind.SYNTAX,
+          "AERE-PQC-PREPARE-CONF-01",
+          "AERE PQ PREPARE: "
+              + PREPARE_ATTACH_PROPERTY
+              + " is set to '"
+              + raw
+              + "', which is not a non-negative block height. A node must REFUSE to start rather "
+              + "than silently run with PREPARE attachment disarmed: a disarmed node looks exactly "
+              + "like a correctly configured one until the day it matters.");
+    }
+  }
+
+  /**
+   * Sign this node's own PREPARE, when the PREPARE attachment gate is open at this height.
+   *
+   * <p>It requires THREE things, and each closes one way of being wrong:
+   *
+   * <ul>
+   *   <li>{@code signingEnabled}: the node holds a key. Without one nothing is emitted, and the
+   *       ECDSA path is not touched in any way.
+   *   <li>{@link #attachmentArmed(long)}: the same registry-coverage conditions as commit, AND the
+   *       fact that the fleet already emits seals on commit. A PREPARE seal on a fleet that does not
+   *       emit on commit would be something new in a network that has not yet seen anything new.
+   *   <li>its own height, above.
+   * </ul>
+   *
+   * <p>NEVER THROWS except for the strict configuration case above: a signing failure is a log line
+   * and an empty value, exactly as at commit, because the ECDSA path must not be disturbed.
+   *
+   * @param blockNumber the height being prepared
+   * @param message the domain-separated PREPARE message (see PqAnchor.prepareMessage)
+   * @return the seal, or empty when any gate is shut
+   */
+  public Optional<FalconSeal> signPrepare(final long blockNumber, final Bytes32 message) {
+    if (!signingEnabled) {
+      return Optional.empty();
+    }
+    if (!attachmentArmed(blockNumber)) {
+      return Optional.empty();
+    }
+    if (blockNumber < prepareAttachBlock()) {
+      return Optional.empty();
+    }
+    final java.util.Optional<byte[]> sig =
+        ((FalconSealScheme) SealSchemes.FALCON_512).signWithParams(localPrivateKey, message.toArray());
+    if (sig.isEmpty()) {
+      LOG.warn("AERE PQ PREPARE: Falcon signing failed (ECDSA path unaffected)");
+      return Optional.empty();
+    }
+    final long n = preparesSealed.incrementAndGet();
+    // LOG VOLUME IS A DECISION, not an oversight. One line per PREPARE would be two lines per
+    // second per node, which is exactly the kind of log that gets trained away (see D-153, where a
+    // permanent ERROR made an entire log worthless). The first emission is worth a line, because it
+    // is the moment the node starts doing something new; after that, one line every 500, so a
+    // testnet still has a number to count.
+    if (n == 1L) {
+      LOG.info(
+          "AERE PQ PREPARE: this node EMITTED its first post-quantum seal on a PREPARE, at "
+              + "height {} (gate {}={}). From here on its PREPAREs carry a seal.",
+          blockNumber,
+          PREPARE_ATTACH_PROPERTY,
+          prepareAttachBlock());
+    } else if (n % 500L == 0L) {
+      LOG.info("AERE PQ PREPARE: {} seals emitted on PREPAREs since startup.", n);
+    }
+    return Optional.of(new FalconSeal(localIndex, Bytes.wrap(sig.get())));
+  }
+
+  /**
+   * How many seals this node has emitted on PREPAREs since startup.
+   *
+   * <p>It exists so that the COVERAGE step can be measured: without a number, arming enforcement
+   * would be a bet. Read from the log on a testnet, and from this value in tests.
+   *
+   * @return the count
+   */
+  public long preparesSealed() {
+    return preparesSealed.get();
   }
 
   /**
@@ -3417,7 +3589,7 @@ public final class FalconSealSupport {
   }
 
   /**
-   * HEIGHT SCHEDULE. The Falcon public key registered for an index AT A HEIGHT: the one carried by the
+   * D-081. The Falcon public key registered for an index AT A HEIGHT: the one carried by the
    * registry the chain's schedule makes active there.
    *
    * <p>WHY A HEIGHT IS NEEDED AT ALL. A certificate inside a block at height h was produced under
@@ -3429,7 +3601,7 @@ public final class FalconSealSupport {
    *
    * <p>Returns the head registry's key when no binding is active at that height, which is every
    * height below the schedule's first entry and every height on a chain with no schedule at all. So
-   * a node with a single registry gets exactly what it got before the height schedule existed.
+   * a node on chain 2800 as it stands today gets exactly what it got before D-081.
    */
   private FalconPublicKeyParameters keyAt(
       final long blockNumber, final int validatorIndex, final boolean historic) {
@@ -3442,11 +3614,11 @@ public final class FalconSealSupport {
     final Optional<PqRegistryHash.ScheduleEntry> required =
         PqRegistryHash.requiredHashAt(schedule, blockNumber);
     if (required.isEmpty()) {
-      // SCHEDULE BOUNDARY (2026-08-15). The only historical question ever asked one block
-      // below the schedule's first entry is about the certificate carried by the block at
-      // blockNumber+1, whose governing registry is the one bound EXACTLY at blockNumber+1.
-      // Answer it from that entry's VERIFIED bound registry, never from the unverified head
-      // file. Exactly one block: at blockNumber+2 below the schedule nothing changes.
+      // D-228. The only historical question ever asked one block below the schedule's first entry
+      // is about the certificate carried by the block at blockNumber+1, whose governing registry
+      // is the one bound EXACTLY at blockNumber+1. Answer it from that entry's VERIFIED bound
+      // registry, never from the unverified head file. Exactly one block: at blockNumber+2 below
+      // the schedule nothing changes.
       final Optional<PqRegistryHash.ScheduleEntry> nextEntry =
           PqRegistryHash.requiredHashAt(schedule, blockNumber + 1);
       if (nextEntry.isPresent() && nextEntry.get().block() == blockNumber + 1) {
@@ -3489,9 +3661,9 @@ public final class FalconSealSupport {
   }
 
   /**
-   * HEIGHT SCHEDULE. The validator ADDRESS bound to a registry index at a height.
+   * D-081. The validator ADDRESS bound to a registry index at a height.
    *
-   * <p>LOOKUP HARDENING (b-v2): PRIVATE, with the caller's motive as an argument. The two public
+   * <p>D2 HARDENING (b-v2): PRIVATE, with the caller's motive as an argument. The two public
    * doors are {@link #addressForIndexAtHistoric} and {@link #addressForIndexAtOwnHead}, each of
    * which passes a constant. Nothing outside this file can choose the value, so the one shared
    * resolution body cannot drift between the two paths and no caller can pick the wrong flag.
@@ -3512,10 +3684,10 @@ public final class FalconSealSupport {
           blockNumber, validatorIndex, "no schedule was ever loaded", historic);
     }
     if (PqRegistryHash.requiredHashAt(schedule, blockNumber).isEmpty()) {
-      // SCHEDULE BOUNDARY (2026-08-15). Same alignment as in keyAt: one block below the
-      // schedule's first entry the subject is the certificate of the block at blockNumber+1,
-      // governed by the registry bound EXACTLY there, so the answer comes from that entry's
-      // VERIFIED bound registry and mirrors what this method answers at blockNumber+1 itself.
+      // D-228. Same alignment as in keyAt: one block below the schedule's first entry the subject
+      // is the certificate of the block at blockNumber+1, governed by the registry bound EXACTLY
+      // there, so the answer comes from that entry's VERIFIED bound registry and mirrors what
+      // this method answers at blockNumber+1 itself.
       final Optional<PqRegistryHash.ScheduleEntry> nextEntry =
           PqRegistryHash.requiredHashAt(schedule, blockNumber + 1);
       if (nextEntry.isPresent() && nextEntry.get().block() == blockNumber + 1) {
@@ -3550,14 +3722,14 @@ public final class FalconSealSupport {
   }
 
   /**
-   * HEIGHT SCHEDULE / LOOKUP HARDENING (b-v2). THE HISTORY DOOR. Verify a Falcon seal carried by a header this
+   * D-081 / D2 HARDENING (b-v2). THE HISTORY DOOR. Verify a Falcon seal carried by a header this
    * node RECEIVED, against the key set the chain required at that height.
    *
    * <p>WHY THE MOTIVE IS IN THE NAME AND NOT IN THE HEIGHT, measured on 2026-08-06. The first shape
    * of hardening (b) refused whenever no height binding existed at or above the arming height, and
    * decided that from the block number alone. That stopped the two paths that work on THIS NODE'S
    * OWN head: restoring seals from disk after a restart, and proposing. Six tests went red, five in
-   * {@code PqSealPersistenceTest} and one in {@code PqForkValidatorSetChangeTest}, and the refusal
+   * {@code PqSealPersistenceTest} and one in {@code PqForkValidatorSetChangeTest}, and the D078
    * message says the consequence outright - the node refuses to propose, so it stops producing
    * blocks. In every one of the six the number presented to the guard was 1030 against an arming
    * height of 1000, identical to what a real historical question would present in the same process
@@ -3565,7 +3737,7 @@ public final class FalconSealSupport {
    *
    * <p>Reaching THIS method means the node is judging somebody else's claim about a height it did
    * not build. "Which keys were in force here" then has an answer that is not this node's current
-   * registry, and answering from the head registry anyway is that defect verbatim: a header produced under
+   * registry, and answering from the head registry anyway is D2/T2 verbatim: a header produced under
    * one key set checked against another, with success reported.
    *
    * @param blockNumber the height of the header carrying the seal
@@ -3584,7 +3756,7 @@ public final class FalconSealSupport {
   }
 
   /**
-   * LOOKUP HARDENING (b-v2). THE OWN-HEAD DOOR. Verify a Falcon seal over a block this node holds as its
+   * D2 HARDENING (b-v2). THE OWN-HEAD DOOR. Verify a Falcon seal over a block this node holds as its
    * own head, or is building right now.
    *
    * <p>It does not refuse for a missing height binding, because at this node's own head the head
@@ -3613,7 +3785,7 @@ public final class FalconSealSupport {
   }
 
   /**
-   * HEIGHT SCHEDULE / LOOKUP HARDENING (b-v2). THE HISTORY DOOR, address half. See {@link #verifyAtHistoric}.
+   * D-081 / D2 HARDENING (b-v2). THE HISTORY DOOR, address half. See {@link #verifyAtHistoric}.
    *
    * @param blockNumber the height of the header being validated
    * @param validatorIndex the registry index carried by a Falcon seal
@@ -3624,7 +3796,7 @@ public final class FalconSealSupport {
   }
 
   /**
-   * LOOKUP HARDENING (b-v2). THE OWN-HEAD DOOR, address half. See {@link #verifyAtOwnHead}.
+   * D2 HARDENING (b-v2). THE OWN-HEAD DOOR, address half. See {@link #verifyAtOwnHead}.
    *
    * @param blockNumber this node's own head, or the block it is building
    * @param validatorIndex the registry index
@@ -3635,14 +3807,14 @@ public final class FalconSealSupport {
   }
 
   /**
-   * LOOKUP HARDENING (b). The one decision the whole hardening turns on, isolated so that removing it is
-   * a one-line edit and the negative control can prove the hardening test goes red without it.
+   * D2 HARDENING (b). The one decision the whole hardening turns on, isolated so that removing it is
+   * a one-line edit and the negative control can prove the D2 test goes red without it.
    *
    * <p>THE MEASURED DEFECT. Both height-resolved lookups used to answer a height they had no binding
    * for by returning the HEAD registry - the key set in force right now. Below the arming height
    * that is correct and costs nothing: no certificate is being judged there. At and above it, it is
-   * the height-less lookup defect verbatim: "an armed node verifies a year-old header against the
-   * keys it holds today", so one rotation makes every block between the arming height and the rotation unverifiable, and the
+   * D2/T2 verbatim: "an armed node verifies a year-old header against the keys it holds today", so
+   * one rotation makes every block between the arming height and the rotation unverifiable, and the
    * node reports success while doing it. Refusing is the only answer that does not assert a check
    * that was not performed.
    *
@@ -3653,7 +3825,7 @@ public final class FalconSealSupport {
    * config.pqRegistryHash} plus {@code aere.falcon.registry.history} and restart. Compare the
    * silence this replaces, where the same node imports the whole chain and calls it verified.
    *
-   * <p>LOOKUP HARDENING (b-v2), 2026-08-06. The condition gained ONE term, {@code historic}, and
+   * <p>D2 HARDENING (b-v2), 2026-08-06. The condition gained ONE term, {@code historic}, and
    * that term is the whole of the second repair. The first shape refused on height alone; the
    * six tests it turned red were all asking about this node's OWN head at height 1030 with an
    * arming height of 1000, which is the same pair of numbers a genuinely historical question
@@ -3678,11 +3850,11 @@ public final class FalconSealSupport {
   }
 
   /**
-   * LOOKUP HARDENING (b). The address half of {@link #headRegistryKeyOrRefuse}, with the same rule and
+   * D2 HARDENING (b). The address half of {@link #headRegistryKeyOrRefuse}, with the same rule and
    * for the same reason: at and above the arming height an unbound height has no answer, and {@code
    * PqAnchorSealsRule} refuses an index it cannot bind to an address rather than skipping it.
    *
-   * <p>LOOKUP HARDENING (b-v2): same one added term as {@link #headRegistryKeyOrRefuse}.
+   * <p>D2 HARDENING (b-v2): same one added term as {@link #headRegistryKeyOrRefuse}.
    *
    * @param blockNumber the height being asked about
    * @param validatorIndex the registry index
@@ -3704,7 +3876,7 @@ public final class FalconSealSupport {
   }
 
   /**
-   * LOOKUP HARDENING (b). Say it once per configuration change, not once per block: at a 523 ms block
+   * D2 HARDENING (b). Say it once per configuration change, not once per block: at a 523 ms block
    * period a per-block ERROR is itself a hazard on this fleet, and the refusal is already visible as
    * a stopped node.
    *
@@ -3714,9 +3886,9 @@ public final class FalconSealSupport {
   private void shoutUnboundHeight(final long blockNumber, final String why) {
     if (loggedUnboundArmedHeight.compareAndSet(false, true)) {
       LOG.error(
-          "AERE PQC LOOKUP-HARDENING: REFUSING to resolve Falcon keys at height {} - this node is ARMED from {} "
+          "AERE PQC D2: REFUSING to resolve Falcon keys at height {} - this node is ARMED from {} "
               + "and {}. Until 2026-08-06 this fell back to the registry in force at the HEAD, "
-              + "which is the height-less lookup defect: a header produced under one key set was checked against "
+              + "which is the D2/T2 defect: a header produced under one key set was checked against "
               + "another, and one key rotation would have made every block above the arming height "
               + "unverifiable while the node reported success. Every header at or above the arming "
               + "height will now be REFUSED until the height-to-registry binding exists. WHAT TO DO: "
@@ -3737,13 +3909,14 @@ public final class FalconSealSupport {
     if (pub == null || commitHash == null || signature == null) {
       return false;
     }
-    try {
-      final FalconSigner verifier = new FalconSigner();
-      verifier.init(false, pub);
-      return verifier.verifySignature(commitHash.toArray(), signature.toArray());
-    } catch (final RuntimeException e) {
-      LOG.debug("AERE PQC: Falcon verify threw for index {}: {}", validatorIndex, e.toString());
-      return false;
+    // AERE AGILITY step 4: verification goes through the scheme layer, on the registry form
+    // (raw h, 896 bytes). verifyRaw never throws; a false here is an invalid seal,
+    // exactly the old contract.
+    final boolean valid =
+        SealSchemes.FALCON_512.verifyRaw(pub.getH(), commitHash.toArray(), signature.toArray());
+    if (!valid) {
+      LOG.debug("AERE PQC: Falcon seal did not verify for index {}", validatorIndex);
     }
+    return valid;
   }
 }

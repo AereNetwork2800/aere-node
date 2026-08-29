@@ -33,7 +33,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * AERE ROTATION HISTORY AT STARTUP. AFTER THE FIRST ROTATION, NO NODE COULD BE RESTARTED WITH ITS OWN CORRECT
+ * AERE D-A (2026-08-06). AFTER THE FIRST ROTATION, NO NODE COULD BE RESTARTED WITH ITS OWN CORRECT
  * CONFIGURATION.
  *
  * <p>WHAT WAS MEASURED, and it was measured twice: once during the rotation rehearsal on a network
@@ -45,9 +45,8 @@ import org.junit.jupiter.api.io.TempDir;
  * <p>THE DEFECT WAS THE ORDER OF TWO BLOCKS OF CODE. {@code
  * FalconSealSupport.verifyRegistryBindingOrAbort} loaded ONE registry, the primary, and handed it to
  * the guard. The history list was read FORTY-ONE LINES FURTHER DOWN, to build the height-resolved
- * set the height-indexed registry change introduced. So the refusal was thrown before the code that
- * knew the answer had run. The guard was not wrong about what it compared; it was never shown the
- * other files.
+ * set D-081 introduced. So the refusal was thrown before the code that knew the answer had run. The
+ * guard was not wrong about what it compared; it was never shown the other files.
  *
  * <p>WHY IT BITES EXACTLY AFTER A ROTATION AND NEVER BEFORE. The primary registry is the genesis
  * manifest, and genesis does not change. A rotation adds a SECOND entry to {@code

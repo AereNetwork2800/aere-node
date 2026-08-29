@@ -107,7 +107,27 @@ public class MessageFactory {
    * @return the prepare
    */
   public Prepare createPrepare(final ConsensusRoundIdentifier roundIdentifier, final Hash digest) {
-    final PreparePayload payload = new PreparePayload(roundIdentifier, digest);
+    return createPrepare(roundIdentifier, digest, Optional.empty());
+  }
+
+  /**
+   * Create a Prepare carrying an OPTIONAL post-quantum seal of its author.
+   *
+   * <p>AERE PQ (2026-08-28), pasul 1: firul poate purta sigiliul, si nimic nu il emite inca -
+   * fiecare apel de azi trece prin varianta fara sigiliu de mai sus. Ca la commit, semnatura ECDSA
+   * a autorului acopera INTREG payload-ul, deci si sigiliul, ceea ce leaga indexul revendicat de
+   * identitatea celui care trimite mesajul.
+   *
+   * @param roundIdentifier the round identifier
+   * @param digest the digest
+   * @param falconSeal the author's post-quantum seal, or empty
+   * @return the prepare
+   */
+  public Prepare createPrepare(
+      final ConsensusRoundIdentifier roundIdentifier,
+      final Hash digest,
+      final Optional<FalconSeal> falconSeal) {
+    final PreparePayload payload = new PreparePayload(roundIdentifier, digest, falconSeal);
     return new Prepare(createSignedMessage(payload));
   }
 
@@ -141,8 +161,29 @@ public class MessageFactory {
       final Hash digest,
       final SECPSignature commitSeal,
       final Optional<FalconSeal> falconSeal) {
+    return createCommit(roundIdentifier, digest, commitSeal, falconSeal, java.util.List.of());
+  }
+
+  /**
+   * Create a commit carrying a HYBRID post-quantum certificate: the Falcon seal in its own slot
+   * plus the other schemes alongside it. The whole payload, extras included, is signed by this
+   * node's ECDSA key, so the extras cannot be added or stripped by anyone else.
+   *
+   * @param roundIdentifier the round identifier
+   * @param digest the digest
+   * @param commitSeal the ECDSA commit seal
+   * @param falconSeal the Falcon seal; required whenever extras are present
+   * @param extraSeals the non-Falcon scheme seals
+   * @return the commit
+   */
+  public Commit createCommit(
+      final ConsensusRoundIdentifier roundIdentifier,
+      final Hash digest,
+      final SECPSignature commitSeal,
+      final Optional<FalconSeal> falconSeal,
+      final java.util.List<org.hyperledger.besu.consensus.common.bft.SchemeSeal> extraSeals) {
     final CommitPayload payload =
-        new CommitPayload(roundIdentifier, digest, commitSeal, falconSeal);
+        new CommitPayload(roundIdentifier, digest, commitSeal, falconSeal, extraSeals);
     return new Commit(createSignedMessage(payload));
   }
 

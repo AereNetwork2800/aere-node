@@ -1,5 +1,5 @@
 /*
- * Copyright contributors to Besu / Aere Network.
+ * Copyright contributors to Besu / AERE Network.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -38,17 +38,16 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * KEY ROTATION AND REBINDING, the adversarial review of 2026-08-02, at the layer that actually
- * answers the question.
+ * D2, the adversarial review of 2026-08-02, at the layer that actually answers the question.
  *
- * <p>WHAT THE REVIEW MEASURED. {@code PqSignerRegistry} had {@code addressForIndex(int)} and {@code
+ * <p>WHAT THE DOSSIER MEASURED. {@code PqSignerRegistry} had {@code addressForIndex(int)} and {@code
  * verify(int, Bytes, Bytes)} with no height, and {@code FalconSealSupport} held ONE registry loaded
  * at start-up. So a header that passed both anchor rules was REJECTED the moment index 0's Falcon
  * key was rotated - same header, same parent, same validator set.
  *
- * <p>WHAT WAS REPAIRED BEFORE THIS FILE, AND WHAT WAS NOT. The height-indexed registry change gave
- * the validation path {@code addressForIndexAt} / {@code verifyAt} and a height-indexed schedule.
- * The measurement of 2026-08-05 found the repair INERT, for a reason that is one line long: with no
+ * <p>WHAT WAS REPAIRED BEFORE THIS FILE, AND WHAT WAS NOT. Commit f3ebe90c (D-081) gave the
+ * validation path {@code addressForIndexAt} / {@code verifyAt} and a height-indexed schedule. The
+ * measurement of 2026-08-05 found the repair INERT, for a reason that is one line long: with no
  * {@code config.pqRegistryHash} in genesis - and there is none in any genesis this fleet runs -
  * {@code keyAt} fell back to the registry in force AT THE HEAD, at every height. Height-aware
  * signatures, head-registry answers. T2 stood exactly as measured.
@@ -95,8 +94,8 @@ public class PqRegistryHeightRefusalTest {
 
   @BeforeEach
   public void setUp() throws Exception {
-    // AERE REGISTRY BINDING (2026-08-06): v2, proof-bound, bound at H. See PqV2Fixture for why the
-    // addresses are derived from real secp256k1 keys and can no longer be spelled 0xA00+i.
+    // AERE D-146 (2026-08-06): v2, proof-bound, bound at H. See PqV2Fixture for why the addresses
+    // are derived from real secp256k1 keys and can no longer be spelled 0xA00+i.
     final KeccakDigest kd = new KeccakDigest(256);
     final StringBuilder manifest = new StringBuilder();
     manifest
@@ -169,11 +168,10 @@ public class PqRegistryHeightRefusalTest {
 
     // No schedule was ever loaded: verifyRegistryBindingOrAbort has not run, which is the state of
     // every node on chain 2800 today, because config.pqRegistryHash is in no genesis this fleet
-    // runs (measured 2026-08-05: a search across every deployment and monitoring configuration we
-    // hold returns nothing).
+    // runs (measured 2026-08-05, grep over deploy/ and monitoring/ returns nothing).
     assertThat(pqc.verifyAtHistoric(H, 0, MESSAGE, sealByIndexZero))
         .describedAs(
-            "T2: at the arming height itself, a node with no height-to-registry binding must "
+            "D2/T2: at the arming height itself, a node with no height-to-registry binding must "
                 + "REFUSE. Before 2026-08-06 it answered from the registry in force at the HEAD, "
                 + "so one key rotation made every block above H unverifiable while the node "
                 + "reported success")
@@ -237,9 +235,9 @@ public class PqRegistryHeightRefusalTest {
     // The first scheduled entry sits EXACTLY at the arming height, which is the rule the epoch-list
     // design states: below H requiredHashAt is empty and the fallback is unreachable by anything
     // that decides a header.
-    // AERE REGISTRY BINDING (2026-08-06): the hash above is hashFor, not hashV1, because this
-    // fixture's registry is now v2 and hashes under a different domain tag. A schedule entry that
-    // names the v1 number names a registry this node does not hold.
+    // AERE D-146 (2026-08-06): the hash above is hashFor, not hashV1, because this fixture's
+    // registry is now v2 and hashes under a different domain tag. A schedule entry that names the
+    // v1 number names a registry this node does not hold.
     final PqRegistryHash.Schedule schedule = scheduleFromGenesis(Map.of(H, hash));
     pqc.verifyRegistryBindingOrAbort(0L, CHAIN_ID, schedule);
 

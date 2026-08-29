@@ -28,6 +28,7 @@ import org.hyperledger.besu.consensus.common.bft.FalconSealSupport;
 import org.hyperledger.besu.consensus.common.bft.PqAnchorConfig;
 import org.hyperledger.besu.consensus.common.bft.headervalidationrules.BftCoinbaseValidationRule;
 import org.hyperledger.besu.consensus.common.bft.headervalidationrules.BftCommitSealsValidationRule;
+import org.hyperledger.besu.consensus.qbft.headervalidationrules.AereBaseFeeImportRule;
 import org.hyperledger.besu.consensus.qbft.headervalidationrules.FalconSealValidationRule;
 import org.hyperledger.besu.consensus.qbft.headervalidationrules.PqAnchorDigestAttachedRule;
 import org.hyperledger.besu.consensus.qbft.headervalidationrules.PqAnchorDigestRule;
@@ -102,12 +103,11 @@ public class QbftBlockHeaderValidationRulesetFactory {
    * therefore bit-for-bit equivalent to today's on the whole existing chain, which is the condition
    * for warming it on a live node.
    *
-   * <p>The rule COUNT goes from 11 to 16 (the per-block registry binding adds one, was 13;
-   * SINCRONIZARE adds the attached copy of the digest rule, was 14; OPTIUNI-URGENTA adds the
-   * emergency announcement rule, which can never reject, was 15) (14 unconditional plus the
-   * conditional timestamp rule). The original design note said 12 because it assumed the legacy
-   * Falcon rule would be deleted; retiring it by height instead is what keeps behaviour below H
-   * identical, so it stays in the list.
+   * <p>The rule COUNT goes from 11 to 16 (A8 adds the registry-binding rule, was 13; SINCRONIZARE
+   * adds the attached copy of the digest rule, was 14; OPTIUNI-URGENTA adds the emergency
+   * announcement rule, which can never reject, was 15) (14 unconditional plus the conditional timestamp rule). The
+   * design note said 12 because it assumed the legacy Falcon rule would be deleted; retiring it by
+   * height instead is what keeps behaviour below H identical, so it stays in the list.
    *
    * @param minimumTimeBetweenBlocks the minimum amount of time that must elapse between blocks.
    * @param useValidatorContract whether validator selection is using a validator contract
@@ -143,6 +143,16 @@ public class QbftBlockHeaderValidationRulesetFactory {
                 new GasLimitRangeAndDeltaValidationRule(
                     DEFAULT_MIN_GAS_LIMIT, DEFAULT_MAX_GAS_LIMIT, baseFeeMarket))
             .addRule(new TimestampBoundedByFutureParameter(1))
+            // AERE D-AMONTE-02: the base-fee rule every non-BFT factory in this jar wires and the
+            // QBFT one upstream forgot. Height-gated (disarmed = today's behaviour, byte for byte):
+            // the chain's HISTORY contains blocks this validation would reject (the two floor-less
+            // days, the lost-threshold window where the fee was not a function of the parent), so
+            // it must never look below its arming height. Delegates to THIS node's fee market, so
+            // the AERE 1 Gwei floor is validated too - the check that closes the empty-block
+            // one-wei divergence measured on the mixed network (STARE-PRODUCATOR 1bis).
+            .addRule(
+                new AereBaseFeeImportRule(
+                    AereBaseFeeImportRule.armedFromSystemConfig(), baseFeeMarket))
             .addRule(
                 new ConstantFieldValidationRule<>(
                     "MixHash", BlockHeader::getMixHash, BftHelpers.EXPECTED_MIX_HASH))
@@ -173,8 +183,8 @@ public class QbftBlockHeaderValidationRulesetFactory {
             .addRule(new PqAnchorDigestAttachedRule(pqAnchorConfig))
             // AERE ANCORA-V2 R2: attached, full validation only.
             .addRule(new PqAnchorSealsRule(pqAnchorConfig))
-            // AERE REGISTRY BINDING, per-block half: the registry this node runs must be the
-            // registry config.pqRegistryHash requires AT THIS HEIGHT. The startup guard answers
+            // AERE A8 per-block half: the registry this node runs must be the registry
+            // config.pqRegistryHash requires AT THIS HEIGHT. The startup guard answers
             // that once, against the head that existed at startup; a rotation entry in
             // the schedule can pass underneath a running node and never be noticed.
             // Inert when no schedule is configured, which is chain 2800 today.

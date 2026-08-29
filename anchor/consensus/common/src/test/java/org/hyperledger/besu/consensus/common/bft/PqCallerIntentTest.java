@@ -1,5 +1,5 @@
 /*
- * Copyright contributors to Besu / Aere Network.
+ * Copyright contributors to Besu / AERE Network.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -39,7 +39,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * ROTATION HARDENING (b-v2). The repair of the repair: the caller's MOTIVE decides, not the height.
+ * D2 HARDENING (b-v2). The repair of the repair: the caller's MOTIVE decides, not the height.
  *
  * <p>WHAT THE FIRST SHAPE DID, MEASURED AND NOT ARGUED. On 2026-08-06 hardening (b) refused every
  * unbound height at or above the arming height, deciding from the block NUMBER alone. Run against
@@ -50,7 +50,7 @@ import org.junit.jupiter.api.io.TempDir;
  * height of 1000. A genuinely historical question, in the same process in the same second, hands
  * the guard exactly those numbers too. No arithmetic on the height separates them.
  *
- * <p>THE OPERATIONAL CONSEQUENCE, in the words of that failure itself: {@code refusing to
+ * <p>THE OPERATIONAL CONSEQUENCE, in the words of the D078 failure itself: {@code refusing to
  * propose on top of block 1030 because this node holds 0 valid eligible Falcon seal(s)}. The first
  * shape turned a defect that is invisible on a running fleet and fatal only to a node syncing later
  * into one that stops block production on all seven, in the minute the anchor is armed.
@@ -64,7 +64,7 @@ import org.junit.jupiter.api.io.TempDir;
  * <p>THIS CLASS CANNOT GO GREEN BY ACCIDENT. Three of its tests fail if the own-head door is made
  * to refuse (which is the first shape restored), and three fail if the history door is made to
  * answer (which is the pre-2026-08-06 defect restored). The two plants are run in opposite
- * directions, and each was measured before this class was allowed to count as evidence.
+ * directions and both are recorded in the evidence directory.
  */
 public class PqCallerIntentTest {
 
@@ -100,10 +100,10 @@ public class PqCallerIntentTest {
 
   @BeforeEach
   public void setUp() throws Exception {
-    // AERE REGISTRY BINDING (2026-08-06): a v2, PROOF-BOUND registry. It used to be v1, with
-    // addresses spelled 0xA00+i, which no secp256k1 key can sign for, so this fixture described a
-    // fleet that could never satisfy AERE-PQC-REG-ARM-02 once that guard was wired. The registry is
-    // bound at H, the height this fixture arms the anchor from.
+    // AERE D-146 (2026-08-06): a v2, PROOF-BOUND registry. It used to be v1 with addresses spelled
+    // 0xA00+i, which no secp256k1 key can sign for, so this fixture described a fleet that could
+    // never satisfy AERE-PQC-REG-ARM-02 once that guard was wired. The registry is bound at H, the
+    // height this fixture arms the anchor from.
     final KeccakDigest kd = new KeccakDigest(256);
     final StringBuilder manifest = new StringBuilder();
     manifest
@@ -177,7 +177,7 @@ public class PqCallerIntentTest {
         .describedAs(
             "HISTORY door at 1030, armed from 1000, no schedule: a node judging somebody else's "
                 + "header cannot say which keys were in force there, so it REFUSES. Answering from "
-                + "the head registry here is the rotation defect verbatim")
+                + "the head registry here is D2/T2 verbatim")
         .isFalse();
 
     assertThat(pqc.verifyAtOwnHead(OWN_HEAD, 0, MESSAGE, sealByIndexZero))
@@ -206,7 +206,7 @@ public class PqCallerIntentTest {
         .describedAs(
             "PqSealPersistenceTest restored 0 of 3 genuine seals under the first shape. A node "
                 + "that cannot re-read its own seal file after a restart is a node that cannot "
-                + "propose, and the file is the documented way out of that restart deadlock")
+                + "propose, and the file is the documented way out of the D-141 deadlock")
         .isTrue();
     assertThat(pqc.addressForIndexAtOwnHead(OWN_HEAD, 0))
         .describedAs("and the index must bind, or every stored seal is dropped as unknown")
@@ -282,13 +282,13 @@ public class PqCallerIntentTest {
     final FalconSealSupport pqc = FalconSealSupport.instance();
     final PqRegistryHash.Registry held = PqRegistryHash.loadAuto(genesisPath);
     final Map<Long, String> entries = new LinkedHashMap<>();
-    // AERE REGISTRY BINDING (2026-08-06): hashFor, not hashV1. A schedule entry has to carry the
-    // canonical hash OF THE REGISTRY IT NAMES, and this fixture's registry is now v2, which hashes
-    // under a different domain tag. MEASURED: leaving hashV1 here made the entry name a registry
-    // nobody holds, and the height-resolved lookups fell through to a refusal - a green test
-    // turning red for a reason that had nothing to do with what it measures. This is the same
-    // breakage a real genesis takes: any config.pqRegistryHash computed before the registry was
-    // rebuilt as v2 stops matching the moment it is rebuilt.
+    // AERE D-146 (2026-08-06): hashFor, not hashV1. A schedule entry has to carry the canonical
+    // hash OF THE REGISTRY IT NAMES, and this fixture's registry is now v2, which hashes under a
+    // different domain tag. MEASURED: leaving hashV1 here made the entry name a registry nobody
+    // holds, and the height-resolved lookups fell through to a refusal - a green test turning red
+    // for a reason that had nothing to do with what it measures. This is the same breakage a real
+    // genesis takes: any config.pqRegistryHash computed before the registry was rebuilt as v2
+    // stops matching the moment it is rebuilt.
     entries.put(H, PqRegistryHash.hashFor(held, CHAIN_ID));
     pqc.verifyRegistryBindingOrAbort(0L, CHAIN_ID, scheduleFromGenesis(entries));
 

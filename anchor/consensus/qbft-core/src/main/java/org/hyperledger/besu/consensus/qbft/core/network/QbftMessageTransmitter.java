@@ -22,6 +22,7 @@ package org.hyperledger.besu.consensus.qbft.core.network;
 
 import org.hyperledger.besu.consensus.common.bft.ConsensusRoundIdentifier;
 import org.hyperledger.besu.consensus.common.bft.FalconSeal;
+import org.hyperledger.besu.consensus.common.bft.SchemeSeal;
 import org.hyperledger.besu.consensus.common.bft.network.ValidatorMulticaster;
 import org.hyperledger.besu.consensus.common.bft.payload.SignedData;
 import org.hyperledger.besu.consensus.qbft.core.messagedata.CommitMessageData;
@@ -103,8 +104,27 @@ public class QbftMessageTransmitter {
    * @param digest the digest
    */
   public void multicastPrepare(final ConsensusRoundIdentifier roundIdentifier, final Hash digest) {
+    multicastPrepare(roundIdentifier, digest, Optional.empty());
+  }
+
+  /**
+   * Multicast a prepare carrying an OPTIONAL post-quantum seal of this node.
+   *
+   * <p>Sigiliul vine GATA CALCULAT de la apelant, si asta nu e comoditate: semnaturile Falcon sunt
+   * randomized, so signing the same message twice yields two different byte strings. If the local
+   * copy and the one on the wire each signed their own, the same validator would produce two
+   * valide si DIFERITE pentru aceeasi runda. Se calculeaza o data, sus, si se trece prin amandoua.
+   *
+   * @param roundIdentifier the round identifier
+   * @param digest the digest
+   * @param falconSeal the seal, or empty
+   */
+  public void multicastPrepare(
+      final ConsensusRoundIdentifier roundIdentifier,
+      final Hash digest,
+      final Optional<FalconSeal> falconSeal) {
     try {
-      final Prepare data = messageFactory.createPrepare(roundIdentifier, digest);
+      final Prepare data = messageFactory.createPrepare(roundIdentifier, digest, falconSeal);
 
       final PrepareMessageData message = PrepareMessageData.create(data);
 
@@ -141,8 +161,28 @@ public class QbftMessageTransmitter {
       final Hash digest,
       final SECPSignature commitSeal,
       final Optional<FalconSeal> falconSeal) {
+    multicastCommit(roundIdentifier, digest, commitSeal, falconSeal, java.util.List.of());
+  }
+
+  /**
+   * Multicast commit carrying a HYBRID post-quantum certificate: the Falcon seal in its own slot
+   * plus the other schemes' seals alongside it (AERE HIBRID, 2026-08-25).
+   *
+   * @param roundIdentifier the round identifier
+   * @param digest the digest
+   * @param commitSeal the ECDSA commit seal
+   * @param falconSeal the optional parallel Falcon seal
+   * @param extraSeals the non-Falcon scheme seals; empty on every node not hybrid-configured
+   */
+  public void multicastCommit(
+      final ConsensusRoundIdentifier roundIdentifier,
+      final Hash digest,
+      final SECPSignature commitSeal,
+      final Optional<FalconSeal> falconSeal,
+      final java.util.List<SchemeSeal> extraSeals) {
     try {
-      final Commit data = messageFactory.createCommit(roundIdentifier, digest, commitSeal, falconSeal);
+      final Commit data =
+          messageFactory.createCommit(roundIdentifier, digest, commitSeal, falconSeal, extraSeals);
 
       final CommitMessageData message = CommitMessageData.create(data);
 

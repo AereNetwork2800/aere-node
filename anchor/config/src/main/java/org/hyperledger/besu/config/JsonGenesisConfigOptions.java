@@ -647,8 +647,7 @@ public class JsonGenesisConfigOptions implements GenesisConfigOptions {
   }
 
   /**
-   * AERE REGISTRY-BINDING: the raw genesis {@code config.*} value for a key Besu does not model, or
-   * null.
+   * AERE A8: the raw genesis {@code config.*} value for a key Besu does not model, or null.
    *
    * <p>WHY THIS EXISTS. {@link #asMap()} is an allow-list of the keys Besu knows, so a key of ours
    * is absent from it, and a guard reading it would conclude "no schedule" on a genesis that

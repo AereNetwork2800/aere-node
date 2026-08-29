@@ -22,6 +22,9 @@ package org.hyperledger.besu.consensus.qbft.core.payload;
 
 import org.hyperledger.besu.consensus.common.bft.ConsensusRoundIdentifier;
 import org.hyperledger.besu.consensus.common.bft.FalconSeal;
+import org.hyperledger.besu.consensus.common.bft.PqAnchorV2;
+import org.hyperledger.besu.consensus.common.bft.SchemeSeal;
+import org.hyperledger.besu.consensus.common.bft.SealSchemes;
 import org.hyperledger.besu.consensus.common.bft.payload.Payload;
 import org.hyperledger.besu.consensus.qbft.core.messagedata.QbftV1;
 import org.hyperledger.besu.crypto.SECPSignature;
@@ -31,6 +34,7 @@ import org.hyperledger.besu.ethereum.rlp.RLPException;
 import org.hyperledger.besu.ethereum.rlp.RLPInput;
 import org.hyperledger.besu.ethereum.rlp.RLPOutput;
 
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.StringJoiner;
@@ -56,6 +60,10 @@ public class CommitPayload extends QbftPayload {
   private final Hash digest;
   private final SECPSignature commitSeal;
   private final Optional<FalconSeal> falconSeal;
+  // AERE HIBRID (2026-08-25): the NON-Falcon scheme seals of a hybrid certificate. Falcon keeps
+  // living in the legacy slot above, so one signature has exactly one home and the wire format of
+  // a Falcon-only commit is untouched. Empty on every commit the live fleet emits today.
+  private final List<SchemeSeal> extraSeals;
 
   /**
    * Instantiates a new Commit payload (no Falcon seal).
@@ -84,10 +92,72 @@ public class CommitPayload extends QbftPayload {
       final Hash digest,
       final SECPSignature commitSeal,
       final Optional<FalconSeal> falconSeal) {
+    this(roundIdentifier, digest, commitSeal, falconSeal, List.of());
+  }
+
+  /**
+   * Instantiates a new Commit payload carrying a HYBRID post-quantum certificate.
+   *
+   * <p>AERE HIBRID (2026-08-25), the founder's step two of 2026-08-07. A hybrid certificate is
+   * Falcon-512 PLUS a second, structurally unrelated scheme (SLH-DSA/SPHINCS+): if lattices fall
+   * the hash-based one holds, and the reverse. Falcon stays in the legacy slot and the OTHER
+   * schemes travel here, so:
+   *
+   * <ul>
+   *   <li>a Falcon-only commit encodes byte-for-byte as it does on the live fleet today, which is
+   *       the condition for warming this binary without a coordinated flag day;
+   *   <li>the two positions are unambiguous by COUNT (0 trailing elements = no PQ, 1 = Falcon
+   *       only, 2 = Falcon + extras), so no clever structural sniffing is needed in a consensus
+   *       decoder, where cleverness is how D-235-class mistakes are made;
+   *   <li>a signature has exactly ONE home, so the two slots can never disagree about Falcon.
+   * </ul>
+   *
+   * <p>The extras are encoded with {@link PqAnchorV2}, the same scheme-tagged codec the V2 anchor
+   * certificate uses: one vocabulary, one canonicality discipline, one place to get it wrong.
+   *
+   * <p>ADDING THIS ELEMENT IS A CONSENSUS BREAKING CHANGE, exactly as {@link #readFrom(RLPInput)}
+   * warns: an older binary cannot parse a commit that carries it. What protects the fleet is not
+   * leniency, which cannot work, but the EMISSION gate: nothing emits extras until every peer can
+   * read them. Same discipline as the Falcon attachment gate.
+   *
+   * @param roundIdentifier the round identifier
+   * @param digest the digest
+   * @param commitSeal the ECDSA commit seal (decisive)
+   * @param falconSeal the Falcon seal; REQUIRED whenever extras are present
+   * @param extraSeals the non-Falcon scheme seals; empty for every commit on the fleet today
+   */
+  public CommitPayload(
+      final ConsensusRoundIdentifier roundIdentifier,
+      final Hash digest,
+      final SECPSignature commitSeal,
+      final Optional<FalconSeal> falconSeal,
+      final List<SchemeSeal> extraSeals) {
     this.roundIdentifier = roundIdentifier;
     this.digest = digest;
     this.commitSeal = commitSeal;
     this.falconSeal = falconSeal == null ? Optional.empty() : falconSeal;
+    this.extraSeals = extraSeals == null ? List.of() : List.copyOf(extraSeals);
+    if (!this.extraSeals.isEmpty()) {
+      // The wire format cannot even REPRESENT extras without a Falcon seal, because the slots are
+      // told apart by count. Refusing here means an object that could not be written correctly
+      // cannot be built at all, instead of failing later at encode time on the consensus path.
+      if (this.falconSeal.isEmpty()) {
+        throw new IllegalArgumentException(
+            "AERE HIBRID: extra scheme seals require the Falcon seal to be present");
+      }
+      for (final SchemeSeal seal : this.extraSeals) {
+        if (seal.getSchemeWireId() == SealSchemes.FALCON_512.wireId()) {
+          throw new IllegalArgumentException(
+              "AERE HIBRID: Falcon belongs in its own slot, not in the extras");
+        }
+      }
+      // Validates canonicality and the seal cap NOW, so a payload that cannot be encoded cannot
+      // exist. PqAnchorV2.encode throws on a non-canonical or oversized certificate.
+      final Bytes unused = PqAnchorV2.encode(this.extraSeals);
+      if (unused.isEmpty()) {
+        throw new IllegalArgumentException("AERE HIBRID: empty encoding of a non-empty certificate");
+      }
+    }
   }
 
   /**
@@ -149,9 +219,37 @@ public class CommitPayload extends QbftPayload {
       payloadRlp.leaveList();
       falconSeal = Optional.of(new FalconSeal(idx, sig));
     }
+
+    // AERE HIBRID: a SECOND optional element, the non-Falcon scheme seals. Unambiguous by count:
+    // it can only be here if the Falcon element above was already consumed, so the two slots can
+    // never be confused for one another and no structural sniffing is required.
+    List<SchemeSeal> extraSeals = List.of();
+    if (!payloadRlp.isEndOfCurrentList()) {
+      final Bytes extrasRaw = payloadRlp.readAsRlp().raw();
+      try {
+        extraSeals = PqAnchorV2.decode(extrasRaw);
+      } catch (final RuntimeException e) {
+        // A malformed certificate is a malformed MESSAGE. It must surface as an RLP failure so the
+        // gossip layer drops it like any other undecodable commit, never as an unchecked throw on
+        // the consensus path.
+        throw new RLPException("AERE HIBRID: undecodable extra certificate: " + e.getMessage());
+      }
+      if (extraSeals.isEmpty()) {
+        // An empty extras element and an absent one would be two encodings of the same value.
+        throw new RLPException("AERE HIBRID: empty extra certificate must be absent, not empty");
+      }
+    }
     payloadRlp.leaveList();
 
-    final CommitPayload payload = new CommitPayload(roundIdentifier, digest, commitSeal, falconSeal);
+    final CommitPayload payload;
+    try {
+      payload =
+          new CommitPayload(roundIdentifier, digest, commitSeal, falconSeal, extraSeals);
+    } catch (final IllegalArgumentException e) {
+      // The constructor's invariants (Falcon not in the extras, extras imply Falcon) are part of
+      // what a valid message is, so a violation is a decode failure, not a crash.
+      throw new RLPException("AERE HIBRID: " + e.getMessage());
+    }
 
     // AERE FIX-MALEABILITATE: exactly one encoding is accepted for a given payload value. This
     // catches everything the RLP reader itself would tolerate, including any element the decode
@@ -188,6 +286,12 @@ public class CommitPayload extends QbftPayload {
       rlpOutput.writeBytes(fs.getSignature());
       rlpOutput.endList();
     }
+    // AERE HIBRID: the extras, only when there are any. Absent extras leave the encoding of a
+    // Falcon-only commit byte-for-byte as it is on the live fleet today, which is locked by a
+    // golden vector in CommitPayloadHybridTest.
+    if (!extraSeals.isEmpty()) {
+      rlpOutput.writeRaw(PqAnchorV2.encode(extraSeals));
+    }
     rlpOutput.endList();
   }
 
@@ -223,6 +327,15 @@ public class CommitPayload extends QbftPayload {
     return falconSeal;
   }
 
+  /**
+   * Gets the non-Falcon scheme seals of a hybrid certificate.
+   *
+   * @return the extra seals, empty for every commit the live fleet emits today
+   */
+  public List<SchemeSeal> getExtraSeals() {
+    return extraSeals;
+  }
+
   @Override
   public ConsensusRoundIdentifier getRoundIdentifier() {
     return roundIdentifier;
@@ -240,12 +353,13 @@ public class CommitPayload extends QbftPayload {
     return Objects.equals(roundIdentifier, that.roundIdentifier)
         && Objects.equals(digest, that.digest)
         && Objects.equals(commitSeal, that.commitSeal)
-        && Objects.equals(falconSeal, that.falconSeal);
+        && Objects.equals(falconSeal, that.falconSeal)
+        && Objects.equals(extraSeals, that.extraSeals);
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(roundIdentifier, digest, commitSeal, falconSeal);
+    return Objects.hash(roundIdentifier, digest, commitSeal, falconSeal, extraSeals);
   }
 
   @Override
@@ -255,6 +369,7 @@ public class CommitPayload extends QbftPayload {
         .add("digest=" + digest)
         .add("commitSeal=" + commitSeal)
         .add("falconSeal=" + falconSeal)
+        .add("extraSeals=" + extraSeals.size())
         .toString();
   }
 }

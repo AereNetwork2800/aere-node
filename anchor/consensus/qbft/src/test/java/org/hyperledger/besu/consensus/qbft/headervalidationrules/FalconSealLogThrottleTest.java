@@ -1,5 +1,5 @@
 /*
- * Copyright contributors to Besu / Aere Network.
+ * Copyright contributors to Besu / AERE Network.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -27,17 +27,16 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 /**
- * AERE: the LOG-ONLY summary must not write one INFO line per block.
+ * AERE 2026-08-07: the LOG-ONLY summary must not write one INFO line per block.
  *
  * <p>MEASURED ON A LIVE NODE, and that is why this test exists. The rule wrote the summary at INFO
- * on every imported block: <b>2295 lines in twenty minutes</b>, every one of them identical, {@code
- * 0 of 0 seals, |eligible|=0, no-eligible-signers}. On the previous binary the same twenty minutes
- * had ZERO such lines, so the spam was entirely introduced by this change.
+ * on every imported block: <b>2295 lines in twenty minutes, about 165,000 a day per node</b>, every
+ * one of them identical, {@code 0 of 0 seals, |eligible|=0, no-eligible-signers}. On the old binary
+ * the same twenty minutes had ZERO such lines, so the spam was entirely ours. Seven validators had
+ * just come out of a disk emergency.
  *
- * <p>An ERROR or INFO line that repeats forever anaesthetises a log: operators learn to scroll past
- * it, and the one line that matters arrives inside the noise. So a binary that replaces a running
- * one must add zero new log lines compared with the one it replaces. This test is that requirement,
- * for the part a unit test can hold.
+ * <p>The runbook for putting this binary on the seven has, as its own item 3, "zero new log lines
+ * compared with the old binary". This test is that item, for the part a unit test can hold.
  */
 class FalconSealLogThrottleTest {
 
@@ -45,10 +44,10 @@ class FalconSealLogThrottleTest {
   private static final String STARE_B = "PQC-quorum-not-yet|3|5|7|7";
 
   private static int numaraInfo(
-      final FalconSealValidationRule regula, final String stare, final long dePeLa, final int cate) {
+      final FalconSealValidationRule regula, final String state, final long dePeLa, final int cate) {
     int n = 0;
     for (int i = 0; i < cate; i++) {
-      if (regula.shouldLogAtInfo(stare, dePeLa + i)) {
+      if (regula.shouldLogAtInfo(state, dePeLa + i)) {
         n++;
       }
     }
@@ -56,21 +55,21 @@ class FalconSealLogThrottleTest {
   }
 
   @Test
-  void primaOaraSeScrieIntotdeauna() {
+  void theFirstTimeIsAlwaysWritten() {
     // Without this, an operator starting the node would NEVER see that the rule is alive.
     final FalconSealValidationRule r = new FalconSealValidationRule();
     assertThat(r.shouldLogAtInfo(STARE_A, 12_742_475L)).isTrue();
   }
 
   @Test
-  void oMieDeBlocuriCuACEEASIStareScriuOSinguraLinie() {
+  void aThousandBlocksInTheSAMEStateWriteASingleLine() {
     final FalconSealValidationRule r = new FalconSealValidationRule();
     // 1000 blocks, well below the heartbeat, so only the first one may come out at INFO
     assertThat(numaraInfo(r, STARE_A, 1_000L, 1_000)).isEqualTo(1);
   }
 
   @Test
-  void schimbareaStariiSeVEDEPeBloculInCareSeIntampla() {
+  void aStateChangeIsSEENOnTheBlockWhereItHappens() {
     final FalconSealValidationRule r = new FalconSealValidationRule();
     numaraInfo(r, STARE_A, 1_000L, 500);
     // exactly the block on which it changes, not the next one and not a heartbeat later
@@ -80,7 +79,7 @@ class FalconSealLogThrottleTest {
   }
 
   @Test
-  void siInapoiLaStareaVecheSeVEDE() {
+  void andGoingBackToTheOldStateIsSEENToo() {
     // A regression, that is falling OUT of quorum, matters at least as much as reaching it.
     final FalconSealValidationRule r = new FalconSealValidationRule();
     r.shouldLogAtInfo(STARE_A, 1_000L);
@@ -89,7 +88,7 @@ class FalconSealLogThrottleTest {
   }
 
   @Test
-  void bataiaDeInimaScrieOLinieLaFiecareFereastra() {
+  void theHeartbeatWritesOneLinePerWindow() {
     final FalconSealValidationRule r = new FalconSealValidationRule();
     final long H = FalconSealValidationRule.LOG_HEARTBEAT_BLOCKS;
     // 5 whole windows, one single state. Expected: the first line plus one per window.
@@ -103,8 +102,8 @@ class FalconSealLogThrottleTest {
   }
 
   @Test
-  void reducereaEDeCelPutinODieMieDeOri() {
-    // The number that matters for a node, as a proof rather than a claim in a comment.
+  void theReductionIsAtLeastAThousandfold() {
+    // The number that matters for the seven hosts, as a proof rather than a claim in a comment.
     final FalconSealValidationRule r = new FalconSealValidationRule();
     final int blocuriPeZi = 165_000; // 86400 / 0.523
     final int info = numaraInfo(r, STARE_A, 1_000L, blocuriPeZi);
@@ -113,7 +112,7 @@ class FalconSealLogThrottleTest {
   }
 
   @Test
-  void nuSeSufocaCandStareaOscileazaLaFiecareBloc() {
+  void itDoesNotChokeWhenTheStateFlipsEveryBlock() {
     // The bad case: if the state really does change on every block, the line MUST come out on every
     // block. A throttle that smothered that too would hide exactly the moment we care about.
     final FalconSealValidationRule r = new FalconSealValidationRule();
@@ -127,7 +126,7 @@ class FalconSealLogThrottleTest {
   }
 
   @Test
-  void inaltimiCareVinInNEORDINE_nuAprindBataiaDeInima() {
+  void heightsArrivingOUTOFORDERDoNotTriggerTheHeartbeat() {
     // Import runs on several threads, so heights do not always arrive in increasing order. A step
     // backwards makes the difference negative; that must NOT pass the threshold and write an extra
     // line.
@@ -143,7 +142,7 @@ class FalconSealLogThrottleTest {
   }
 
   @Test
-  void subMaiMulteFireNuIeseUnPotopSiNiciZero() throws Exception {
+  void underManyThreadsThereIsNeitherAFloodNorSilence() throws Exception {
     // The rule is called from EthScheduler-Workers-N, so concurrently. I do not ask for perfect
     // accuracy under races, but I do ask for the two things that matter: no flood, and no SILENCE.
     final FalconSealValidationRule r = new FalconSealValidationRule();

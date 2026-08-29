@@ -1,8 +1,8 @@
 /*
- * AERE, the WIRING of the anchor rules into the validation chain.
+ * AERE D-148, 2026-08-07. The WIRING of the anchor rules into the validation chain.
  *
- * WHY THIS EXISTS, and it is the most expensive lesson of method we have paid for so far: "a gate
- * that has never failed cannot be believed".
+ * WHY THIS EXISTS, and it is the very gap CLAUDE.md names as the most expensive one: "a gate that
+ * has never failed cannot be believed".
  *
  * The three rules are registered in QbftBlockHeaderValidationRulesetFactory. The rules themselves
  * have good and plentiful tests: 18 in PqAnchorDigestRuleTest, 25 in PqAnchorSealsRuleTest. But ALL
@@ -190,5 +190,57 @@ class QbftAnchorRuleWiringTest {
             "the 3-argument overload is the one production calls; if it bypasses the anchor, "
                 + "nothing else matters")
         .containsAll(ANCHOR_RULES);
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // 5. AERE D-AMONTE-02: the base-fee import rule is REALLY in the ruleset the factory builds.
+  //    It is DETACHED, so without the third, lambda-only level of the reader above it would be
+  //    invisible, exactly as PqAnchorDigestRule was on 2026-08-07. Disarmed-by-default: presence
+  //    in the ruleset is precisely what must survive, because the rule switches on by HEIGHT.
+  // ---------------------------------------------------------------------------------------------
+  @Test
+  void theFactoryWiresTheBaseFeeImportRule() throws Exception {
+    final List<String> inside =
+        rulesInside(
+            QbftBlockHeaderValidationRulesetFactory.blockHeaderValidator(
+                    Duration.ofSeconds(1),
+                    false,
+                    Optional.of(
+                        org.hyperledger.besu.ethereum.mainnet.feemarket.FeeMarket.london(0)),
+                    armed())
+                .build());
+
+    assertThat(inside)
+        .describedAs(
+            "the base-fee import rule the QBFT factory upstream forgot; if it is missing, somebody "
+                + "removed the addRule and the one-wei empty-block divergence is back")
+        .contains("AereBaseFeeImportRule");
+    // positive control of the method ON THE SAME CLASS of rule: another detached upstream rule
+    // must be visible through the same lambda peek, otherwise the assertion above proves nothing
+    assertThat(inside).contains("AncestryValidationRule");
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // 6. AERE D-AMONTE-02: arming the property while the chain has NO fee market refuses at
+  //    FACTORY time (node startup), through the real production path, never silently.
+  // ---------------------------------------------------------------------------------------------
+  @Test
+  void armingTheBaseFeeRuleWithoutAFeeMarketRefusesAtFactoryTime() {
+    try {
+      System.setProperty(
+          org.hyperledger.besu.consensus.qbft.headervalidationrules.AereBaseFeeImportRule
+              .PROPERTY_FORK_BLOCK,
+          "100");
+      org.assertj.core.api.Assertions.assertThatThrownBy(
+              () ->
+                  QbftBlockHeaderValidationRulesetFactory.blockHeaderValidator(
+                      Duration.ofSeconds(1), false, Optional.empty(), armed()))
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessageContaining("AERE-BASEFEE-VALIDATE-CONF-02");
+    } finally {
+      System.clearProperty(
+          org.hyperledger.besu.consensus.qbft.headervalidationrules.AereBaseFeeImportRule
+              .PROPERTY_FORK_BLOCK);
+    }
   }
 }

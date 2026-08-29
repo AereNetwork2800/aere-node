@@ -1,5 +1,5 @@
 /*
- * Copyright contributors to Besu / Aere Network.
+ * Copyright contributors to Besu / AERE Network.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -32,10 +32,9 @@ import picocli.CommandLine;
  * If the anchor misbehaves on the live chain at three in the morning, the person on the other end of
  * the page has to be able to stand it down with a RESTART. Until this class existed the controls
  * were real but reachable only as system properties and environment variables, which in practice
- * means editing a service unit or a wrapper script on every node of the fleet under time pressure,
- * in a file whose syntax nobody remembers, with no {@code --help} to check against. Two of these
- * options were already named in the javadoc of {@code PqAnchorConfig} as though they existed. They
- * did not.
+ * means editing a systemd unit or a wrapper script on seven machines under time pressure, in a file
+ * whose syntax nobody remembers, with no {@code --help} to check against. Two of these options were
+ * already named in the javadoc of {@code PqAnchorConfig} as though they existed. They did not.
  *
  * <p><b>The three controls, and why exactly these three.</b>
  *
@@ -49,10 +48,10 @@ import picocli.CommandLine;
  *       one to reach for when the chain has stalled because proposers cannot gather K seals - too
  *       many validators down, a key rotation half-done - and the rest of the scheme is fine.
  *   <li>{@code --Xaere-pq-registry-mismatch-allow} lets a node START and KEEP RUNNING with a Falcon
- *       registry that does not satisfy what genesis requires. This is the way back from the
- *       REGISTRY BINDING guard, which is a CONFIGURATION guard: one wrong byte in a registry file
- *       pushed to the fleet stops every node it reached, for a reason that has nothing to do with
- *       whether the blocks are valid.
+ *       registry that does not satisfy what genesis requires. This is the way back from the A8
+ *       guard, which is a CONFIGURATION guard: one wrong byte in a registry file pushed to the fleet
+ *       stops every node it reached, for a reason that has nothing to do with whether the blocks are
+ *       valid.
  * </ul>
  *
  * <p><b>Every one of them shouts.</b> A quiet way out is worse than no way out, because it will be
@@ -65,10 +64,10 @@ import picocli.CommandLine;
  * <p><b>How they take effect, and why through the properties.</b> Each option writes the SAME system
  * property the control has always read, before anything reads it. That is deliberate: it leaves
  * exactly one place where each decision is made, so the command line cannot mean something subtly
- * different from the environment variable, and the code that was measured under the registry
- * binding work and under the anchor work is the code still doing the deciding. Precedence is
- * command line, then system property, then environment variable; which source won is written into
- * the log so an operator never has to guess whether the flag took.
+ * different from the environment variable, and the code that was measured under A8 and under the
+ * anchor work is the code still doing the deciding. Precedence is command line, then system
+ * property, then environment variable; which source won is written into the log so an operator never
+ * has to guess whether the flag took.
  *
  * <p><b>Deliberately LOCAL, not on-chain.</b> A halted chain cannot deliver a height-scheduled
  * configuration change. The only control that works when the chain is ALREADY STOPPED is one that

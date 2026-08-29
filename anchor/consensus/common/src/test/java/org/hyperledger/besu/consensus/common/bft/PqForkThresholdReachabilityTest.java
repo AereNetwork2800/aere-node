@@ -1,5 +1,5 @@
 /*
- * Copyright contributors to Besu / Aere Network.
+ * Copyright contributors to Besu / AERE Network.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -33,8 +33,7 @@ import org.hyperledger.besu.consensus.common.bft.blockcreation.PqAnchorProducer;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * THRESHOLD REACHABILITY, THE HALF THAT WAS STILL OPEN: is the threshold K one the fleet can be
- * GUARANTEED to meet?
+ * D-078, THE HALF THAT WAS STILL OPEN: is the threshold K one the fleet can be GUARANTEED to meet?
  *
  * <p>The 2026-08-02 repair closed the mechanism that stopped the chain on one add-validator vote: it
  * took the fleet-wide coverage question out of the per-commit attachment gate and made coverage a
@@ -67,8 +66,8 @@ import org.junit.jupiter.api.io.TempDir;
  * is not re-anchored on the way there it produces a fleet that arms a threshold no proposer is
  * guaranteed to meet. Before this guard a node in that state started, joined, armed, and the failure
  * appeared later as a proposer that could not propose. That is the most expensive shape a
- * configuration error can take, and it is the same shape the address-binding guard already refused
- * to allow for a non-address-bound manifest.
+ * configuration error can take, and it is the same shape the A8 repair already refused to allow for
+ * a non-address-bound manifest.
  *
  * <p>WHY AT CONFIG TIME AND NOWHERE ELSE. The lesson is borrowed, not invented: CometBFT applies a
  * validator-set change only at H+2 and Ethereum's light-client protocol carries {@code
@@ -77,13 +76,14 @@ import org.junit.jupiter.api.io.TempDir;
  * mechanism, because at seven nodes under one operator there is no committee to sample. We can copy
  * the discipline: DECLARE the fleet size, compare it against the threshold at config time, and
  * refuse to cross the boundary if the comparison fails. The same reasoning already produced
- * AERE-PQC-CFG-UNSAFE-04 and, for the fork height, AERE-PQC-CFG-UNSAFE-06/07 in the fork-arming
- * configuration guard.
+ * AERE-PQC-CFG-UNSAFE-04 and, for the fork height, AERE-PQC-CFG-UNSAFE-06/07 in D-079.
  *
  * <p>NOT MEASURED here, and named so it is not read as covered: what a LIVE fleet does in the rounds
  * between the vote landing and the first proposer failing. That needs a network. This class measures
  * the decision, which is the thing a node can be stopped from taking.
  */
+// The D-078 label is our internal finding id. It names a fact about this
+// code, not anything outside it.
 public class PqForkThresholdReachabilityTest {
 
   /** Anchor activation height H. */
@@ -96,8 +96,8 @@ public class PqForkThresholdReachabilityTest {
   private static final int K = 5;
 
   /**
-   * REGISTRY BINDING: the chain the registries this fixture writes are BOUND to. It is the same
-   * value {@link #armAnchor} states in {@code aere.pq.chainId}: a registry bound to one chain and an
+   * AERE D-146: the chain the registries this fixture writes are BOUND to. It is the same value
+   * {@link #armAnchor} states in {@code aere.pq.chainId}: a registry bound to one chain and an
    * anchor armed on another is a configuration this fixture must never accidentally describe.
    */
   private static final long CHAIN_ID = 2_800L;
@@ -198,8 +198,8 @@ public class PqForkThresholdReachabilityTest {
 
   @Test
   public void withNoAnchorConfiguredTheGuardIsInert() throws Exception {
-    // With aere.pq.anchorBlock unset there is no anchor, so K does not exist and there is nothing
-    // to compare. A guard that could stop a node in that state would be a new way to lose the fleet,
+    // aere.pq.anchorBlock is UNSET on the live chain, so K does not exist and there is nothing to
+    // compare. A guard that could stop a node in that state would be a new way to lose the fleet,
     // which is a strictly worse defect than the one it repairs.
     writeAnchoredRegistry(7);
     System.setProperty("aere.falcon.validatorCount", "9");
@@ -227,9 +227,8 @@ public class PqForkThresholdReachabilityTest {
   @Test
   public void aPositiveThresholdWithNoAnchoredKeysMustRefuseToStart() throws Exception {
     // No manifest anywhere and K=5: guaranteed is 0, so every block at or above H would be rejected
-    // for want of a certificate nobody can produce. Distinct from the genesis-binding refusal,
-    // which only fires when aere.falcon.forkBlock is set; the anchor path has its own arming
-    // height.
+    // for want of a certificate nobody can produce. Distinct from the A8 refusal, which only fires
+    // when aere.falcon.forkBlock is set; the anchor path has its own arming height.
     System.setProperty("aere.falcon.validatorCount", "7");
     armAnchor(K);
 
@@ -302,7 +301,7 @@ public class PqForkThresholdReachabilityTest {
    * genesis is rather than by a flag.
    */
   private void writeAnchoredRegistry(final int count) throws Exception {
-    // REGISTRY BINDING: v2, proof-bound, bound at H, the height armAnchor() arms from. The
+    // AERE D-146 (2026-08-06): v2, proof-bound, bound at H, the height armAnchor() arms from. The
     // rows come from PqV2Fixture because a v2 claim must be signed by the validator whose address
     // is on the row, and the 0xA00+i addresses this used to spell have no key behind them.
     final KeccakDigest kd = new KeccakDigest(256);

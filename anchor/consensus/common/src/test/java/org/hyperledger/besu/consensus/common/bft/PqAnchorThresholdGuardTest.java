@@ -1,5 +1,5 @@
 /*
- * Copyright contributors to Besu / Aere Network.
+ * Copyright contributors to Besu / AERE Network.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -27,9 +27,10 @@ import org.junit.jupiter.api.Test;
  * AERE GARDA-PRAG: the PLANTED FAILURE for the seal-threshold guard.
  *
  * <p>Each refusal test builds, by hand, the exact configuration that stops the chain, and asserts
- * that the guard sees it. The bound asserted is {@code K <= quorum(N) - 1}, which is 4 at N=7 and 2
- * at N=4, and {@link #growingTheValidatorSetDoesNotBuyQuorumMargin()} is the test that would go green
- * under the WRONG bound {@code K > N - f} and red under the right one.
+ * that the guard sees it. REVISED 2026-08-20: the bound asserted is {@code K <= N - f} (availability
+ * under the fault budget), which is 5 at N=7 and 3 at N=4. Until D-227 the bound was
+ * {@code quorum - 1}, and {@link #atNineValidatorsTheQuorumIsReachableAndAboveNMinusFIsNot()}
+ * carries the dated history of that reversal, with the measurement that forced it.
  *
  * <p>The negative control for this file does not live in it: it is a second build of the same tree in
  * which the guard body is replaced by a stub that accepts everything. Every refusal assertion below
@@ -49,27 +50,30 @@ class PqAnchorThresholdGuardTest {
 
   @Test
   void theArithmeticIsTheOneTheChainActuallyUses() {
-    // The bound is not a constant typed into this test: it is Besu's own quorum formula, minus one.
+    // REVISED 2026-08-20 with the D-227 doctrine: the bound is N - f (availability under the fault
+    // budget), no longer quorum - 1 (the pre-salvage gathering ceiling). Still not a constant typed
+    // here: quorum comes from Besu's own formula, f from the guard's own budget.
     assertThat(BftHelpers.calculateRequiredValidatorQuorum(N_LIVE)).isEqualTo(5);
-    assertThat(PqAnchorThresholdGuard.maxConfigurableThreshold(N_LIVE)).isEqualTo(4);
+    assertThat(PqAnchorThresholdGuard.maxConfigurableThreshold(N_LIVE)).isEqualTo(5);
     assertThat(PqAnchorThresholdGuard.byzantineBudget(N_LIVE)).isEqualTo(2);
 
     assertThat(BftHelpers.calculateRequiredValidatorQuorum(4)).isEqualTo(3);
-    assertThat(PqAnchorThresholdGuard.maxConfigurableThreshold(4)).isEqualTo(2);
+    assertThat(PqAnchorThresholdGuard.maxConfigurableThreshold(4)).isEqualTo(3);
   }
 
   @Test
-  void plantedFailureAThresholdEqualToTheQuorumIsRefused() {
+  void plantedFailureAThresholdAboveNMinusFIsRefused() {
+    // At N=7, N - f = 5, so 6 is the first fatal rung: with f=2 validators down only 5 seals exist.
     assertThatThrownBy(
             () ->
                 PqAnchorThresholdGuard.verifyThresholdAgainstQuorumOrAbort(
-                    armed(Map.of(H, 0, H + 7_200L, 1, H + 21_600L, 5), OptionalInt.empty()),
+                    armed(Map.of(H, 0, H + 7_200L, 1, H + 21_600L, 6), OptionalInt.empty()),
                     N_LIVE))
         .isInstanceOf(FalconSealSupport.ActivationConfigException.class)
         .hasMessageContaining(PqAnchorThresholdGuard.CODE)
         .hasMessageContaining("REFUSING TO START")
-        .hasMessageContaining("reaches 5 at height " + (H + 21_600L))
-        .hasMessageContaining("may be configured at this set size is 4");
+        .hasMessageContaining("reaches 6 at height " + (H + 21_600L))
+        .hasMessageContaining("may be configured at this set size is 5");
   }
 
   @Test
@@ -84,14 +88,14 @@ class PqAnchorThresholdGuardTest {
 
   @Test
   void plantedFailureTheVeryFirstStepMayAlsoBeFatal() {
-    // A schedule that opens AT the quorum. The producer's existing log-only warning covers K>0 at H
+    // A schedule that opens ABOVE N - f. The producer's existing log-only warning covers K>0 at H
     // for a different reason; this asserts the refusal fires on the same step.
     assertThatThrownBy(
             () ->
                 PqAnchorThresholdGuard.verifyThresholdAgainstQuorumOrAbort(
-                    armed(Map.of(H, 5), OptionalInt.empty()), N_LIVE))
+                    armed(Map.of(H, 6), OptionalInt.empty()), N_LIVE))
         .isInstanceOf(FalconSealSupport.ActivationConfigException.class)
-        .hasMessageContaining("reaches 5 at height " + H);
+        .hasMessageContaining("reaches 6 at height " + H);
   }
 
   @Test
@@ -99,7 +103,7 @@ class PqAnchorThresholdGuardTest {
     assertThatCode(
             () ->
                 PqAnchorThresholdGuard.verifyThresholdAgainstQuorumOrAbort(
-                    armed(Map.of(H, 0, H + 7_200L, 1, H + 21_600L, 4), OptionalInt.empty()),
+                    armed(Map.of(H, 0, H + 7_200L, 1, H + 21_600L, 5), OptionalInt.empty()),
                     N_LIVE))
         .doesNotThrowAnyException();
   }
@@ -115,23 +119,33 @@ class PqAnchorThresholdGuardTest {
   }
 
   @Test
-  void growingTheValidatorSetDoesNotBuyQuorumMargin() {
-    // THIS is the test that separates the right bound from the wrong one. At N=9 the quorum is 6
-    // while N-f is 7, so the rule "refuse when K > N - f" would ACCEPT K=7, which is a rung no
-    // proposer can ever reach. Both 6 and 7 must be refused.
+  void atNineValidatorsTheQuorumIsReachableAndAboveNMinusFIsNot() {
+    // HISTORY, kept on purpose: until 2026-08-20 this test was named
+    // growingTheValidatorSetDoesNotBuyQuorumMargin and asserted that K=6 and K=7 are both refused
+    // at N=9, because pre-D-227 a proposer could gather at most quorum seals. D-227's late-seal
+    // salvage changed the physics (mainnet measurement: 8-9 seals per certificate across 5,400
+    // anchors), so growing the set NOW buys reachable rungs. The fatal bound is availability under
+    // the fault budget: N - f = 7 at N=9. 6 and 7 start (loudly); 8 is refused.
     assertThat(BftHelpers.calculateRequiredValidatorQuorum(9)).isEqualTo(6);
     assertThat(9 - PqAnchorThresholdGuard.byzantineBudget(9)).isEqualTo(7);
+    assertThat(PqAnchorThresholdGuard.maxConfigurableThreshold(9)).isEqualTo(7);
 
-    assertThatThrownBy(
+    assertThatCode(
             () ->
                 PqAnchorThresholdGuard.verifyThresholdAgainstQuorumOrAbort(
                     armed(Map.of(H, 0, H + 100L, 6), OptionalInt.empty()), 9))
-        .isInstanceOf(FalconSealSupport.ActivationConfigException.class);
+        .doesNotThrowAnyException();
+
+    assertThatCode(
+            () ->
+                PqAnchorThresholdGuard.verifyThresholdAgainstQuorumOrAbort(
+                    armed(Map.of(H, 0, H + 100L, 7), OptionalInt.empty()), 9))
+        .doesNotThrowAnyException();
 
     assertThatThrownBy(
             () ->
                 PqAnchorThresholdGuard.verifyThresholdAgainstQuorumOrAbort(
-                    armed(Map.of(H, 0, H + 100L, 7), OptionalInt.empty()), 9))
+                    armed(Map.of(H, 0, H + 100L, 8), OptionalInt.empty()), 9))
         .isInstanceOf(FalconSealSupport.ActivationConfigException.class);
 
     assertThatCode(
@@ -142,18 +156,20 @@ class PqAnchorThresholdGuardTest {
   }
 
   @Test
-  void theBoundAtFourValidatorsIsTwo() {
+  void theBoundAtFourValidatorsIsThree() {
+    // N=4: f=1, N-f=3. K=3 (the full quorum) starts; K=4 demands a seal from every validator
+    // including the one the fault budget says may be down, and is refused.
     assertThatThrownBy(
             () ->
                 PqAnchorThresholdGuard.verifyThresholdAgainstQuorumOrAbort(
-                    armed(Map.of(H, 0, H + 30L, 3), OptionalInt.empty()), 4))
+                    armed(Map.of(H, 0, H + 30L, 4), OptionalInt.empty()), 4))
         .isInstanceOf(FalconSealSupport.ActivationConfigException.class)
         .hasMessageContaining("quorum for the 4 validators");
 
     assertThatCode(
             () ->
                 PqAnchorThresholdGuard.verifyThresholdAgainstQuorumOrAbort(
-                    armed(Map.of(H, 0, H + 30L, 2), OptionalInt.empty()), 4))
+                    armed(Map.of(H, 0, H + 30L, 3), OptionalInt.empty()), 4))
         .doesNotThrowAnyException();
   }
 
@@ -163,17 +179,18 @@ class PqAnchorThresholdGuardTest {
     assertThatCode(
             () ->
                 PqAnchorThresholdGuard.verifyThresholdAgainstQuorumOrAbort(
-                    armed(Map.of(H, 0, H + 21_600L, 5), OptionalInt.of(1)), N_LIVE))
+                    armed(Map.of(H, 0, H + 21_600L, 6), OptionalInt.of(1)), N_LIVE))
         .doesNotThrowAnyException();
   }
 
   @Test
   void aCeilingAboveTheScheduleRescuesNothing() {
-    // The ceiling can only ever lower. A ceiling of 9 over a fatal 5 leaves the 5 in force.
+    // The ceiling can only ever lower. A ceiling of 9 over a fatal 6 leaves the 6 in force.
+    // (5 stopped being fatal at N=7 with the 2026-08-20 doctrine: N - f = 5 is now the bound.)
     assertThatThrownBy(
             () ->
                 PqAnchorThresholdGuard.verifyThresholdAgainstQuorumOrAbort(
-                    armed(Map.of(H, 0, H + 21_600L, 5), OptionalInt.of(9)), N_LIVE))
+                    armed(Map.of(H, 0, H + 21_600L, 6), OptionalInt.of(9)), N_LIVE))
         .isInstanceOf(FalconSealSupport.ActivationConfigException.class);
   }
 

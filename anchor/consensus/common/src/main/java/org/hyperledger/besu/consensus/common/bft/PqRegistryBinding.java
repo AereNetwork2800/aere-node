@@ -34,15 +34,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * AERE REGISTRY BINDING: bind each registry row's FALCON PUBLIC KEY to the VALIDATOR ADDRESS it
- * sits next to.
+ * AERE D-146: bind each registry row's FALCON PUBLIC KEY to the VALIDATOR ADDRESS it sits next to.
  *
  * <h2>The defect, measured on the real code path on 2026-08-06</h2>
  *
  * <p>{@link PqRegistryHash} makes the registry a chain-committed object: two nodes cannot hold
  * different files without one of them refusing to start. It says so itself, in its own class
  * javadoc: "It says nothing about whether any validator actually holds the private key matching its
- * registered public key." That sentence is the whole of the defect this class closes.
+ * registered public key." That sentence is the whole of D-146.
  *
  * <p>Concretely, the registry is a table from index i to the pair (ECDSA validator address,
  * Falcon public key). Seal verification uses the KEY at index i; signer eligibility is checked
@@ -76,7 +75,7 @@ import org.slf4j.LoggerFactory;
  *       truncated key and that somebody holds the matching secret. It does NOT close T3, T4 or T6:
  *       at the key ceremony the registry writer holds every Falcon secret, so it can sign a
  *       possession proof for key 0 sitting under validator 1's address. Anyone who claims a Falcon
- *       proof-of-possession repairs this binding defect is wrong, and the probe measures it.
+ *       proof-of-possession repairs D-146 is wrong, and the probe measures it.
  *   <li>CLAIM, an ECDSA signature by the row's own VALIDATOR key. This is the half that cuts. The
  *       registry writer cannot forge it without validator i's consensus key, so a key cannot be
  *       moved under another validator's address, indices cannot be swapped, and a key cannot appear
@@ -145,7 +144,7 @@ import org.slf4j.LoggerFactory;
  * <h2>What this does NOT defend against, stated plainly</h2>
  *
  * <ul>
- *   <li>NOT the holder of the vault. All seven validator ECDSA keys live in one place; whoever has
+ *   <li>NOT the holder of the vault. Every validator ECDSA key lives in one place; whoever has
  *       them signs a perfectly valid claim for any Falcon key they like. This moves the attack from
  *       "whoever can edit a file" to "whoever holds the consensus keys". The answer to "how many
  *       independent people must agree to stop this chain" is unchanged, and is one.
@@ -300,7 +299,7 @@ public final class PqRegistryBinding {
       verifier.init(false, pub);
       return verifier.verifySignature(digest.toArray(), signature);
     } catch (final RuntimeException e) {
-      LOG.debug("AERE PQC REGISTRY-BINDING: Falcon possession verify threw: {}", e.toString());
+      LOG.debug("AERE PQC D-146: Falcon possession verify threw: {}", e.toString());
       return false;
     }
   }
@@ -321,7 +320,7 @@ public final class PqRegistryBinding {
           SignatureAlgorithmFactory.getInstance().decodeSignature(Bytes.wrap(signature));
       return Util.signatureToAddress(s, Hash.wrap(digest));
     } catch (final RuntimeException e) {
-      LOG.debug("AERE PQC REGISTRY-BINDING: claim recovery threw: {}", e.toString());
+      LOG.debug("AERE PQC D-146: claim recovery threw: {}", e.toString());
       return null;
     }
   }
@@ -351,7 +350,7 @@ public final class PqRegistryBinding {
     if (!registry.addressBound()) {
       throw new PqRegistryHash.RegistryConfigException(
           "AERE-PQC-REG-BIND-06",
-          "AERE PQC REGISTRY-BINDING: registry '"
+          "AERE PQC D-146: registry '"
               + source
               + "' carries binding proofs but is NOT address-bound. A proof binds a Falcon key to a "
               + "validator ADDRESS; with no addresses there is nothing to bind to. Refusing "
@@ -371,7 +370,7 @@ public final class PqRegistryBinding {
       if (pop == null || pop.length == 0) {
         throw new PqRegistryHash.RegistryConfigException(
             "AERE-PQC-REG-BIND-01",
-            "AERE PQC REGISTRY-BINDING: registry '"
+            "AERE PQC D-146: registry '"
                 + source
                 + "' index "
                 + e.index()
@@ -382,7 +381,7 @@ public final class PqRegistryBinding {
       if (claim == null || claim.length == 0) {
         throw new PqRegistryHash.RegistryConfigException(
             "AERE-PQC-REG-BIND-02",
-            "AERE PQC REGISTRY-BINDING: registry '"
+            "AERE PQC D-146: registry '"
                 + source
                 + "' index "
                 + e.index()
@@ -395,7 +394,7 @@ public final class PqRegistryBinding {
       if (!verifyPossession(pk, popDigest, pop)) {
         throw new PqRegistryHash.RegistryConfigException(
             "AERE-PQC-REG-BIND-03",
-            "AERE PQC REGISTRY-BINDING: registry '"
+            "AERE PQC D-146: registry '"
                 + source
                 + "' index "
                 + e.index()
@@ -417,7 +416,7 @@ public final class PqRegistryBinding {
       if (recovered == null) {
         throw new PqRegistryHash.RegistryConfigException(
             "AERE-PQC-REG-BIND-05",
-            "AERE PQC REGISTRY-BINDING: registry '"
+            "AERE PQC D-146: registry '"
                 + source
                 + "' index "
                 + e.index()
@@ -431,7 +430,7 @@ public final class PqRegistryBinding {
       if (!recovered.equals(bound)) {
         throw new PqRegistryHash.RegistryConfigException(
             "AERE-PQC-REG-BIND-04",
-            "AERE PQC REGISTRY-BINDING: registry '"
+            "AERE PQC D-146: registry '"
                 + source
                 + "' index "
                 + e.index()
@@ -439,7 +438,7 @@ public final class PqRegistryBinding {
                 + bound
                 + " but its claim was signed by "
                 + recovered
-                + ". THIS IS THE DEFECT THIS CHECK EXISTS FOR: the Falcon key on this row was filed "
+                + ". THIS IS THE DEFECT D-146 EXISTS FOR: the Falcon key on this row was filed "
                 + "under an address whose owner did not sign for it, so every seal made with that "
                 + "key would be credited to the wrong validator - and if the same key sits at two "
                 + "indices, a single key holder alone satisfies the quorum threshold. Refusing "
@@ -450,8 +449,8 @@ public final class PqRegistryBinding {
       }
     }
     LOG.info(
-        "AERE PQC REGISTRY-BINDING: registry '{}' - all {} rows carry a verified Falcon possession "
-            + "proof and a verified validator claim (chainId={}, bindHeight={}).",
+        "AERE PQC D-146: registry '{}' - all {} rows carry a verified Falcon possession proof and a "
+            + "verified validator claim (chainId={}, bindHeight={}).",
         source,
         count,
         chainId,

@@ -38,7 +38,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * SCHEDULE BOUNDARY (2026-08-15): the PARENT-HEIGHT question at the first anchor.
+ * D-228 (2026-08-15): the PARENT-HEIGHT question at the first anchor.
  *
  * <p>WHAT WAS MEASURED, on a public node synced from genesis on the live chain. {@code
  * PqAnchorSealsRule} judges the certificate carried by the block at the first anchor height H by
@@ -111,7 +111,7 @@ public class PqParentHeightAlignmentTest {
     genesisPath = tmp.resolve("genesis-d228.json");
     Files.writeString(genesisPath, manifest.toString());
     // DELIBERATELY NOT setting aere.falcon.genesis: the head registry stays EMPTY, which is the
-    // public-node shape the defect was measured on.
+    // public-node shape D-228 was measured on.
 
     // A genuine Falcon-512 signature by index 0 over MESSAGE.
     final FalconSigner signer = new FalconSigner();
@@ -168,7 +168,7 @@ public class PqParentHeightAlignmentTest {
     final FalconSealSupport pqc = FalconSealSupport.instance();
     assertThat(pqc.addressForIndexAtHistoric(H - 1L, 0))
         .describedAs(
-            "SCHEDULE BOUNDARY: PqAnchorSealsRule asks at the PARENT height H-1 about the certificate carried "
+            "D-228: PqAnchorSealsRule asks at the PARENT height H-1 about the certificate carried "
                 + "by the block at H. The registry governing that certificate is the one bound at "
                 + "H, and it is VERIFIED; refusing here parks a syncing node at H-1 forever")
         .isEqualTo(validators.get(0));

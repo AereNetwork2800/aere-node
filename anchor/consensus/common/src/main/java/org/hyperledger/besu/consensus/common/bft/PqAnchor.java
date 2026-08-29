@@ -1,5 +1,5 @@
 /*
- * Copyright contributors to Besu / Aere Network.
+ * Copyright contributors to Besu / AERE Network.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -97,6 +97,21 @@ public final class PqAnchor {
   /** The commit domain label as raw bytes. */
   public static final Bytes COMMIT_DOMAIN_BYTES =
       Bytes.wrap(COMMIT_DOMAIN.getBytes(StandardCharsets.US_ASCII));
+
+  /**
+   * The PREPARE domain label. AERE PQ (2026-08-28).
+   *
+   * <p>SEPARATE FROM COMMIT, and the separation is a security requirement, not a matter of style.
+   * If a PREPARE seal signed the same bytes as a commit seal, an adversary could take the PREPARE
+   * dat CINSTIT de un validator si sa il lipeasca pe un COMMIT falsificat: semnatura ar verifica,
+   * si chiar regula pusa sa apere commitul ar fi ocolita. Un singur sir schimbat in preimagine face
+   * cele doua semnaturi netransferabile.
+   */
+  public static final String PREPARE_DOMAIN = "AERE-PQ-PREPARE-1";
+
+  /** The prepare domain label as raw bytes. */
+  public static final Bytes PREPARE_DOMAIN_BYTES =
+      Bytes.wrap(PREPARE_DOMAIN.getBytes(StandardCharsets.US_ASCII));
 
   /** Orders Falcon seals by their registry index, ascending. */
   public static final Comparator<FalconSeal> BY_INDEX =
@@ -212,6 +227,48 @@ public final class PqAnchor {
     out.writeLongScalar(chainId);
     out.writeLongScalar(blockNumber);
     out.writeBytes(blockHash);
+    out.endList();
+    return Hash.keccak256(out.encoded());
+  }
+
+  /**
+   * The message a PREPARE seal signs: M = keccak256(RLP[PREPARE_DOMAIN, chainId, blockNumber,
+   * round, digest]).
+   *
+   * <p>RUNDA E IN PREIMAGINE, spre deosebire de commit, si asta e al doilea lucru care nu se sare:
+   * doua PREPARE-uri ale aceluiasi bloc in runde diferite sunt doua afirmatii diferite, iar un
+   * a seal given in one round must not be movable into another. Without the round, a seal from
+   * PREPARE dintr-o runda esuata ar putea fi refolosit ca sa justifice o alta.
+   *
+   * @param chainId the chain id
+   * @param blockNumber the height being prepared
+   * @param round the round number of the prepare
+   * @param digest the block digest the prepare speaks about
+   * @return the 32-byte message to sign
+   */
+  public static Bytes32 prepareMessage(
+      final long chainId, final long blockNumber, final int round, final Bytes digest) {
+    if (blockNumber < 0) {
+      throw new IllegalArgumentException(
+          "AERE PQ PREPARE: blockNumber must not be negative (got " + blockNumber + ")");
+    }
+    if (round < 0) {
+      throw new IllegalArgumentException(
+          "AERE PQ PREPARE: round must not be negative (got " + round + ")");
+    }
+    if (digest == null || digest.size() != 32) {
+      throw new IllegalArgumentException(
+          "AERE PQ PREPARE: digest must be 32 bytes (got "
+              + (digest == null ? "null" : digest.size() + " bytes")
+              + ")");
+    }
+    final BytesValueRLPOutput out = new BytesValueRLPOutput();
+    out.startList();
+    out.writeBytes(PREPARE_DOMAIN_BYTES);
+    out.writeLongScalar(chainId);
+    out.writeLongScalar(blockNumber);
+    out.writeLongScalar(round);
+    out.writeBytes(digest);
     out.endList();
     return Hash.keccak256(out.encoded());
   }

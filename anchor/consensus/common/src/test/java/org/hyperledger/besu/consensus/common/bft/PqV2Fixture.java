@@ -37,13 +37,13 @@ import org.bouncycastle.pqc.crypto.falcon.FalconPublicKeyParameters;
 import org.bouncycastle.pqc.crypto.falcon.FalconSigner;
 
 /**
- * AERE REGISTRY BINDING (2026-08-06). The shared probe fleet every arming fixture is now built
- * from, and the reason it had to exist.
+ * AERE D-146 (2026-08-06). The shared probe fleet every arming fixture is now built from, and the
+ * reason it had to exist.
  *
  * <p>WHAT IT REPLACED, and why the replacement is not cosmetic. Until 2026-08-06 seven separate
  * fixtures built their registries around addresses spelled {@code String.format("0x%040x", 0xA00 +
  * i)}. Those addresses are arithmetic, not keys: no secp256k1 private key produces them, so no
- * validator can ever sign a binding claim for one. The moment {@code AERE-PQC-REG-ARM-02} was wired
+ * validator can ever sign a D-146 claim for one. The moment {@code AERE-PQC-REG-ARM-02} was wired
  * into {@code FalconSealSupport}, all seven fixtures described a fleet that CANNOT EXIST - armed,
  * and provably unable to produce the registry the arming path now requires. Measured on 2026-08-06:
  * 35 tests across 7 classes, every failure carrying AERE-PQC-REG-ARM-02.
@@ -215,9 +215,8 @@ public final class PqV2Fixture {
 
   /**
    * The bytes the genesis anchor slot commits to for row {@code i}: {@code address || publicKey},
-   * which is what {@code hashV0Legacy} accumulates. Unchanged by the v2 binding work - the proofs
-   * are outside the legacy pre-image - and kept here so a fixture cannot drift from the row it just
-   * wrote.
+   * which is what {@code hashV0Legacy} accumulates. Unchanged by D-146 - the proofs are outside the
+   * legacy pre-image - and kept here so a fixture cannot drift from the row it just wrote.
    *
    * @param i the row index
    * @return the anchored pre-image bytes for that row

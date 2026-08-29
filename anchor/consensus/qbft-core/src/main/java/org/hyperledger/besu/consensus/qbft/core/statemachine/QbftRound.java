@@ -282,14 +282,50 @@ public class QbftRound {
   private void sendPrepare(final QbftBlock block) {
     LOG.debug("Sending prepare message. round={}", roundState.getRoundIdentifier());
     try {
+      // AERE PQ PREPARE (2026-08-28), step 2: the seal is computed EXACTLY ONCE here and is
+      // trece si exemplarului local si celui de pe fir. Semnaturile Falcon sunt randomizate, deci
+      // doua semnari ale aceluiasi mesaj dau doi octeti diferiti; daca fiecare exemplar si-ar semna
+      // its own, the same validator would produce two valid and DIFFERENT PREPAREs for the same
+      // round. The gate is closed on every node today, so this is empty until a decision.
+      final Optional<FalconSeal> falconSeal = prepareSealFor(block);
+      // WITH THE GATE CLOSED the OLD path is taken, call for call. This is not style: the upstream
+      // tests assert exactly the two-argument call, and more importantly a node that emits nothing new
+      // trebuie sa se comporte identic cu unul de dinaintea acestei schimbari - nu doar sa scrie
+      // aceiasi octeti, ci sa treaca prin aceleasi apeluri. Asa, binarul poate sta pe flota fara
+      // so that nothing changes until a decision is made. Same pattern as commit.
       final Prepare localPrepareMessage =
-          messageFactory.createPrepare(getRoundIdentifier(), block.getHash());
+          falconSeal.isPresent()
+              ? messageFactory.createPrepare(getRoundIdentifier(), block.getHash(), falconSeal)
+              : messageFactory.createPrepare(getRoundIdentifier(), block.getHash());
       peerIsPrepared(localPrepareMessage);
-      transmitter.multicastPrepare(
-          localPrepareMessage.getRoundIdentifier(), localPrepareMessage.getDigest());
+      if (falconSeal.isPresent()) {
+        transmitter.multicastPrepare(
+            localPrepareMessage.getRoundIdentifier(), localPrepareMessage.getDigest(), falconSeal);
+      } else {
+        transmitter.multicastPrepare(
+            localPrepareMessage.getRoundIdentifier(), localPrepareMessage.getDigest());
+      }
     } catch (final SecurityModuleException e) {
       LOG.warn("Failed to create a signed Prepare; {}", e.getMessage());
     }
+  }
+
+  /**
+   * Sigiliul post-cuantic al acestui nod pentru PREPARE-ul blocului dat, sau gol.
+   *
+   * <p>Mesajul semnat are DOMENIUL LUI si contine RUNDA - vezi PqAnchor.prepareMessage si
+   * proiectarea din 2026-08-28. Cu domeniul commitului, un sigiliu de PREPARE dat cinstit ar putea
+   * fi lipit pe un COMMIT falsificat.
+   */
+  private Optional<FalconSeal> prepareSealFor(final QbftBlock block) {
+    final long blockNumber = block.getHeader().getNumber();
+    final Bytes32 message =
+        PqAnchor.prepareMessage(
+            PqAnchorProducer.config().chainId(),
+            blockNumber,
+            getRoundIdentifier().getRoundNumber(),
+            block.getHash().getBytes());
+    return FalconSealSupport.instance().signPrepare(blockNumber, message);
   }
 
   /**
@@ -347,11 +383,17 @@ public class QbftRound {
         return true;
       }
       final Optional<FalconSeal> falconSeal = falconSealFor(block, commitHash);
+      // AERE HYBRID: the other schemes' extras, over the SAME message; empty on any node today.
+      final java.util.List<org.hyperledger.besu.consensus.common.bft.SchemeSeal> extraSeals =
+          falconSeal.isPresent() ? extraSealsFor(block, commitHash) : java.util.List.of();
 
       // There are times handling a proposed block is enough to enter prepared.
       if (wasPrepared != roundState.isPrepared()) {
         LOG.debug("Sending commit message. round={}", roundState.getRoundIdentifier());
-        if (falconSeal.isPresent()) {
+        if (!extraSeals.isEmpty()) {
+          transmitter.multicastCommit(
+              getRoundIdentifier(), block.getHash(), commitSeal, falconSeal, extraSeals);
+        } else if (falconSeal.isPresent()) {
           transmitter.multicastCommit(getRoundIdentifier(), block.getHash(), commitSeal, falconSeal);
         } else {
           transmitter.multicastCommit(getRoundIdentifier(), block.getHash(), commitSeal);
@@ -368,7 +410,8 @@ public class QbftRound {
                     roundState.getRoundIdentifier(),
                     msg.getBlock().getHash(),
                     commitSeal,
-                    falconSeal)
+                    falconSeal,
+                    extraSeals)
                 : messageFactory.createCommit(
                     roundState.getRoundIdentifier(), msg.getBlock().getHash(), commitSeal);
         roundState.addCommitMessage(localCommitMessage);
@@ -398,7 +441,13 @@ public class QbftRound {
         final Hash commitHash = commitHashFor(block);
         final SECPSignature commitSeal = nodeKey.sign(Bytes32.wrap(commitHash.getBytes()));
         final Optional<FalconSeal> falconSeal = falconSealFor(block, commitHash);
-        if (falconSeal.isPresent()) {
+        // AERE HIBRID: aceleasi extrase si pe drumul tarziu, ca cele doua locuri sa nu divearga.
+        final java.util.List<org.hyperledger.besu.consensus.common.bft.SchemeSeal> extraSeals =
+            falconSeal.isPresent() ? extraSealsFor(block, commitHash) : java.util.List.of();
+        if (!extraSeals.isEmpty()) {
+          transmitter.multicastCommit(
+              getRoundIdentifier(), block.getHash(), commitSeal, falconSeal, extraSeals);
+        } else if (falconSeal.isPresent()) {
           transmitter.multicastCommit(getRoundIdentifier(), block.getHash(), commitSeal, falconSeal);
         } else {
           transmitter.multicastCommit(getRoundIdentifier(), block.getHash(), commitSeal);
@@ -433,8 +482,14 @@ public class QbftRound {
   private void importBlockToChain() {
 
     // AERE hybrid PQC: pass the gossiped Falcon seals collected from commit messages so the block
-    // assembler can embed a >= 2f+1 Falcon quorum certificate. When no Falcon seals were gossiped
-    // (Falcon disabled), fall back to the unchanged ECDSA-only sealing path.
+    // assembler can embed the post-quantum certificate. When no Falcon seals were gossiped (Falcon
+    // disabled), fall back to the unchanged ECDSA-only sealing path.
+    //
+    // WHAT GETS EMBEDDED, corrected 2026-08-19 (finding D-235): NOT a per-block 2f+1 quorum. The
+    // assembler writes a certificate only at an anchor height, over the PARENT, and it needs at
+    // least K valid seals, K being the configured schedule (6 of 9 on chain 2800 today). Between
+    // anchor heights nothing is written. The older wording here said "a >= 2f+1 Falcon quorum
+    // certificate" and described the legacy per-block rule, which is retired at the anchor block.
     final Collection<FalconSeal> falconSeals = roundState.getFalconSeals();
     final QbftBlock blockToImport =
         falconSeals.isEmpty()
@@ -509,6 +564,31 @@ public class QbftRound {
     return pqOnchainHash;
   }
 
+  /**
+   * AERE HIBRID (2026-08-25): the non-Falcon seals of this node's hybrid certificate, over the
+   * SAME message the Falcon seal signs (the two are one certificate; two messages would be two
+   * certificates and the verifier could not bind them). Empty on every node that is not
+   * hybrid-configured, and below the emission gate: {@link HybridSealProducer} never throws and
+   * never emits half a certificate.
+   */
+  private java.util.List<org.hyperledger.besu.consensus.common.bft.SchemeSeal> extraSealsFor(
+      final QbftBlock block, final Hash commitHash) {
+    return org.hyperledger.besu.consensus.common.bft.HybridSealSupport.instance()
+        .producer()
+        .sealsFor(block.getHeader().getNumber(), pqSealMessageFor(block, commitHash));
+  }
+
+  /** The exact bytes a PQ seal over this block signs; shared by Falcon and the hybrid extras,
+   * so the two halves of a hybrid certificate can never drift onto different messages. */
+  private Bytes32 pqSealMessageFor(final QbftBlock block, final Hash commitHash) {
+    final long blockNumber = block.getHeader().getNumber();
+    if (PqAnchorProducer.sealMessageIsAnchorForm(blockNumber)) {
+      return PqAnchor.commitMessage(
+          PqAnchorProducer.config().chainId(), blockNumber, pqOnchainHashOf(block).getBytes());
+    }
+    return Bytes32.wrap(commitHash.getBytes());
+  }
+
   private Optional<FalconSeal> falconSealFor(final QbftBlock block, final Hash commitHash) {
     // FalconSealSupport.sign never throws (any fault is swallowed and logged), and returns empty
     // when this node holds no Falcon signing key, so the ECDSA commit path is never affected.
@@ -527,16 +607,10 @@ public class QbftRound {
     // not rebuild it. Every node flips at the same height, since the height is a pure function of
     // the same configured H; a node configured with a different H emits seals nobody can use, and
     // the producer drops them on verification rather than carrying them into a header.
+    // AERE HIBRID (2026-08-25): mesajul se calculeaza acum intr-UN singur loc, pqSealMessageFor,
+    // impartit cu extrasele hibride; doua copii ale acestei logici ar fi divergat intr-o zi.
     final long blockNumber = block.getHeader().getNumber();
-    final Bytes32 message;
-    if (PqAnchorProducer.sealMessageIsAnchorForm(blockNumber)) {
-      message =
-          PqAnchor.commitMessage(
-              PqAnchorProducer.config().chainId(), blockNumber, pqOnchainHashOf(block).getBytes());
-    } else {
-      message = Bytes32.wrap(commitHash.getBytes());
-    }
-    return FalconSealSupport.instance().sign(blockNumber, message);
+    return FalconSealSupport.instance().sign(blockNumber, pqSealMessageFor(block, commitHash));
   }
 
   private QbftBlock createCommitBlock(final QbftBlock block) {

@@ -1,5 +1,5 @@
 /*
- * Copyright contributors to Besu / Aere Network.
+ * Copyright contributors to Besu / AERE Network.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -51,13 +51,13 @@ import org.mockito.quality.Strictness;
 /**
  * THE COMPATIBILITY PROPERTY, which is the one that decides whether any of this can be shipped.
  *
- * <p>The three anchor patches plus the registry-binding arming gate are meant to travel onto the
- * seven live boxes BEFORE the activation height, so that the fleet is already running the binary
- * when the height arrives and activation is a restart-free event. That plan is only sound if a node
- * holding this binary and NO {@code aere.pq.*} configuration is indistinguishable from one holding
- * the binary it replaces: it must start, it must produce blocks, and it must not say a word about
- * an anchor that is not armed. If that property is lost, the whole package is unusable regardless
- * of how correct the anchor logic is, because it could not be staged.
+ * <p>The three anchor patches plus the D-146 arming gate are meant to travel onto the seven live
+ * boxes BEFORE the activation height, so that the fleet is already running the binary when the
+ * height arrives and activation is a restart-free event. That plan is only sound if a node holding
+ * this binary and NO {@code aere.pq.*} configuration is indistinguishable from one holding the
+ * binary it replaces: it must start, it must produce blocks, and it must not say a word about an
+ * anchor that is not armed. If that property is lost, the whole package is unusable regardless of
+ * how correct the anchor logic is, because it could not be staged.
  *
  * <p>WHY THE SILENCE IS MEASURED AND NOT ASSUMED. "It returns early, so it cannot log" is a reading
  * of the code, not a measurement, and the integrated tree has four patches whose log sites nobody

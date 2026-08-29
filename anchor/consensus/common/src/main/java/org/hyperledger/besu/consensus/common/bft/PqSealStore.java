@@ -1,5 +1,5 @@
 /*
- * Copyright contributors to Besu / Aere Network.
+ * Copyright contributors to Besu / AERE Network.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -53,10 +53,10 @@ import org.slf4j.LoggerFactory;
  * and nobody could propose. Seals come from Commits, Commits come from proposals, proposals need
  * seals - the same circle, one level down.
  *
- * <p><b>WHY THIS IS NOT THE UNBOUND-REGISTRY DEFECT IN ANOTHER COAT, and the distinction is the
- * whole safety argument.</b> That one was a REGISTRY read from a local file and BELIEVED: the
- * public keys that decide who is a legitimate signer came out of a file a node could be pointed at
- * wrongly, so the file was authority. Nothing here is believed. A Falcon seal is SELF-AUTHENTICATING: {@link
+ * <p><b>WHY THIS IS NOT DEFECT A8 IN ANOTHER COAT, and the distinction is the whole safety
+ * argument.</b> A8 was a REGISTRY read from a local file and BELIEVED: the public keys that decide
+ * who is a legitimate signer came out of a file a node could be pointed at wrongly, so the file was
+ * authority. Nothing here is believed. A Falcon seal is SELF-AUTHENTICATING: {@link
  * #readVerified(Path, long, long, Hash, PqSignerRegistry)} re-verifies EVERY seal it reads against
  * the anchored registry, over the message M rebuilt from the chain-head header this process just
  * loaded, exactly as the producer does at selection time. A forged, edited or replayed file cannot
@@ -320,11 +320,11 @@ public final class PqSealStore {
       if (seal.getValidatorIndex() < 0
           || seal.getSignature() == null
           || !seen.add(seal.getValidatorIndex())
-          // HEIGHT-RESOLVED LOOKUP (2026-08-06). These seals are over block `blockNumber`, which the
+          // D2 (2026-08-06): height-resolved. These seals are over block `blockNumber`, which the
           // caller has already matched against the stored header, so the height is known exactly.
           // On a restart at the head this resolves to the same registry it always did; the point is
           // that it can no longer resolve to a DIFFERENT one without saying so.
-          // OWN-HEAD DOOR (b-v2): the caller has already refused this file unless the
+          // D2 (b-v2): the OWN-HEAD door. The caller has already refused this file unless the
           // stored block number and hash equal this node's head, so the subject is this node's
           // own head by construction.
           || registry.addressForIndexAtOwnHead(blockNumber, seal.getValidatorIndex()) == null) {
@@ -359,8 +359,7 @@ public final class PqSealStore {
    * makes when it decides which heard seals may enter a certificate. Nothing about a seal is trusted
    * because it was on disk.
    *
-   * <p>HEIGHT-RESOLVED LOOKUP (2026-08-06): it now carries the HEIGHT the seals belong to. The
-   * adversarial review of
+   * <p>D2 (2026-08-06): it now carries the HEIGHT the seals belong to. The adversarial review of
    * 2026-08-02 measured that every registry question in this stack was height-less, so a restart
    * after a key rotation re-checked seals over an old block against today's keys and dropped them
    * all as forged. Here the height is not in doubt: the caller has already refused the file unless

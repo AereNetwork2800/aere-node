@@ -3,10 +3,8 @@
  *
  * WHY THIS EXISTS, and the cost that demanded it. On 8 August Falcon seal attachment was switched
  * on across all seven validators of chain 2800. The header went from 525 to 3844 bytes, that is
- * FIVE seals on EVERY block: more than seven times the previous header, every ~523 ms. On a chain
- * with no transactions the headers are close to everything that gets written to disk, so that
- * multiplier is exactly the multiplier of database growth, and it exceeds any reasonable
- * provisioning.
+ * FIVE seals on EVERY block. At ~60.3 million blocks per year that is ~200 GB per year per node,
+ * measured, and the tightest host had 12 GB free. That is 23 days.
  *
  * AND NOW THE PART THAT IS THE ACTUAL FINDING. The anchor producer already had both an interval and
  * a cap, built and proven on 7 August. But the assembler that runs when the anchor is NOT armed had
@@ -27,7 +25,7 @@
  * and it is a dial, not an accident. Algorand ships the same shape at 1 in 256 or rarer.
  *
  * Same property as in `PqAnchorIntervalTest`, a different code path. Two paths need two proofs:
- * precisely because we had a proof on one of them only, we paid the full cost on the other.
+ * precisely because we had a proof on one of them only, we paid 200 GB per year on the other.
  */
 package org.hyperledger.besu.consensus.common.bft;
 
@@ -95,23 +93,23 @@ class FalconAttachIntervalTest {
   // ---------------------------------------------------------------------------------------------
   @Test
   void anIntervalOfOneHundredCarriesExactlyOneHeightInOneHundred() {
-    int cu = 0;
+    int with = 0;
     for (long n = ATTACH; n < ATTACH + 10_000; n++) {
       if (FalconSealSupport.isAttachHeight(n, ATTACH, OptionalInt.of(100))) {
-        cu++;
+        with++;
         assertThat((n - ATTACH) % 100).as("height %d is not a multiple", n).isZero();
       }
     }
-    assertThat(cu).isEqualTo(100);
+    assertThat(with).isEqualTo(100);
 
     // and the same span of heights WITH NO interval, so the difference we are buying is visible
-    int fara = 0;
+    int without = 0;
     for (long n = ATTACH; n < ATTACH + 10_000; n++) {
       if (FalconSealSupport.isAttachHeight(n, ATTACH, OptionalInt.empty())) {
-        fara++;
+        without++;
       }
     }
-    assertThat(fara).isEqualTo(10_000);
+    assertThat(without).isEqualTo(10_000);
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -207,23 +205,21 @@ class FalconAttachIntervalTest {
   @Test
   void theMeasuredCostOfEachSettingIsWhatWeToldTheFounder() {
     final long blocuriPeAn = 60_300_000L;
-    final long octetiPeSigiliu = 662L;
+    final long bytesPerSeal = 662L;
 
-    assertThat(gbPeAn(5, 1, octetiPeSigiliu, blocuriPeAn)).isBetween(180L, 210L); // today
-    assertThat(gbPeAn(3, 1, octetiPeSigiliu, blocuriPeAn)).isBetween(105L, 125L); // cap only
-    assertThat(gbPeAn(3, 32, octetiPeSigiliu, blocuriPeAn)).isBetween(3L, 5L); // cap + 32
-    assertThat(gbPeAn(3, 100, octetiPeSigiliu, blocuriPeAn)).isBetween(1L, 2L); // cap + 100
+    assertThat(gbPeAn(5, 1, bytesPerSeal, blocuriPeAn)).isBetween(180L, 210L); // today
+    assertThat(gbPeAn(3, 1, bytesPerSeal, blocuriPeAn)).isBetween(105L, 125L); // cap only
+    assertThat(gbPeAn(3, 32, bytesPerSeal, blocuriPeAn)).isBetween(3L, 5L); // cap + 32
+    assertThat(gbPeAn(3, 100, bytesPerSeal, blocuriPeAn)).isBetween(1L, 2L); // cap + 100
 
-    // and the boundary that matters for any provisioning decision: starting from a fixed space
-    // budget, how many days each setting lasts. The budget below is a parameter of the proof, kept
-    // deliberately small so that the order of magnitude between the settings is visible.
-    assertThat(zile(12L, gbPeAn(5, 1, octetiPeSigiliu, blocuriPeAn))).isLessThan(30L);
-    assertThat(zile(12L, gbPeAn(3, 32, octetiPeSigiliu, blocuriPeAn))).isGreaterThan(700L);
+    // and the boundary that matters for the disk decision: at 12 GB free, how many days are left
+    assertThat(zile(12L, gbPeAn(5, 1, bytesPerSeal, blocuriPeAn))).isLessThan(30L);
+    assertThat(zile(12L, gbPeAn(3, 32, bytesPerSeal, blocuriPeAn))).isGreaterThan(700L);
   }
 
   private static long gbPeAn(
-      final int sigilii, final int interval, final long octetiPeSigiliu, final long blocuriPeAn) {
-    return (long) sigilii * octetiPeSigiliu * blocuriPeAn / interval / (1024L * 1024L * 1024L);
+      final int seals, final int interval, final long bytesPerSeal, final long blocuriPeAn) {
+    return (long) seals * bytesPerSeal * blocuriPeAn / interval / (1024L * 1024L * 1024L);
   }
 
   private static long zile(final long gbLiberi, final long gbPeAn) {

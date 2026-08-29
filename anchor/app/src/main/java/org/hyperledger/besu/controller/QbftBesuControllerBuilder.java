@@ -264,7 +264,8 @@ public class QbftBesuControllerBuilder extends BesuControllerBuilder {
     //   eligible Falcon seal(s) ... threshold is 3", over "Attachment stays OFF (fail-safe)".
     //   With K=0 the chain heals itself. With K>0 it NEVER heals.
     //
-    // A simultaneous restart of the seven is not an exotic scenario: it is a power cut, a scheduled
+    // A simultaneous restart of the whole fleet is not an exotic scenario: it is a power cut, a
+    // scheduled
     // kernel update, or any procedure that starts the fleet all at once.
     //
     // The repair invents nothing and weakens no check: it does here, once, exactly what the import
@@ -310,7 +311,7 @@ public class QbftBesuControllerBuilder extends BesuControllerBuilder {
       }
     }
 
-    // AERE REGISTRY-BINDING (2026-08-01): bind the Falcon registry to consensus.
+    // AERE A8 (2026-08-01): bind the Falcon registry to consensus.
     //
     // Deliberately placed immediately after the attachment guard and before BftExecutors, for the
     // same reason: a chain head exists here, and the network and the QBFT state machine have not
@@ -321,13 +322,13 @@ public class QbftBesuControllerBuilder extends BesuControllerBuilder {
     // The two guards answer different questions - "is the activation height sane relative to this
     // chain" and "is this the registry this chain requires" - and both have to be true.
     //
-    // AERE REGISTRY-BINDING (2026-08-02): the SCHEDULE comes from the genesis configuration BESU
-    // BOOTED WITH, not from a genesis file re-opened by path from a system property. Re-reading a
-    // file would have reproduced the defect one level up: the enforced binding would again depend
-    // on a local file a node can be pointed at wrongly, and a node reading a stale copy would
-    // enforce a stale schedule, or none, in silence. Read from GenesisConfigOptions there is no
-    // second file: the value enforced comes out of the same object that produced this node's
-    // genesis hash, so a node that disagrees about the schedule already disagrees about the chain.
+    // AERE A8 (2026-08-02): the SCHEDULE comes from the genesis configuration BESU BOOTED WITH, not
+    // from a genesis file re-opened by path from a system property. Re-reading a file would have
+    // reproduced the defect one level up: the enforced binding would again depend on a local file a
+    // node can be pointed at wrongly, and a node reading a stale copy would enforce a stale
+    // schedule, or none, in silence. Read from GenesisConfigOptions there is no second file: the
+    // value enforced comes out of the same object that produced this node's genesis hash, so a node
+    // that disagrees about the schedule already disagrees about the chain.
     //
     // MEASURED, and it is the input that decides the hash: the live chain 2800 genesis carries
     // config.chainId = 2800, so getChainId() is PRESENT and the 0L fallback below is not the value
@@ -378,13 +379,12 @@ public class QbftBesuControllerBuilder extends BesuControllerBuilder {
     // with zero seals, nobody reached K, nobody could propose, and so nobody sent another Commit.
     // The same circular deadlock, one level down.
     //
-    // WHY THIS IS NOT A REGISTRY-TRUSTED-FROM-A-FILE IN NEW CLOTHES, and this is the whole security
-    // argument: the seal is SELF-VERIFYING. Every seal read from the file is cryptographically
-    // verified again against the anchored registry, over an M rebuilt from the head header this very
-    // process has just loaded, exactly as the producer does at selection time. A forged file cannot
-    // inject a seal without forging a Falcon-512 signature; all it can obtain is the empty cache an
-    // absent file already gives. The defect back then was a REGISTRY of keys trusted because it sat
-    // in a file.
+    // WHY THIS IS NOT A8 IN NEW CLOTHES, and this is the whole security argument: the seal is
+    // SELF-VERIFYING. Every seal read from the file is cryptographically verified again against the
+    // anchored registry, over an M rebuilt from the head header this very process has just loaded,
+    // exactly as the producer does at selection time. A forged file cannot inject a seal without
+    // forging a Falcon-512 signature; all it can obtain is the empty cache an absent file already
+    // gives. A8 was a REGISTRY of keys trusted because it sat in a file.
     //
     // Deliberately here: the registry is already armed by the block above (otherwise no seal could
     // resolve and the restore would have gone quiet for nothing), the chain head exists, and the
@@ -684,8 +684,8 @@ public class QbftBesuControllerBuilder extends BesuControllerBuilder {
   }
 
   /**
-   * AERE REGISTRY-BINDING: read a genesis {@code config.*} value that Besu itself does not model,
-   * out of the genesis configuration THIS NODE BOOTED WITH.
+   * AERE A8: read a genesis {@code config.*} value that Besu itself does not model, out of the
+   * genesis configuration THIS NODE BOOTED WITH.
    *
    * <p>Besu's {@code GenesisConfigOptions.asMap()} cannot be used for this: it is an allow-list of
    * the keys Besu knows about, so a key of ours is simply absent from it and the guard would read
@@ -705,10 +705,9 @@ public class QbftBesuControllerBuilder extends BesuControllerBuilder {
   private com.fasterxml.jackson.databind.JsonNode aereGenesisConfigNode(final String key) {
     if (!(genesisConfigOptions instanceof JsonGenesisConfigOptions)) {
       LOG.warn(
-          "AERE PQC REGISTRY-BINDING: the genesis configuration is a {}, not the JSON-backed "
-              + "implementation, so config.{} cannot be read and the Falcon registry binding is "
-              + "NOT ENFORCED on this node. A binding everybody believes is on and is not is worse "
-              + "than no binding.",
+          "AERE PQC A8: the genesis configuration is a {}, not the JSON-backed implementation, so "
+              + "config.{} cannot be read and the Falcon registry binding is NOT ENFORCED on this "
+              + "node. A binding everybody believes is on and is not is worse than no binding.",
           genesisConfigOptions.getClass().getName(),
           key);
       return null;

@@ -1,5 +1,5 @@
 /*
- * Copyright contributors to Besu / Aere Network.
+ * Copyright contributors to Besu / AERE Network.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -38,11 +38,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * THE FLEET-RESTART DEADLOCK, AND THE STATE MACHINE THE REPAIR MOVES.
+ * D-140. THE FLEET-RESTART DEADLOCK, AND THE STATE MACHINE THE REPAIR MOVES.
  *
- * <p>MEASURED FIRST, ON A NETWORK, NOT ASSUMED. A full activation rehearsal on a seven-node test
- * network found that with the anchor armed at K&gt;0 a SIMULTANEOUS restart of every validator stops
- * the chain for good. The node said it verbatim: "refusing to
+ * <p>MEASURED FIRST, ON A NETWORK, NOT ASSUMED. The full activation rehearsal on a seven-node test
+ * network (repetitie-activare-2026-08-05) found that with the anchor armed at K&gt;0 a SIMULTANEOUS
+ * restart of every validator stops the chain for good. The node said it verbatim: "refusing to
  * propose ... holds 0 valid eligible Falcon seal(s) ... threshold is 3", over "Attachment stays OFF
  * (fail-safe)".
  *
@@ -75,8 +75,8 @@ import org.junit.jupiter.api.io.TempDir;
  *       no-op rather than a second registry load.
  *   <li>{@link #aGenesisAnchoredNodeIsArmedImmediatelyAfterRestart()} - the rehearsal's own
  *       stimulus replayed against THIS tree, and it does not fail the way the network did. Read its
- *       javadoc: the rehearsal binary predates the seal-attachment repair, and the line it logged
- *       came from a condition this tree no longer contains.
+ *       javadoc: the rehearsal binary predates D-078, and the line it logged came from a condition
+ *       this tree no longer contains.
  * </ol>
  *
  * <p>NOT MEASURED here, and named so it is not read as covered: that a real Besu process reads slot
@@ -84,9 +84,15 @@ import org.junit.jupiter.api.io.TempDir;
  * rehearsal network is the instrument for it), and that seven live nodes recover from a real
  * simultaneous restart with this binary. This class measures the decision the deadlock hinges on.
  */
+// The D-140 label is our internal finding id. It names a fact about this
+// code, not anything outside it.
 public class PqFleetRestartArmingTest {
 
-  /** Fleet size: seven, the validator count this deployment runs. */
+  /**
+   * Fleet size for THIS fixture. Not a statement about any live network: the 2026-08-05 decision
+   * to stay at seven was reversed, and the set has been nine since 2026-08-12. Seven is kept here
+   * because it is the size at which the margin arithmetic this class exercises is tightest.
+   */
   private static final int N = 7;
 
   /** Height at which the anchor contract is expected to be observable. */
@@ -110,6 +116,21 @@ public class PqFleetRestartArmingTest {
 
   @BeforeEach
   public void setUp() throws Exception {
+    // DATED 2026-08-20. This class never arms the certificate anchor, but FalconSealSupport's
+    // constructor consults it (anchorArmedFrom() -> PqAnchorProducer.config(), a per-JVM cache):
+    // a neighbouring test class that leaves an ARMED anchor config cached in this JVM turns every
+    // proof-less fixture below into an AERE-PQC-REG-ARM-02 refusal. Measured on the production
+    // tree that day: this class ALONE 5/5 green, inside the full suite the same 5 red, identical
+    // sources -- the 2026-08-11 order-luck lesson verbatim ("clearing the properties does not
+    // clear the caches"). The defence belongs to the consumer: start from an unarmed anchor,
+    // cache and properties both.
+    for (final String p : System.getProperties().stringPropertyNames()) {
+      if (p.startsWith("aere.pq.")) {
+        System.clearProperty(p);
+      }
+    }
+    org.hyperledger.besu.consensus.common.bft.blockcreation.PqAnchorProducer.useConfigForTesting(
+        null);
     resetFalconSingleton();
 
     final SecureRandom rnd = SecureRandomProvider.createSecureRandom();
@@ -344,9 +365,9 @@ public class PqFleetRestartArmingTest {
    * The seven-node rehearsal ran a GENESIS-anchored registry, and the line it logged after the
    * simultaneous restart was the COVERAGE one: "no validator set has been observed yet, so registry
    * COVERAGE cannot be proven. Attachment stays OFF (fail-safe)". That condition does not exist in
-   * this tree: {@code grep} for it returns nothing, because the seal-attachment repair took the
-   * fleet-wide question out of the per-commit gate. The rehearsal binary was built before that
-   * repair landed, and still had it.
+   * this tree: {@code grep} for it returns nothing, because D-078 (2026-08-02) removed the fleet
+   * question from the per-commit gate. The rehearsal binary was built from the 2026-08-01 tree,
+   * which still had it.
    *
    * <p>So this test states what is true HERE: a genesis-anchored node, freshly constructed, with no
    * validator set observed and no block imported, IS armed. The rehearsal's measured deadlock is

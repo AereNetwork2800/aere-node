@@ -3,9 +3,9 @@
  *
  * WHY IT EXISTS. K is a FLOOR, not a cap. Measured on a live ten-node run with the threshold at 4:
  * 42 blocks carried 4 seals, 36 carried 5, 5 carried 6. The proposer writes every seal it heard and
- * that is eligible, not as many as the threshold demands. At 666 bytes a seal, that means about two
- * thirds more header written than the threshold asks for, and the surplus buys nothing: what a
- * verifier demands is THE THRESHOLD.
+ * that is eligible, not as many as the threshold demands. At 666 bytes a seal, that means 200.9 GB
+ * per node per year instead of 120.5, and the surplus buys nothing: what a verifier demands is THE
+ * THRESHOLD.
  *
  * WHAT THIS FILE GUARDS, and this is the dangerous part: a cap set BELOW the highest K in the
  * schedule makes the proposer write certificates its own fleet rejects, at every height from the

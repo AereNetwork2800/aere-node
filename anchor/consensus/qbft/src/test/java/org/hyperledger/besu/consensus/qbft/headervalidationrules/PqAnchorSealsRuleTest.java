@@ -1,5 +1,5 @@
 /*
- * Copyright contributors to Besu / Aere Network.
+ * Copyright contributors to Besu / AERE Network.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -250,18 +250,18 @@ public class PqAnchorSealsRuleTest {
   }
 
   // ---------------------------------------------------------------------------------------------
-  // KEY ROTATION AND REBINDING: an adversarial review of R2, reproduced against R2 itself.
+  // D2, the adversarial review of 2026-08-02, reproduced against R2 itself.
   //
-  // T2, the first objection: a header that passes both rules today is REJECTED the moment index 0's
-  // Falcon key is rotated. Nothing else changes - same header, same parent, same validator set.
-  // T3, the second: if the index is rebound to ANOTHER validator who is still in the current set,
-  // the rule sees nothing.
+  // The dossier's T2, in its own words: "a header that passes both rules today is REJECTED the
+  // moment index 0's Falcon key is rotated. Nothing else changes: same header, same parent, same
+  // validator set." T3: "if the index is rebound to ANOTHER validator who is still in the current
+  // set, the rule sees nothing."
   //
-  // Neither test could have been written against the earlier interface. PqSignerRegistry carried a
+  // These two tests could not have been written before 2026-08-06. PqSignerRegistry carried a
   // height-less pair plus a default that forwarded the height-aware form to it, so every test
-  // double in the tree - including the review's own probe - silently threw the height away and
-  // answered from ONE key set. A fake with one key set cannot express a rotation, so it cannot fail
-  // on one. The compiler now refuses that fake.
+  // double in the tree - including the D2 harness's own RuleProbe - silently threw the height away
+  // and answered from ONE key set. A fake with one key set cannot express a rotation, so it cannot
+  // fail on one. The compiler now refuses that fake.
   // ---------------------------------------------------------------------------------------------
 
   @Test
@@ -282,7 +282,7 @@ public class PqAnchorSealsRuleTest {
 
     assertThat(rule.validate(block, parent, context))
         .describedAs(
-            "T2: the SAME header, the SAME parent and the SAME validator set, after a key "
+            "D2/T2: the SAME header, the SAME parent and the SAME validator set, after a key "
                 + "rotation at a height ABOVE it. R2 must resolve keys at the parent's height. If "
                 + "this is false the chain is unjoinable for every node that syncs after a rotation")
         .isTrue();
@@ -343,7 +343,7 @@ public class PqAnchorSealsRuleTest {
 
     assertThat(rule.validate(block, parent, contextWith(VALIDATORS)))
         .describedAs(
-            "T3 IS STILL OPEN: R2 accepts a certificate in which index 0's key is credited to "
+            "D2/T3 IS STILL OPEN: R2 accepts a certificate in which index 0's key is credited to "
                 + "validator 5. When this assertion has to be flipped to isFalse(), T3 has been "
                 + "closed and this comment is the record of when it was not")
         .isTrue();
@@ -471,9 +471,9 @@ public class PqAnchorSealsRuleTest {
     }
 
     /**
-     * T2. From {@code from}, index {@code index} answers to a NEW key generation. Everything else -
-     * the address binding, the validator set, the parent - is untouched, which is the whole point
-     * of the T2 measurement: a header that verified yesterday must still verify today.
+     * D2/T2. From {@code from}, index {@code index} answers to a NEW key generation. Everything
+     * else - the address binding, the validator set, the parent - is untouched, which is the whole
+     * point of the T2 measurement: a header that verified yesterday must still verify today.
      */
     void rotateKeyFrom(final long from, final int index, final int generation) {
       final Map<Integer, Address> carried = new HashMap<>(epochs.floorEntry(from).getValue());
@@ -483,7 +483,7 @@ public class PqAnchorSealsRuleTest {
     }
 
     /**
-     * T3. From {@code from}, index {@code index} answers to a DIFFERENT validator address, keys
+     * D2/T3. From {@code from}, index {@code index} answers to a DIFFERENT validator address, keys
      * untouched. The seal is then credited to a validator that did not sign it.
      */
     void rebindFrom(final long from, final int index, final Address address) {
@@ -517,10 +517,10 @@ public class PqAnchorSealsRuleTest {
       return (rotatedIndex < 0 || validatorIndex == rotatedIndex) ? g : 0;
     }
 
-    // ROTATION HARDENING (a): the height-less pair is gone from PqSignerRegistry, so this double
-    // can no longer inherit a default that throws the height away. That default is why the original
-    // probe returned the same verdict on repaired and unrepaired code; a fake that cannot express a
-    // rotation cannot prove one is handled.
+    // D2 HARDENING (a), 2026-08-06: the height-less pair is gone from PqSignerRegistry, so this
+    // double can no longer inherit a default that throws the height away. That default is why the
+    // original D2 harness (RuleProbe.java:115-131) returned the same verdict on repaired and
+    // unrepaired code; a fake that cannot express a rotation cannot prove one is handled.
     @Override
     public Address addressForIndexAtOwnHead(final long blockNumber, final int validatorIndex) {
       return addressForIndexAtHistoric(blockNumber, validatorIndex);
@@ -557,13 +557,14 @@ public class PqAnchorSealsRuleTest {
   }
 
   // ---------------------------------------------------------------------------------------------
-  // ROTATION HARDENING (b-v2). WHICH DOOR R2 GOES THROUGH, measured by behaviour, not by name.
+  // D2 HARDENING (b-v2), 2026-08-06. WHICH DOOR R2 GOES THROUGH, measured by behaviour, not by
+  // name.
   //
   // The shape chosen here admits its own weakness: the compiler forces you to CHOOSE between
   // addressForIndexAtHistoric and addressForIndexAtOwnHead, but it does not force you to choose
   // CORRECTLY. Both have the same type and both are total, so a future patch that moves this call
-  // onto the OWN-HEAD door reopens the rotation defect without anything going red, because the
-  // OWN-HEAD door is precisely the one that always answers.
+  // onto the OWN-HEAD door reopens D2 without anything going red, because the OWN-HEAD door is
+  // precisely the one that always answers.
   //
   // The two assertions below are the lock. The registry they run against answers DIFFERENTLY on
   // the two doors, which no real registry does; that is exactly why it can say which door was
@@ -588,7 +589,7 @@ public class PqAnchorSealsRuleTest {
             "the HISTORY door refuses everything and the OWN-HEAD door answers everything. R2 must "
                 + "REJECT. If this is true, R2 is reading the own-head door, which means it would "
                 + "answer a header it received from the registry in force at this node's head - "
-                + "and that is the rotation defect verbatim")
+                + "and that is D2 verbatim")
         .isFalse();
 
     final PqAnchorSealsRule peUsaCap =

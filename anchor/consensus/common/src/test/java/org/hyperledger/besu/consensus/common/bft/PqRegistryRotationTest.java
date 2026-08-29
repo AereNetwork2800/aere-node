@@ -1,5 +1,5 @@
 /*
- * Copyright contributors to Besu / Aere Network.
+ * Copyright contributors to Besu / AERE Network.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -30,13 +30,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * SIGNER-REGISTRY ROTATION AND REVOCATION: the Falcon signer registry has no usable rotation and no
- * usable revocation.
+ * D-081: the Falcon signer registry has no usable rotation and no usable revocation.
  *
  * <p>WHAT IS MEASURED HERE, and why it is measured against the real classes rather than described.
- * {@code config.pqRegistryHash} is a SCHEDULE of {block, hash} entries, and the format is documented
- * as one where "a later entry expresses a key rotation". This file asks whether that sentence
- * survives contact with the code that enforces it.
+ * {@code config.pqRegistryHash} is a SCHEDULE of {block, hash} entries, and the A8 dossier states
+ * that "a later entry expresses a key rotation". This file asks whether that sentence survives
+ * contact with the code that enforces it.
  *
  * <p>The enforcement side is {@link PqRegistryHash#matchesAt} and, on the block path, {@code
  * FalconSealSupport.registryBindingSatisfiedAt(height)}, which calls it. Both take exactly ONE
@@ -45,10 +44,12 @@ import org.junit.jupiter.api.io.TempDir;
  * H2 there are two intervals with two different required hashes, and one file can satisfy at most
  * one of them.
  *
- * <p>The consequence is not cosmetic and it is not confined to the rotation moment. The binding is
- * enforced while history is being acquired, not only at the head, so the whole range of heights has
- * to be satisfiable at once and not merely the current interval. That is the constraint the two
- * measurements below are written against.
+ * <p>The consequence is not cosmetic and it is not confined to the rotation moment. {@code
+ * PqRegistryBindingRule} is a DETACHED rule, so it runs on the header-download path, and {@code
+ * PqAnchorSyncModeGuard} refuses to start an armed node in anything but FULL sync. A node acquiring
+ * history therefore validates every height, including the interval before the rotation. Holding the
+ * post-rotation registry it is refused there; holding the pre-rotation registry it is refused at the
+ * head. There is no third choice. ONE rotation makes the chain permanently unjoinable.
  *
  * <p>This is the lesson Cosmos ADR-016 writes down explicitly: a rotation scheme has to keep the
  * MAPPING FROM HEIGHT TO KEY SET, not only the current key set, or blocks signed under the old set
@@ -62,6 +63,8 @@ import org.junit.jupiter.api.io.TempDir;
  * that the schedule really does express rotation and really does refuse a malformed one, so a
  * failure of the two measurements cannot be blamed on the fixture.
  */
+// The D-081 label is our internal finding id. It names a fact about this
+// code, not anything outside it.
 public class PqRegistryRotationTest {
 
   private static final long CHAIN_ID = 2800L;
@@ -172,7 +175,7 @@ public class PqRegistryRotationTest {
     } catch (final IOException e) {
       throw new IllegalStateException(e);
     }
-    return PqRegistryHash.parseSchedule(node, "rotation fixture");
+    return PqRegistryHash.parseSchedule(node, "D-081 fixture");
   }
 
   /** Every height at which the binding is enforced and could differ across the rotation. */
@@ -202,7 +205,7 @@ public class PqRegistryRotationTest {
   }
 
   /**
-   * THE REPAIR: the node holds the WHOLE scheduled history and resolves by height. This
+   * D-081 repair: the node holds the WHOLE scheduled history and resolves by height. This
    * configuration did not exist before the repair, which is why the assertion below could not be
    * satisfied by any node at all.
    */
@@ -263,7 +266,7 @@ public class PqRegistryRotationTest {
     final String json =
         "[{\"block\":" + H2 + ",\"hash\":\"0x" + h + "\"},{\"block\":" + H1 + ",\"hash\":\"0x" + h + "\"}]";
     final JsonNode node = new ObjectMapper().readTree(json);
-    assertThatThrownBy(() -> PqRegistryHash.parseSchedule(node, "rotation fixture"))
+    assertThatThrownBy(() -> PqRegistryHash.parseSchedule(node, "D-081 fixture"))
         .isInstanceOf(PqRegistryHash.RegistryConfigException.class)
         .hasMessageContaining("STRICTLY INCREASING");
   }
@@ -303,10 +306,16 @@ public class PqRegistryRotationTest {
 
     assertThat(complete)
         .withFailMessage(
-            "ROTATION UNUSABLE: one scheduled rotation at height %d leaves NO node configuration "
-                + "that satisfies the registry binding at every enforced height. %s. A rotation "
-                + "scheme must keep the whole HEIGHT-TO-KEY-SET mapping loadable, not only the "
-                + "current entry.",
+            "ROTATION IS NOT USABLE: one scheduled rotation at height %d leaves NO node configuration "
+                + "that "
+                + "satisfies the registry binding at every enforced height. %s. A node that cannot "
+                + "satisfy the binding at a height cannot import a header at that height "
+                + "(PqRegistryBindingRule is DETACHED, so it runs on the header-download path), and "
+                + "PqAnchorSyncModeGuard forces FULL sync when the anchor is armed, so every node "
+                + "acquiring history must pass through the pre-rotation interval AND reach the head. "
+                + "Using the rotation mechanism once therefore makes the chain permanently "
+                + "unjoinable. A rotation scheme must keep the whole HEIGHT-TO-KEY-SET mapping "
+                + "loadable, not only the current entry.",
             H2,
             String.join("; ", report))
         .isNotNull();
@@ -345,9 +354,10 @@ public class PqRegistryRotationTest {
 
     assertThat(complete)
         .withFailMessage(
-            "REVOCATION UNUSABLE: revoking one compromised signer at height %d leaves NO node "
+            "REVOCATION IS NOT USABLE: revoking one signer at height %d leaves NO node "
                 + "configuration that satisfies the binding at every enforced height. %s. The "
-                + "revocation is expressible and is not usable.",
+                + "revocation is expressible and is not usable: performing it costs the ability to "
+                + "acquire the chain.",
             H2,
             String.join("; ", report))
         .isNotNull();
@@ -419,8 +429,7 @@ public class PqRegistryRotationTest {
     // Registry objects the test built itself. No operator can do that. What an operator can do is
     // write a comma-separated list of FILE PATHS into aere.falcon.registry.history, and the node
     // turns that string into the same set through parseRegistryPaths + loadAuto
-    // (FalconSealSupport.verifyRegistryBindingOrAbort, the registry-binding block). If that route
-    // were broken
+    // (FalconSealSupport.verifyRegistryBindingOrAbort, the D-081 block). If that route were broken
     // the other six would still be green and the capability would still not be usable, which is the
     // exact shape of "a green result in a reduced environment is true and worthless".
     //
@@ -453,9 +462,10 @@ public class PqRegistryRotationTest {
     }
     assertThat(refused)
         .withFailMessage(
-            "ROTATION UNUSABLE on the route an operator can actually take: the history list %s "
-                + "parses and loads, and the resulting set is still refused at %s. The library can "
-                + "express the whole height-to-key-set mapping but the configuration string cannot reach "
+            "ROTATION IS NOT USABLE on the route an operator can actually take: the history list %s "
+                + "parses "
+                + "and loads, and the resulting set is still refused at %s. The library can express "
+                + "the whole height-to-key-set mapping but the configuration string cannot reach "
                 + "it, so the rotation remains expressible and not usable.",
             configured, refused)
         .isEmpty();

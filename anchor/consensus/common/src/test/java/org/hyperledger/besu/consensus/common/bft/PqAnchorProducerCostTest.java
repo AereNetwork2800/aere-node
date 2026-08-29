@@ -4,9 +4,8 @@
  * WHY THIS EXISTS. On 7 August `aere.pq.anchor.maxSeals` and `aere.pq.anchorInterval` were built,
  * and their configuration guards were proven the same day. But the cut in the producer, the code
  * that ACTUALLY stops seals being written past the cap, and that ACTUALLY skips the heights with no
- * anchor, stayed an ASSERTION: there was no producer harness in the tree, and we had just seen, at
- * the wiring of the rules into the validation chain, what a piece of code that no proof touches
- * costs.
+ * anchor, stayed an ASSERTION: there was no producer harness in the tree, and D-148 had just shown
+ * what a piece of code that no proof touches costs.
  *
  * This class touches it. It counts the seals written, it does not assume them.
  *

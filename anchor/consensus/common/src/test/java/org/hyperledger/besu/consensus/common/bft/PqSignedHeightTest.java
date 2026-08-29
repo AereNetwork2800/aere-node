@@ -36,7 +36,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * AERE SIGNED HEIGHT. THE SILENT DEFERRAL, and it is the worst of the three because nothing shows
+ * AERE D-B (2026-08-06). THE SILENT DEFERRAL, and it is the worst of the three because nothing shows
  * it.
  *
  * <p>WHAT IS SUPPOSED TO BE TRUE. Every row of a v2 registry carries two signatures - a Falcon
@@ -46,8 +46,7 @@ import org.junit.jupiter.api.io.TempDir;
  *
  * <p>WHAT WAS ACTUALLY TRUE UNTIL THIS FILE. {@code bindHeight} was never compared with the {@code
  * block} of the schedule entry that puts the registry in force. Not anywhere. The two numbers had
- * been in the same lexical scope ever since the schedule became height-indexed, and were never put
- * on the same expression.
+ * been in the same lexical scope since D-081 and were never put on the same expression.
  *
  * <p>WHY THE HASH DOES NOT CATCH IT, which is the part that makes this invisible rather than merely
  * missing. {@code bindHeight} is INSIDE the v2 pre-image, so it is covered by the hash - and that is
@@ -297,7 +296,7 @@ public class PqSignedHeightTest {
         // The honest limitation has to be IN the message, or an operator will read this as a
         // consensus guarantee it is not.
         .hasMessageContaining("DETECTION on this node only")
-        .hasMessageContaining("all seven nodes and in the same change");
+        .hasMessageContaining("on every node and in the same change");
   }
 
   @Test

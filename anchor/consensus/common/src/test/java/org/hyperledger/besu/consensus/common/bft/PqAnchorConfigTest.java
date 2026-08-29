@@ -1,5 +1,5 @@
 /*
- * Copyright contributors to Besu / Aere Network.
+ * Copyright contributors to Besu / AERE Network.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -155,9 +155,8 @@ public class PqAnchorConfigTest {
 
   @Test
   public void emergencyCeilingLowersTheThresholdAndCanNeverRaiseIt() {
-    // THE EMERGENCY CEILING, the only de-arm that works when the chain is ALREADY STOPPED: a halted
-    // chain cannot deliver a height-scheduled configuration change, so the control has to be local
-    // to the node.
+    // D1, the only de-arm that works when the chain is ALREADY STOPPED: a halted chain cannot
+    // deliver a height-scheduled configuration change, so the control has to be local to the node.
     final PqAnchorConfig lowered =
         new PqAnchorConfig(2800L, 1000L, schedule(), OptionalInt.of(1), false);
     assertThat(lowered.minSealsAt(4000L)).isEqualTo(1);
@@ -657,7 +656,13 @@ public class PqAnchorConfigTest {
    * POSITIVE CONTROL for the refusal message itself. The message is the whole product here: an
    * operator at three in the morning gets one screen, and it has to name the field, the value read,
    * the problem, the repair, and the sequencing rule that keeps a fleet restart from killing the
-   * chain at quorum 5 of 7.
+   * chain.
+   *
+   * <p>The sequencing rule is asserted as a RULE, not as a count. Until 2026-08-29 this test pinned
+   * the literal phrase "At quorum 5 of 7 you lose the chain", which had been false since the set
+   * grew to nine on 2026-08-12: the message, and this test with it, carried the fleet of a world
+   * three weeks gone. A message that names today's set size is wrong on the day it changes, and the
+   * test that pins it makes the wrongness load-bearing.
    */
   @Test
   public void theRefusalMessageCarriesEverythingAnOperatorNeedsAtThreeInTheMorning() {
@@ -676,7 +681,8 @@ public class PqAnchorConfigTest {
         .hasMessageContaining("a step exactly at " + H)
         .hasMessageContaining("FIX       correct BESU_OPTS on THIS node")
         .hasMessageContaining("restart one at a time")
-        .hasMessageContaining("At quorum 5 of 7 you lose the chain")
+        .hasMessageContaining("never in parallel")
+        .hasMessageContaining("more than f")
         .hasMessageContaining("EMERGENCY " + PqAnchorConfig.PROPERTY_DISABLE + "=true");
   }
 

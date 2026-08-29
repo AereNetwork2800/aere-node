@@ -1,5 +1,5 @@
 /*
- * Copyright contributors to Besu / Aere Network.
+ * Copyright contributors to Besu / AERE Network.
  *
  * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
  * the License. You may obtain a copy of the License at
@@ -52,13 +52,12 @@ import org.slf4j.LoggerFactory;
  * amount of waiting healed it. The seals over M(head) exist nowhere else: they travel only on the
  * Commit messages of the head block, and those are never replayed.
  *
- * <p>AND IT IS NOT THE UNBOUND-REGISTRY DEFECT IN ANOTHER COAT. That one was a registry of public
- * keys read from a file and BELIEVED. Every seal read back here is re-verified, cryptographically,
- * against the anchored registry over M rebuilt from the header this process just loaded - see
- * {@link PqSealStore}. A forged file cannot inject a seal without forging a Falcon-512 signature;
- * the worst it achieves is the empty cache an absent file already gives. Persistence is OFF unless
- * a caller enables it, and the only caller that does is the QBFT controller builder, only when the
- * anchor is actually armed.
+ * <p>AND IT IS NOT DEFECT A8 IN ANOTHER COAT. A8 was a registry of public keys read from a file and
+ * BELIEVED. Every seal read back here is re-verified, cryptographically, against the anchored
+ * registry over M rebuilt from the header this process just loaded - see {@link PqSealStore}. A
+ * forged file cannot inject a seal without forging a Falcon-512 signature; the worst it achieves is
+ * the empty cache an absent file already gives. Persistence is OFF unless a caller enables it, and
+ * the only caller that does is the QBFT controller builder, only when the anchor is actually armed.
  *
  * <p>WHAT IT DOES NOT DO. The in-memory path verifies nothing. Whether a seal is valid, whether its
  * index maps to an eligible validator, and whether there are enough of them, are decided at
