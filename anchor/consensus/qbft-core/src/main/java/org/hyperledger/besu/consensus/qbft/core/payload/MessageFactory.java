@@ -83,6 +83,35 @@ public class MessageFactory {
   }
 
   /**
+   * Create proposal carrying the proposer's optional post-quantum seal (AERE PQ, 2026-08-30).
+   *
+   * <p>The seal rides INSIDE the signed payload, so the proposer's ECDSA signature covers it and
+   * nobody can strip or replace it without failing authorship recovery. With the seal absent this
+   * overload produces byte-for-byte what the upstream overload produces.
+   *
+   * @param roundIdentifier the round identifier
+   * @param block the block
+   * @param blockAccessList the block access list
+   * @param roundChanges the round changes
+   * @param prepares the prepares
+   * @param falconSeal the proposer's post-quantum seal, or empty
+   * @return the proposal
+   */
+  public Proposal createProposal(
+      final ConsensusRoundIdentifier roundIdentifier,
+      final QbftBlock block,
+      final Optional<BlockAccessList> blockAccessList,
+      final List<SignedData<RoundChangePayload>> roundChanges,
+      final List<SignedData<PreparePayload>> prepares,
+      final Optional<FalconSeal> falconSeal) {
+
+    final ProposalPayload payload =
+        new ProposalPayload(roundIdentifier, block, blockEncoder, blockAccessList, falconSeal);
+
+    return new Proposal(createSignedMessage(payload), roundChanges, prepares);
+  }
+
+  /**
    * Create proposal.
    *
    * @param roundIdentifier the round identifier

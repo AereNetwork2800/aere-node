@@ -136,8 +136,12 @@ public final class FalconSealSupport {
   private static final String ANCHOR_SLOT =
       "0000000000000000000000000000000000000000000000000000000000000000";
 
-  /** Cate sigilii a emis acest nod pe PREPARE. Vezi {@link #preparesSealed()}. */
+  /** How many seals this node emitted on its own PREPAREs. See {@link #preparesSealed()}. */
   private final java.util.concurrent.atomic.AtomicLong preparesSealed =
+      new java.util.concurrent.atomic.AtomicLong();
+
+  /** How many seals this node emitted on its own PROPOSALs since startup. */
+  private final java.util.concurrent.atomic.AtomicLong proposalsSealed =
       new java.util.concurrent.atomic.AtomicLong();
 
   private final boolean signingEnabled;
@@ -3465,9 +3469,10 @@ public final class FalconSealSupport {
    * Property naming the first height at which this node ATTACHES a post-quantum seal to its own
    * PREPARE messages. Absent = never, which is the configuration of every node today.
    *
-   * <p>SEPARAT de {@code aere.falcon.attachBlock}, si separarea e obligatorie: daca emiterea pe
-   * PREPARE ar porni odata cu cea pe commit, ridicarea binarului pe flota ar deveni o zi de flag.
-   * Asa, binarul poate sta luni de zile pe toate nodurile inainte ca vreunul sa emita ceva nou.
+   * <p>SEPARATE from {@code aere.falcon.attachBlock}, and the separation is mandatory: if PREPARE
+   * emission started together with commit emission, rolling the binary onto the fleet would become
+   * a flag day. This way the binary can sit on every node for months before any of them emits
+   * anything new.
    */
   public static final String PREPARE_ATTACH_PROPERTY = "aere.pq.preparePq.attachBlock";
 
@@ -3574,6 +3579,106 @@ public final class FalconSealSupport {
    */
   public long preparesSealed() {
     return preparesSealed.get();
+  }
+
+  /**
+   * Property naming the first height at which this node ATTACHES a post-quantum seal to its own
+   * PROPOSAL messages. Absent = never, which is the configuration of every node today.
+   *
+   * <p>SEPARATE from both the commit and the PREPARE gates, same reason: three layers that arm on
+   * three independent decisions must not share a switch, or the day one is turned on becomes a flag
+   * day for the others.
+   */
+  public static final String PROPOSAL_ATTACH_PROPERTY = "aere.pq.proposalPq.attachBlock";
+
+  /** Environment fallback for {@link #PROPOSAL_ATTACH_PROPERTY}. */
+  public static final String PROPOSAL_ATTACH_ENV = "AERE_PQ_PROPOSALPQ_ATTACHBLOCK";
+
+  /**
+   * The configured PROPOSAL attachment height, read fresh on every call.
+   *
+   * <p>Absent = {@link Long#MAX_VALUE}, i.e. never. A value that is PRESENT but unreadable REFUSES
+   * loudly instead of disarming - the anchor loader's lesson, once per gate, every gate.
+   *
+   * @return the height, or Long.MAX_VALUE when unset
+   */
+  public static long proposalAttachBlock() {
+    final String raw = resolve(PROPOSAL_ATTACH_PROPERTY, PROPOSAL_ATTACH_ENV);
+    if (raw == null || raw.isBlank()) {
+      return Long.MAX_VALUE;
+    }
+    try {
+      final long v = Long.parseLong(raw.trim());
+      if (v < 0) {
+        throw new NumberFormatException("negative");
+      }
+      return v;
+    } catch (final NumberFormatException e) {
+      throw new ActivationConfigException(
+          ActivationConfigException.Kind.SYNTAX,
+          "AERE-PQC-PROPOSAL-CONF-01",
+          "AERE PQ PROPOSAL: "
+              + PROPOSAL_ATTACH_PROPERTY
+              + " is set to '"
+              + raw
+              + "', which is not a non-negative block height. A node must REFUSE to start rather "
+              + "than silently run with PROPOSAL attachment disarmed: a disarmed node looks exactly "
+              + "like a correctly configured one until the day it matters.");
+    }
+  }
+
+  /**
+   * Sign this node's own PROPOSAL, when the PROPOSAL attachment gate is open at this height.
+   *
+   * <p>Same three requirements as {@link #signPrepare}, for the same three reasons: a key, the
+   * commit-layer coverage conditions, and its own height. NEVER throws except for the strict
+   * configuration case: a signing failure is a log line and an empty value, because the ECDSA path
+   * must not be disturbed.
+   *
+   * @param blockNumber the height being proposed
+   * @param message the domain-separated PROPOSAL message (see PqAnchor.proposalMessage)
+   * @return the seal, or empty when any gate is shut
+   */
+  public Optional<FalconSeal> signProposal(final long blockNumber, final Bytes32 message) {
+    if (!signingEnabled) {
+      return Optional.empty();
+    }
+    if (!attachmentArmed(blockNumber)) {
+      return Optional.empty();
+    }
+    if (blockNumber < proposalAttachBlock()) {
+      return Optional.empty();
+    }
+    final java.util.Optional<byte[]> sig =
+        ((FalconSealScheme) SealSchemes.FALCON_512).signWithParams(localPrivateKey, message.toArray());
+    if (sig.isEmpty()) {
+      LOG.warn("AERE PQ PROPOSAL: Falcon signing failed (ECDSA path unaffected)");
+      return Optional.empty();
+    }
+    final long n = proposalsSealed.incrementAndGet();
+    // Same log-volume decision as at PREPARE: a proposal is at most one per round per proposer, so
+    // this is quieter by nature, but the counter still steps so a testnet has a number to count.
+    if (n == 1L) {
+      LOG.info(
+          "AERE PQ PROPOSAL: this node EMITTED its first post-quantum seal on a PROPOSAL, at "
+              + "height {} (gate {}={}). From here on its proposals carry a seal.",
+          blockNumber,
+          PROPOSAL_ATTACH_PROPERTY,
+          proposalAttachBlock());
+    } else if (n % 500L == 0L) {
+      LOG.info("AERE PQ PROPOSAL: {} seals emitted on PROPOSALs since startup.", n);
+    }
+    return Optional.of(new FalconSeal(localIndex, Bytes.wrap(sig.get())));
+  }
+
+  /**
+   * How many seals this node has emitted on its own PROPOSALs since startup. Exists so the
+   * coverage step can be measured, exactly as at PREPARE.
+   *
+   * @return the count
+   */
+  public long proposalsSealed() {
+    return proposalsSealed.get();
   }
 
   /**

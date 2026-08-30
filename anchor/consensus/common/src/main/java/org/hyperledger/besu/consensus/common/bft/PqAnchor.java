@@ -102,16 +102,31 @@ public final class PqAnchor {
    * The PREPARE domain label. AERE PQ (2026-08-28).
    *
    * <p>SEPARATE FROM COMMIT, and the separation is a security requirement, not a matter of style.
-   * If a PREPARE seal signed the same bytes as a commit seal, an adversary could take the PREPARE
-   * dat CINSTIT de un validator si sa il lipeasca pe un COMMIT falsificat: semnatura ar verifica,
-   * si chiar regula pusa sa apere commitul ar fi ocolita. Un singur sir schimbat in preimagine face
-   * cele doua semnaturi netransferabile.
+   * If a PREPARE seal signed the same bytes as a commit seal, an adversary could take a PREPARE
+   * seal given HONESTLY by a validator and paste it onto a forged COMMIT: the signature would
+   * verify, and the very rule meant to defend the commit would be bypassed. One changed string in
+   * the preimage makes the two signatures non-transferable.
    */
   public static final String PREPARE_DOMAIN = "AERE-PQ-PREPARE-1";
 
   /** The prepare domain label as raw bytes. */
   public static final Bytes PREPARE_DOMAIN_BYTES =
       Bytes.wrap(PREPARE_DOMAIN.getBytes(StandardCharsets.US_ASCII));
+
+  /**
+   * The PROPOSAL domain label. AERE PQ (2026-08-30), the next hot-path step after PREPARE.
+   *
+   * <p>SEPARATE FROM BOTH PREPARE AND COMMIT, for the same non-transferability reason: a seal a
+   * proposer gives HONESTLY over its own proposal must not be usable as a vote. A proposal is an
+   * OFFER, not a vote - the design note of 2026-08-28 measures that "prepared" needs a full quorum
+   * of PREPAREs, proposer included - so its seal must never count as one. One changed string in the
+   * preimage is what enforces that at the cryptographic layer instead of by convention.
+   */
+  public static final String PROPOSAL_DOMAIN = "AERE-PQ-PROPOSAL-1";
+
+  /** The proposal domain label as raw bytes. */
+  public static final Bytes PROPOSAL_DOMAIN_BYTES =
+      Bytes.wrap(PROPOSAL_DOMAIN.getBytes(StandardCharsets.US_ASCII));
 
   /** Orders Falcon seals by their registry index, ascending. */
   public static final Comparator<FalconSeal> BY_INDEX =
@@ -237,8 +252,8 @@ public final class PqAnchor {
    *
    * <p>RUNDA E IN PREIMAGINE, spre deosebire de commit, si asta e al doilea lucru care nu se sare:
    * doua PREPARE-uri ale aceluiasi bloc in runde diferite sunt doua afirmatii diferite, iar un
-   * a seal given in one round must not be movable into another. Without the round, a seal from
-   * PREPARE dintr-o runda esuata ar putea fi refolosit ca sa justifice o alta.
+   * a seal given in one round must not be movable into another. Without the round, a seal from a
+   * PREPARE of a failed round could be reused to justify another one.
    *
    * @param chainId the chain id
    * @param blockNumber the height being prepared
@@ -265,6 +280,46 @@ public final class PqAnchor {
     final BytesValueRLPOutput out = new BytesValueRLPOutput();
     out.startList();
     out.writeBytes(PREPARE_DOMAIN_BYTES);
+    out.writeLongScalar(chainId);
+    out.writeLongScalar(blockNumber);
+    out.writeLongScalar(round);
+    out.writeBytes(digest);
+    out.endList();
+    return Hash.keccak256(out.encoded());
+  }
+
+  /**
+   * The 32-byte message a proposer's post-quantum PROPOSAL seal signs.
+   *
+   * <p>Same shape as {@link #prepareMessage}, different domain, and the ROUND is in the preimage
+   * for the same reason: a proposal for the same block in a different round is a different
+   * assertion, and a seal from a failed round must not open another one.
+   *
+   * @param chainId the chain id
+   * @param blockNumber the height being proposed
+   * @param round the round number of the proposal
+   * @param digest the digest of the proposed block
+   * @return the 32-byte message to sign
+   */
+  public static Bytes32 proposalMessage(
+      final long chainId, final long blockNumber, final int round, final Bytes digest) {
+    if (blockNumber < 0) {
+      throw new IllegalArgumentException(
+          "AERE PQ PROPOSAL: blockNumber must not be negative (got " + blockNumber + ")");
+    }
+    if (round < 0) {
+      throw new IllegalArgumentException(
+          "AERE PQ PROPOSAL: round must not be negative (got " + round + ")");
+    }
+    if (digest == null || digest.size() != 32) {
+      throw new IllegalArgumentException(
+          "AERE PQ PROPOSAL: digest must be 32 bytes (got "
+              + (digest == null ? "null" : digest.size() + " bytes")
+              + ")");
+    }
+    final BytesValueRLPOutput out = new BytesValueRLPOutput();
+    out.startList();
+    out.writeBytes(PROPOSAL_DOMAIN_BYTES);
     out.writeLongScalar(chainId);
     out.writeLongScalar(blockNumber);
     out.writeLongScalar(round);

@@ -244,9 +244,18 @@ public class QbftRound {
       final List<SignedData<PreparePayload>> prepares) {
     final Proposal proposal;
     try {
+      // AERE PQ PROPOSAL (2026-08-30): the seal is computed once, here, and rides INSIDE the
+      // signed payload. With the gate closed - every node today - the seal is empty and the OLD
+      // overload is taken call for call, so a node that emits nothing new behaves identically to
+      // one from before this change. Same pattern as PREPARE and commit, deliberately.
+      final Optional<FalconSeal> proposalSeal = proposalSealFor(block);
       proposal =
-          messageFactory.createProposal(
-              getRoundIdentifier(), block, blockAccessList, roundChanges, prepares);
+          proposalSeal.isPresent()
+              ? messageFactory.createProposal(
+                  getRoundIdentifier(), block, blockAccessList, roundChanges, prepares,
+                  proposalSeal)
+              : messageFactory.createProposal(
+                  getRoundIdentifier(), block, blockAccessList, roundChanges, prepares);
     } catch (final SecurityModuleException e) {
       LOG.warn("Failed to create a signed Proposal, waiting for next round.", e);
       return;
@@ -283,16 +292,16 @@ public class QbftRound {
     LOG.debug("Sending prepare message. round={}", roundState.getRoundIdentifier());
     try {
       // AERE PQ PREPARE (2026-08-28), step 2: the seal is computed EXACTLY ONCE here and is
-      // trece si exemplarului local si celui de pe fir. Semnaturile Falcon sunt randomizate, deci
-      // doua semnari ale aceluiasi mesaj dau doi octeti diferiti; daca fiecare exemplar si-ar semna
+      // handed to both the local copy and the one on the wire. Falcon signatures are randomised,
+      // so two signings of the same message give two different byte strings; if each copy signed
       // its own, the same validator would produce two valid and DIFFERENT PREPAREs for the same
       // round. The gate is closed on every node today, so this is empty until a decision.
       final Optional<FalconSeal> falconSeal = prepareSealFor(block);
       // WITH THE GATE CLOSED the OLD path is taken, call for call. This is not style: the upstream
-      // tests assert exactly the two-argument call, and more importantly a node that emits nothing new
-      // trebuie sa se comporte identic cu unul de dinaintea acestei schimbari - nu doar sa scrie
-      // aceiasi octeti, ci sa treaca prin aceleasi apeluri. Asa, binarul poate sta pe flota fara
-      // so that nothing changes until a decision is made. Same pattern as commit.
+      // tests assert exactly the two-argument call, and more importantly a node that emits nothing
+      // new must behave identically to one from before this change - not merely write the same
+      // bytes, but go through the same calls. That way the binary can sit on the fleet with
+      // nothing changing until a decision is made. Same pattern as commit.
       final Prepare localPrepareMessage =
           falconSeal.isPresent()
               ? messageFactory.createPrepare(getRoundIdentifier(), block.getHash(), falconSeal)
@@ -311,11 +320,11 @@ public class QbftRound {
   }
 
   /**
-   * Sigiliul post-cuantic al acestui nod pentru PREPARE-ul blocului dat, sau gol.
+   * This node's post-quantum seal for the PREPARE of the given block, or empty.
    *
-   * <p>Mesajul semnat are DOMENIUL LUI si contine RUNDA - vezi PqAnchor.prepareMessage si
-   * proiectarea din 2026-08-28. Cu domeniul commitului, un sigiliu de PREPARE dat cinstit ar putea
-   * fi lipit pe un COMMIT falsificat.
+   * <p>The signed message has ITS OWN DOMAIN and contains the ROUND - see PqAnchor.prepareMessage
+   * and the 2026-08-28 design note. Under the commit domain, a PREPARE seal given honestly could
+   * be pasted onto a forged COMMIT.
    */
   private Optional<FalconSeal> prepareSealFor(final QbftBlock block) {
     final long blockNumber = block.getHeader().getNumber();
@@ -326,6 +335,24 @@ public class QbftRound {
             getRoundIdentifier().getRoundNumber(),
             block.getHash().getBytes());
     return FalconSealSupport.instance().signPrepare(blockNumber, message);
+  }
+
+  /**
+   * This node's post-quantum seal for its own PROPOSAL of the given block, or empty.
+   *
+   * <p>Its own domain again - see PqAnchor.proposalMessage. A proposal is an offer, not a vote:
+   * under the PREPARE or commit domain, a proposal seal given honestly could be pasted onto a
+   * forged vote and counted.
+   */
+  private Optional<FalconSeal> proposalSealFor(final QbftBlock block) {
+    final long blockNumber = block.getHeader().getNumber();
+    final Bytes32 message =
+        PqAnchor.proposalMessage(
+            PqAnchorProducer.config().chainId(),
+            blockNumber,
+            getRoundIdentifier().getRoundNumber(),
+            block.getHash().getBytes());
+    return FalconSealSupport.instance().signProposal(blockNumber, message);
   }
 
   /**

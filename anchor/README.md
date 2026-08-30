@@ -147,6 +147,8 @@ This matters more than the file list, so it is stated before it.
 | Legacy per-block Falcon rule (`aere.falcon.forkBlock`) | yes | **no** — retired at the anchor block |
 | Post-quantum seal on PREPARE, emission | yes | **no** — no node sets the property |
 | Post-quantum seal on PREPARE, enforcement | yes | **no** — no node sets the property |
+| Post-quantum seal on the PROPOSAL, emission | yes | **no** — no node sets the property |
+| Post-quantum seal on the PROPOSAL, enforcement | yes | **no** — no node sets the property |
 | Hybrid Falcon + SLH-DSA certificate | yes | **no** — needs new keys, not generated |
 
 Everything in the "no" rows is **disarmed by absence, not by a flag**: the properties that arm them
@@ -159,6 +161,16 @@ The PREPARE layer is newer than the anchor and stronger where it applies: an arm
 unsealed PREPAREs never reaches the prepared state, so it never sends COMMIT at all. That also means
 it has no safety net during an activation, which is why it is not armed anywhere and why its
 activation height is a decision that has not been taken.
+
+The PROPOSAL layer (added 2026-08-30) closes the remaining hot-path gap, and its claim is stated
+precisely because the imprecise version oversells: an adversary who breaks ECDSA cannot finalize
+anything while the PREPARE layer is armed, since "prepared" needs a full quorum of PREPAREs. What
+forged proposals could still do is OPEN rounds and waste them. With proposal enforcement armed, a
+proposal without a valid Falcon seal from its own proposer does not open a round. The seal signs
+its own domain over (chainId, height, round, digest), so an honest proposal seal cannot be replayed
+as a vote nor a vote seal as a proposal - both directions are tested. What remains classical: the
+ROUND-CHANGE message itself (its embedded justifications are already coupled to PREPARE
+enforcement) and node-level devp2p authentication.
 
 ### The files
 
