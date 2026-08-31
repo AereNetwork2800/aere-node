@@ -144,6 +144,10 @@ public final class FalconSealSupport {
   private final java.util.concurrent.atomic.AtomicLong proposalsSealed =
       new java.util.concurrent.atomic.AtomicLong();
 
+  /** How many seals this node emitted on its own ROUND-CHANGEs since startup. */
+  private final java.util.concurrent.atomic.AtomicLong roundChangesSealed =
+      new java.util.concurrent.atomic.AtomicLong();
+
   private final boolean signingEnabled;
   private final int localIndex;
   private final FalconPrivateKeyParameters localPrivateKey;
@@ -3679,6 +3683,105 @@ public final class FalconSealSupport {
    */
   public long proposalsSealed() {
     return proposalsSealed.get();
+  }
+
+  /**
+   * The property that opens the ROUND-CHANGE attachment gate: from this height on, this node's own
+   * round-changes carry a Falcon seal. Emission only - enforcement is {@code
+   * aere.pq.roundChangePq.forkBlock}, deliberately separate so the fleet can emit long before any
+   * node refuses, exactly as at PREPARE and PROPOSAL.
+   */
+  public static final String ROUNDCHANGE_ATTACH_PROPERTY = "aere.pq.roundChangePq.attachBlock";
+
+  /** Environment fallback for {@link #ROUNDCHANGE_ATTACH_PROPERTY}. */
+  public static final String ROUNDCHANGE_ATTACH_ENV = "AERE_PQ_ROUNDCHANGEPQ_ATTACHBLOCK";
+
+  /**
+   * The configured ROUND-CHANGE attachment height, read fresh on every call.
+   *
+   * <p>Absent = {@link Long#MAX_VALUE}, i.e. never. A value that is PRESENT but unreadable REFUSES
+   * loudly instead of disarming - the anchor loader's lesson, once per gate, every gate.
+   *
+   * @return the height, or Long.MAX_VALUE when unset
+   */
+  public static long roundChangeAttachBlock() {
+    final String raw = resolve(ROUNDCHANGE_ATTACH_PROPERTY, ROUNDCHANGE_ATTACH_ENV);
+    if (raw == null || raw.isBlank()) {
+      return Long.MAX_VALUE;
+    }
+    try {
+      final long v = Long.parseLong(raw.trim());
+      if (v < 0) {
+        throw new NumberFormatException("negative");
+      }
+      return v;
+    } catch (final NumberFormatException e) {
+      throw new ActivationConfigException(
+          ActivationConfigException.Kind.SYNTAX,
+          "AERE-PQC-ROUNDCHANGE-CONF-01",
+          "AERE PQ ROUNDCHANGE: "
+              + ROUNDCHANGE_ATTACH_PROPERTY
+              + " is set to '"
+              + raw
+              + "', which is not a non-negative block height. A node must REFUSE to start rather "
+              + "than silently run with ROUND-CHANGE attachment disarmed: a disarmed node looks "
+              + "exactly like a correctly configured one until the day it matters.");
+    }
+  }
+
+  /**
+   * Sign this node's own ROUND-CHANGE, when the ROUND-CHANGE attachment gate is open at this
+   * height.
+   *
+   * <p>Same three requirements as {@link #signPrepare} and {@link #signProposal}, for the same
+   * three reasons: a key, the commit-layer coverage conditions, and its own height. NEVER throws
+   * except for the strict configuration case: a signing failure is a log line and an empty value,
+   * because the ECDSA path must not be disturbed.
+   *
+   * @param blockNumber the height the round-change targets
+   * @param message the domain-separated ROUND-CHANGE message (see PqAnchor.roundChangeMessage)
+   * @return the seal, or empty when any gate is shut
+   */
+  public Optional<FalconSeal> signRoundChange(final long blockNumber, final Bytes32 message) {
+    if (!signingEnabled) {
+      return Optional.empty();
+    }
+    if (!attachmentArmed(blockNumber)) {
+      return Optional.empty();
+    }
+    if (blockNumber < roundChangeAttachBlock()) {
+      return Optional.empty();
+    }
+    final java.util.Optional<byte[]> sig =
+        ((FalconSealScheme) SealSchemes.FALCON_512).signWithParams(localPrivateKey, message.toArray());
+    if (sig.isEmpty()) {
+      LOG.warn("AERE PQ ROUNDCHANGE: Falcon signing failed (ECDSA path unaffected)");
+      return Optional.empty();
+    }
+    final long n = roundChangesSealed.incrementAndGet();
+    // Round-changes only exist when rounds FAIL, so on a healthy chain this counter barely moves;
+    // it still steps so a testnet that forces round-changes has a number to count.
+    if (n == 1L) {
+      LOG.info(
+          "AERE PQ ROUNDCHANGE: this node EMITTED its first post-quantum seal on a ROUND-CHANGE, "
+              + "at height {} (gate {}={}). From here on its round-changes carry a seal.",
+          blockNumber,
+          ROUNDCHANGE_ATTACH_PROPERTY,
+          roundChangeAttachBlock());
+    } else if (n % 100L == 0L) {
+      LOG.info("AERE PQ ROUNDCHANGE: {} seals emitted on ROUND-CHANGEs since startup.", n);
+    }
+    return Optional.of(new FalconSeal(localIndex, Bytes.wrap(sig.get())));
+  }
+
+  /**
+   * How many seals this node has emitted on its own ROUND-CHANGEs since startup. Exists so the
+   * coverage step can be measured, exactly as at PREPARE and PROPOSAL.
+   *
+   * @return the count
+   */
+  public long roundChangesSealed() {
+    return roundChangesSealed.get();
   }
 
   /**

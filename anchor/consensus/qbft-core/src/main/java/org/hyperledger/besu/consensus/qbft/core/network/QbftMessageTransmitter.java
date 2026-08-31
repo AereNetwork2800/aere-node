@@ -244,4 +244,18 @@ public class QbftMessageTransmitter {
       LOG.warn("Failed to generate signature for RoundChange (not sent): {} ", e.getMessage());
     }
   }
+
+  /**
+   * Multicast an ALREADY BUILT round change, without re-creating it. AERE PQ (2026-08-31): the
+   * height manager signs its round-change ONCE - Falcon signatures are randomised, so re-creating
+   * the message here would put a DIFFERENT object on the wire than the one handled locally, the
+   * exact defect F84 measured on the PROPOSAL (local copy sealed, wire copy not). The seal-less
+   * path keeps using the overload above, call for call as upstream.
+   *
+   * @param roundChange the round change to send, exactly as built
+   */
+  public void multicastRoundChange(final RoundChange roundChange) {
+    final RoundChangeMessageData message = RoundChangeMessageData.create(roundChange);
+    multicaster.send(message);
+  }
 }

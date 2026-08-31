@@ -226,6 +226,25 @@ public class MessageFactory {
   public RoundChange createRoundChange(
       final ConsensusRoundIdentifier roundIdentifier,
       final Optional<PreparedCertificate> preparedRoundData) {
+    return createRoundChange(roundIdentifier, preparedRoundData, Optional.empty());
+  }
+
+  /**
+   * Create round change carrying the author's post-quantum seal. AERE PQ (2026-08-31): the sealed
+   * twin of the method above, exactly as at PREPARE and PROPOSAL. With the gate shut every call of
+   * today goes through the seal-less form, which encodes byte for byte as upstream. The author's
+   * ECDSA signature covers the WHOLE payload, seal included, which binds the claimed index to the
+   * identity of the sender.
+   *
+   * @param roundIdentifier the round identifier
+   * @param preparedRoundData the prepared round data
+   * @param falconSeal the author's post-quantum seal, or empty
+   * @return the round change
+   */
+  public RoundChange createRoundChange(
+      final ConsensusRoundIdentifier roundIdentifier,
+      final Optional<PreparedCertificate> preparedRoundData,
+      final Optional<FalconSeal> falconSeal) {
 
     final RoundChangePayload payload;
     if (preparedRoundData.isPresent()) {
@@ -236,7 +255,8 @@ public class MessageFactory {
               roundIdentifier,
               Optional.of(
                   new PreparedRoundMetadata(
-                      preparedBlock.getHash(), preparedRoundData.get().getRound())));
+                      preparedBlock.getHash(), preparedRoundData.get().getRound())),
+              falconSeal);
 
       return new RoundChange(
           createSignedMessage(payload),
@@ -246,7 +266,7 @@ public class MessageFactory {
           preparedRoundData.get().getPrepares());
 
     } else {
-      payload = new RoundChangePayload(roundIdentifier, Optional.empty());
+      payload = new RoundChangePayload(roundIdentifier, Optional.empty(), falconSeal);
       return new RoundChange(
           createSignedMessage(payload),
           Optional.empty(),

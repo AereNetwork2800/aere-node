@@ -329,10 +329,16 @@ public class QbftBlockHeightManager implements BaseQbftBlockHeightManager {
     }
     QbftRound qbftRoundNew = currentRound.get();
 
+    RoundChange localRoundChange = null;
     try {
-      final RoundChange localRoundChange =
-          messageFactory.createRoundChange(
-              qbftRoundNew.getRoundIdentifier(), latestPreparedCertificate);
+      final Optional<org.hyperledger.besu.consensus.common.bft.FalconSeal> roundChangeSeal =
+          roundChangeSealFor(qbftRoundNew.getRoundIdentifier(), latestPreparedCertificate);
+      localRoundChange =
+          roundChangeSeal.isPresent()
+              ? messageFactory.createRoundChange(
+                  qbftRoundNew.getRoundIdentifier(), latestPreparedCertificate, roundChangeSeal)
+              : messageFactory.createRoundChange(
+                  qbftRoundNew.getRoundIdentifier(), latestPreparedCertificate);
 
       // Its possible the locally created RoundChange triggers the transmission of a NewRound
       // message - so it must be handled accordingly.
@@ -341,7 +347,45 @@ public class QbftBlockHeightManager implements BaseQbftBlockHeightManager {
       LOG.warn("Failed to create signed RoundChange message.", e);
     }
 
-    transmitter.multicastRoundChange(qbftRoundNew.getRoundIdentifier(), latestPreparedCertificate);
+    // THE SAME seal object goes on the wire. The transmitter re-creates the round-change, so
+    // without this the local copy would be sealed and the wire copy not - the exact defect F84
+    // measured on the PROPOSAL. And it must be the SAME object, not a second signing: Falcon
+    // signatures are randomised, so a re-signed wire copy would differ from the local one byte for
+    // byte. With the gate closed the OLD call is taken, call for call, so a node that emits
+    // nothing new goes through the same calls as upstream.
+    if (localRoundChange != null
+        && localRoundChange.getSignedPayload().getPayload().getFalconSeal().isPresent()) {
+      transmitter.multicastRoundChange(localRoundChange);
+    } else {
+      transmitter.multicastRoundChange(
+          qbftRoundNew.getRoundIdentifier(), latestPreparedCertificate);
+    }
+  }
+
+  /**
+   * This node's own post-quantum seal for a ROUND-CHANGE it is about to emit, or empty on every
+   * node where the emission gate ({@code aere.pq.roundChangePq.attachBlock}) is shut - which is
+   * every node today. The prepared metadata goes INTO the signed message, so a seal from a bare
+   * round-change cannot be replayed onto one that claims a prepared block.
+   */
+  private Optional<org.hyperledger.besu.consensus.common.bft.FalconSeal> roundChangeSealFor(
+      final ConsensusRoundIdentifier roundIdentifier,
+      final Optional<PreparedCertificate> preparedCertificate) {
+    final long height = roundIdentifier.getSequenceNumber();
+    final long chainId =
+        org.hyperledger.besu.consensus.common.bft.blockcreation.PqAnchorProducer.config().chainId();
+    final org.apache.tuweni.bytes.Bytes32 message =
+        preparedCertificate.isPresent()
+            ? org.hyperledger.besu.consensus.common.bft.PqAnchor.roundChangeMessage(
+                chainId,
+                height,
+                roundIdentifier.getRoundNumber(),
+                preparedCertificate.get().getRound(),
+                preparedCertificate.get().getBlock().getHash().getBytes())
+            : org.hyperledger.besu.consensus.common.bft.PqAnchor.roundChangeMessage(
+                chainId, height, roundIdentifier.getRoundNumber());
+    return org.hyperledger.besu.consensus.common.bft.FalconSealSupport.instance()
+        .signRoundChange(height, message);
   }
 
   @Override

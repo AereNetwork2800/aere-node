@@ -128,6 +128,21 @@ public final class PqAnchor {
   public static final Bytes PROPOSAL_DOMAIN_BYTES =
       Bytes.wrap(PROPOSAL_DOMAIN.getBytes(StandardCharsets.US_ASCII));
 
+  /**
+   * The ROUND-CHANGE domain label. AERE PQ (2026-08-31), the last hot-path message.
+   *
+   * <p>SEPARATE FROM ALL THREE OTHERS, for the same non-transferability reason. A ROUND-CHANGE is
+   * the message that STEERS rounds: a quorum of them opens a new round, and one that claims a
+   * prepared block decides WHICH block gets re-proposed. A seal given honestly over a vote or a
+   * proposal must not be pasteable onto a round-change, and a round-change seal must not count as
+   * either. One changed string in the preimage enforces that cryptographically.
+   */
+  public static final String ROUNDCHANGE_DOMAIN = "AERE-PQ-ROUNDCHANGE-1";
+
+  /** The round-change domain label as raw bytes. */
+  public static final Bytes ROUNDCHANGE_DOMAIN_BYTES =
+      Bytes.wrap(ROUNDCHANGE_DOMAIN.getBytes(StandardCharsets.US_ASCII));
+
   /** Orders Falcon seals by their registry index, ascending. */
   public static final Comparator<FalconSeal> BY_INDEX =
       Comparator.comparingInt(FalconSeal::getValidatorIndex);
@@ -324,6 +339,87 @@ public final class PqAnchor {
     out.writeLongScalar(blockNumber);
     out.writeLongScalar(round);
     out.writeBytes(digest);
+    out.endList();
+    return Hash.keccak256(out.encoded());
+  }
+
+  /**
+   * The 32-byte message a validator's post-quantum ROUND-CHANGE seal signs, for a round-change
+   * that carries NO prepared-round metadata.
+   *
+   * <p>The preimage writes an explicit presence flag of 0 and empty placeholders, so a bare
+   * round-change and one prepared at round 0 can never collide: the flag, not the emptiness of a
+   * field, is what says whether metadata exists.
+   *
+   * @param chainId the chain id
+   * @param blockNumber the height the round-change targets (its sequence number)
+   * @param targetRound the round the sender wants to move to
+   * @return the 32-byte message to sign
+   */
+  public static Bytes32 roundChangeMessage(
+      final long chainId, final long blockNumber, final int targetRound) {
+    return roundChangePreimage(chainId, blockNumber, targetRound, false, 0, Bytes.EMPTY);
+  }
+
+  /**
+   * The 32-byte message a validator's post-quantum ROUND-CHANGE seal signs, for a round-change
+   * that CLAIMS a prepared block.
+   *
+   * <p>The prepared metadata is IN the preimage on purpose: a round-change that claims a prepared
+   * block decides which block gets re-proposed, so a seal from a bare round-change pasted onto one
+   * with metadata (or onto one with different metadata) must not verify. Same shape as {@link
+   * #proposalMessage}, its own domain.
+   *
+   * @param chainId the chain id
+   * @param blockNumber the height the round-change targets (its sequence number)
+   * @param targetRound the round the sender wants to move to
+   * @param preparedRound the round the claimed prepared block was prepared in
+   * @param preparedDigest the 32-byte digest of the claimed prepared block
+   * @return the 32-byte message to sign
+   */
+  public static Bytes32 roundChangeMessage(
+      final long chainId,
+      final long blockNumber,
+      final int targetRound,
+      final int preparedRound,
+      final Bytes preparedDigest) {
+    if (preparedRound < 0) {
+      throw new IllegalArgumentException(
+          "AERE PQ ROUNDCHANGE: preparedRound must not be negative (got " + preparedRound + ")");
+    }
+    if (preparedDigest == null || preparedDigest.size() != 32) {
+      throw new IllegalArgumentException(
+          "AERE PQ ROUNDCHANGE: preparedDigest must be 32 bytes (got "
+              + (preparedDigest == null ? "null" : preparedDigest.size() + " bytes")
+              + ")");
+    }
+    return roundChangePreimage(chainId, blockNumber, targetRound, true, preparedRound, preparedDigest);
+  }
+
+  private static Bytes32 roundChangePreimage(
+      final long chainId,
+      final long blockNumber,
+      final int targetRound,
+      final boolean hasPrepared,
+      final int preparedRound,
+      final Bytes preparedDigest) {
+    if (blockNumber < 0) {
+      throw new IllegalArgumentException(
+          "AERE PQ ROUNDCHANGE: blockNumber must not be negative (got " + blockNumber + ")");
+    }
+    if (targetRound < 0) {
+      throw new IllegalArgumentException(
+          "AERE PQ ROUNDCHANGE: targetRound must not be negative (got " + targetRound + ")");
+    }
+    final BytesValueRLPOutput out = new BytesValueRLPOutput();
+    out.startList();
+    out.writeBytes(ROUNDCHANGE_DOMAIN_BYTES);
+    out.writeLongScalar(chainId);
+    out.writeLongScalar(blockNumber);
+    out.writeLongScalar(targetRound);
+    out.writeLongScalar(hasPrepared ? 1 : 0);
+    out.writeLongScalar(preparedRound);
+    out.writeBytes(preparedDigest);
     out.endList();
     return Hash.keccak256(out.encoded());
   }
