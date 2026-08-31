@@ -84,10 +84,42 @@ public class QbftMessageTransmitter {
       final Optional<BlockAccessList> blockAccessList,
       final List<SignedData<RoundChangePayload>> roundChanges,
       final List<SignedData<PreparePayload>> prepares) {
+    multicastProposal(roundIdentifier, block, blockAccessList, roundChanges, prepares,
+        Optional.empty());
+  }
+
+  /**
+   * Multicast proposal carrying the proposer's optional post-quantum seal (AERE PQ, 2026-08-30).
+   *
+   * <p>THE SEAL MUST BE THE SAME OBJECT the caller embedded in its local copy, and this overload
+   * exists because the first network run proved what happens without it: this method RE-CREATES
+   * the proposal from scratch, so the local copy carried a seal, the wire copy carried none, and
+   * at the enforcement height every peer refused round after round while the proposer's own log
+   * said it had emitted. F84 scenario A, 2026-08-30 - the witness went red, exactly its job.
+   * The same two-copies trap was closed at PREPARE the day before it could bite; here it bit
+   * first, on a testnet, which is where it is allowed to.
+   *
+   * @param roundIdentifier the round identifier
+   * @param block the block
+   * @param blockAccessList the block access list
+   * @param roundChanges the round changes
+   * @param prepares the prepares
+   * @param falconSeal the proposer's post-quantum seal, or empty
+   */
+  public void multicastProposal(
+      final ConsensusRoundIdentifier roundIdentifier,
+      final QbftBlock block,
+      final Optional<BlockAccessList> blockAccessList,
+      final List<SignedData<RoundChangePayload>> roundChanges,
+      final List<SignedData<PreparePayload>> prepares,
+      final Optional<FalconSeal> falconSeal) {
     try {
       final Proposal data =
-          messageFactory.createProposal(
-              roundIdentifier, block, blockAccessList, roundChanges, prepares);
+          falconSeal.isPresent()
+              ? messageFactory.createProposal(
+                  roundIdentifier, block, blockAccessList, roundChanges, prepares, falconSeal)
+              : messageFactory.createProposal(
+                  roundIdentifier, block, blockAccessList, roundChanges, prepares);
 
       final ProposalMessageData message = ProposalMessageData.create(data);
 

@@ -261,12 +261,31 @@ public class QbftRound {
       return;
     }
 
-    transmitter.multicastProposal(
-        proposal.getRoundIdentifier(),
-        proposal.getSignedPayload().getPayload().getProposedBlock(),
-        proposal.getBlockAccessList(),
-        roundChanges,
-        prepares);
+    // THE SAME seal object goes on the wire. The transmitter re-creates the proposal, so without
+    // this the local copy is sealed and the wire copy is not - measured on the first network run
+    // (F84 scenario A): every peer refused height H round after round while this node's own log
+    // said it had emitted. And it must be the SAME object, not a second signing: Falcon signatures
+    // are randomised, so a re-signed wire copy would differ from the local one byte for byte.
+    // With the gate closed the OLD call is taken, call for call - the upstream tests assert the
+    // five-argument form, and a node that emits nothing new must go through the same calls.
+    final Optional<FalconSeal> wireSeal =
+        proposal.getSignedPayload().getPayload().getFalconSeal();
+    if (wireSeal.isPresent()) {
+      transmitter.multicastProposal(
+          proposal.getRoundIdentifier(),
+          proposal.getSignedPayload().getPayload().getProposedBlock(),
+          proposal.getBlockAccessList(),
+          roundChanges,
+          prepares,
+          wireSeal);
+    } else {
+      transmitter.multicastProposal(
+          proposal.getRoundIdentifier(),
+          proposal.getSignedPayload().getPayload().getProposedBlock(),
+          proposal.getBlockAccessList(),
+          roundChanges,
+          prepares);
+    }
     if (updateStateWithProposedBlock(proposal)) {
       sendPrepare(block);
     }
