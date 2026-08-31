@@ -46,6 +46,11 @@ import org.junit.jupiter.api.io.TempDir;
  * asserts the JVM is clean. If the cleanup line is ever removed from that teardown again, this
  * test goes red deterministically -- that removal is exactly the planted failure it was proven
  * against on the day it was written.
+ *
+ * <p>DATED 2026-08-31: the fork pair was consolidated -- the twin classes were one copy too many,
+ * and the divergence above is precisely what duplication costs. The reproduction now runs the
+ * lifecycle of the surviving class, {@code PqForkThresholdReachabilityTest}, which has carried the
+ * cleanup line since 2026-08-11; the assertion is unchanged.
  */
 public class PqAnchorProducerCacheHygieneTest {
 
@@ -75,8 +80,8 @@ public class PqAnchorProducerCacheHygieneTest {
 
   @Test
   public void theReachabilitySequenceLeavesNoArmedAnchorBehind() throws Exception {
-    final D078ThresholdReachabilityTest vinovat = new D078ThresholdReachabilityTest();
-    final Field tmpField = D078ThresholdReachabilityTest.class.getDeclaredField("tmp");
+    final PqForkThresholdReachabilityTest vinovat = new PqForkThresholdReachabilityTest();
+    final Field tmpField = PqForkThresholdReachabilityTest.class.getDeclaredField("tmp");
     tmpField.setAccessible(true);
     tmpField.set(vinovat, tmp);
 
@@ -91,7 +96,7 @@ public class PqAnchorProducerCacheHygieneTest {
 
     assertThat(PqAnchorProducer.config().everActive())
         .describedAs(
-            "after D078ThresholdReachabilityTest's own teardown, a config built in this JVM must "
+            "after PqForkThresholdReachabilityTest's own teardown, a config built in this JVM must "
                 + "not claim an armed anchor; if it does, the per-JVM cache survived the cleanup "
                 + "and every proof-less fixture in the next class dies with AERE-PQC-REG-ARM-02")
         .isFalse();
