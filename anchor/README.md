@@ -126,7 +126,7 @@ now pinned: change one byte of it and the digest no longer matches, and the head
 Updated 2026-08-29. The first publication of this directory, on 2026-08-11, was staged by hand and
 was never refreshed: by 29 August, 63 of the 78 files here had changed in the tree we actually run
 and 50 files had never been published at all. That is fixed at the root rather than by one copy —
-`stage-anchor.cjs` in our repository derives this directory from the authoritative overlay, refuses
+`aerenew/publish-bundle/stage-anchor.cjs` in the operator repository derives this directory from the authoritative overlay, refuses
 to run if the two files this README tells you to read first are missing, deletes what we removed
 rather than letting the published set grow monotonically, and stops on the secret-scanner's verdict
 instead of around it. The per-file SHA-256 list is in `MANIFEST-sha256.txt`.
