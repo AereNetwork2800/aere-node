@@ -350,7 +350,7 @@ cannot reach "prepared"). Rehearsed end to end on the seven-node kit (F95: the f
 one restart, a coordinated postponement, each height crossed, a muted node, a sub-quorum stop and
 its healing) and, since 2026-09-02, WITH the anchor armed as on 2800 (source:
 `consensus-pqc/fullpq-activare-2026-08-28/`, `F-lib.sh`, `dovezi/`). The machine-checked model of
-these rules is `formal-consensus/pq_message_enforcement_smt.py` (section 7).
+these rules is `aere-research/formal-consensus/pq_message_enforcement_smt.py` (section 7).
 
 **What this section does not claim.** Node-to-node authentication (RLPx) is ECDSA. The hybrid
 (Falcon + SLH-DSA) certificate is implemented and tested but no hybrid keys exist on 2800. None of
