@@ -32,8 +32,11 @@ public final class SealSchemes {
     if (id == null) {
       return Optional.empty();
     }
+    // D-325: the SLH-DSA scheme is named "slh-dsa-sha2-128s" on both clients now; the old short id
+    // is still understood so an existing schedule string keeps meaning the same mathematics.
+    final String wanted = SlhDsaSealScheme.LEGACY_ID.equals(id) ? SLH_DSA_128S.id() : id;
     for (final SealScheme s : ALL) {
-      if (s.id().equals(id)) {
+      if (s.id().equals(wanted)) {
         return Optional.of(s);
       }
     }

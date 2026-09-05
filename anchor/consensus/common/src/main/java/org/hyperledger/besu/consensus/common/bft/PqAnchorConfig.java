@@ -205,6 +205,30 @@ public final class PqAnchorConfig {
   /** Environment variable twin of {@link #PROPERTY_ANCHOR_INTERVAL}. */
   public static final String ENV_ANCHOR_INTERVAL = "AERE_PQ_ANCHOR_INTERVAL";
 
+  /**
+   * System property naming the INTERVAL SCHEDULE: "h:interval,h:interval". From each height h the
+   * certificate is carried every {@code interval} blocks instead of {@link #PROPERTY_ANCHOR_INTERVAL}.
+   * D-336 (2026-09-04): a hybrid anchor is ~53 KB, so at interval 32 the chain costs ~8.35 GB per
+   * month per node; a scheduled interval lets the fleet move to 128 at a coordinated height.
+   */
+  public static final String PROPERTY_ANCHOR_INTERVAL_SCHEDULE = "aere.pq.anchorIntervalSchedule";
+
+  /** Environment variable twin of {@link #PROPERTY_ANCHOR_INTERVAL_SCHEDULE}. */
+  public static final String ENV_ANCHOR_INTERVAL_SCHEDULE = "AERE_PQ_ANCHOR_INTERVAL_SCHEDULE";
+
+  /**
+   * AERE ANCHOR V2 (2026-09-03): from this height every anchor header carries the SCHEME-TAGGED
+   * certificate (PqAnchorV2: Falcon-512 plus every extra scheme the scheme schedule names at the
+   * parent height, K seals per scheme) and vanityData is the v2 digest under "AERE-PQ-ANCHOR-2".
+   * Below it nothing changes. A v2 certificate is refused below this height and a v1 one from it,
+   * so the switch is a consensus fork: every node of the fleet must carry the same value, exactly
+   * like {@link #PROPERTY_ANCHOR_BLOCK}. Absent means never. Env: {@code AERE_PQ_ANCHOR_V2_BLOCK}.
+   */
+  public static final String PROPERTY_ANCHOR_V2_BLOCK = "aere.pq.anchorV2Block";
+
+  /** Environment variable twin of {@link #PROPERTY_ANCHOR_V2_BLOCK}. */
+  public static final String ENV_ANCHOR_V2_BLOCK = "AERE_PQ_ANCHOR_V2_BLOCK";
+
   /** Environment variable twin of {@link #PROPERTY_ANCHOR_BLOCK}. */
   public static final String ENV_ANCHOR_BLOCK = "AERE_PQ_ANCHOR_BLOCK";
 
@@ -248,6 +272,8 @@ public final class PqAnchorConfig {
     {PROPERTY_MIN_SEALS_CEILING, ENV_MIN_SEALS_CEILING},
     {PROPERTY_MAX_SEALS, ENV_MAX_SEALS},
     {PROPERTY_ANCHOR_INTERVAL, ENV_ANCHOR_INTERVAL},
+    {PROPERTY_ANCHOR_INTERVAL_SCHEDULE, ENV_ANCHOR_INTERVAL_SCHEDULE},
+    {PROPERTY_ANCHOR_V2_BLOCK, ENV_ANCHOR_V2_BLOCK},
     {PROPERTY_DISABLE, ENV_DISABLE}
   };
 
@@ -260,6 +286,8 @@ public final class PqAnchorConfig {
   private final boolean disabled;
   private final OptionalInt maxSealsCarried;
   private final OptionalInt anchorInterval;
+  private final long anchorV2Block;
+  private final NavigableMap<Long, Integer> anchorIntervalSchedule;
 
   /**
    * Build an explicit configuration.
@@ -320,7 +348,99 @@ public final class PqAnchorConfig {
       final boolean disabled,
       final OptionalInt maxSealsCarried,
       final OptionalInt anchorInterval) {
+    this(chainId, anchorBlock, minSealsSchedule, minSealsCeiling, disabled, maxSealsCarried,
+        anchorInterval, NEVER);
+  }
+
+  /**
+   * Full constructor.
+   *
+   * @param anchorV2Block the height from which anchor headers carry the scheme-tagged v2
+   *     certificate and the v2 digest, or {@link #NEVER}
+   */
+  public PqAnchorConfig(
+      final long chainId,
+      final long anchorBlock,
+      final Map<Long, Integer> minSealsSchedule,
+      final OptionalInt minSealsCeiling,
+      final boolean disabled,
+      final OptionalInt maxSealsCarried,
+      final OptionalInt anchorInterval,
+      final long anchorV2Block) {
+    this(chainId, anchorBlock, minSealsSchedule, minSealsCeiling, disabled, maxSealsCarried,
+        anchorInterval, anchorV2Block, new TreeMap<>());
+  }
+
+  /**
+   * Full constructor with the interval schedule (D-336).
+   *
+   * @param anchorIntervalSchedule heights from which the interval changes; every interval must be a
+   *     positive multiple of the base interval and every height must sit on the NEW grid counted
+   *     from H, so that the anchors of the new regime are a subset of the old ones and the change
+   *     never invents an anchor height the old regime did not have
+   */
+  private PqAnchorConfig(
+      final long chainId,
+      final long anchorBlock,
+      final Map<Long, Integer> minSealsSchedule,
+      final OptionalInt minSealsCeiling,
+      final boolean disabled,
+      final OptionalInt maxSealsCarried,
+      final OptionalInt anchorInterval,
+      final long anchorV2Block,
+      final NavigableMap<Long, Integer> anchorIntervalSchedule) {
     this.anchorInterval = anchorInterval;
+    this.anchorV2Block = anchorV2Block;
+    this.anchorIntervalSchedule = new TreeMap<>(anchorIntervalSchedule);
+    if (!this.anchorIntervalSchedule.isEmpty()) {
+      if (anchorInterval.isEmpty()) {
+        throw new IllegalArgumentException(
+            "AERE PQ ANCHOR: " + PROPERTY_ANCHOR_INTERVAL_SCHEDULE + " is set but "
+                + PROPERTY_ANCHOR_INTERVAL + " is not: a schedule changes an interval, it cannot"
+                + " create one");
+      }
+      if (anchorBlock == NEVER) {
+        throw new IllegalArgumentException(
+            "AERE PQ ANCHOR: " + PROPERTY_ANCHOR_INTERVAL_SCHEDULE
+                + " is set but no anchor activation height is");
+      }
+      final int base = anchorInterval.getAsInt();
+      for (final Map.Entry<Long, Integer> e : this.anchorIntervalSchedule.entrySet()) {
+        final long h = e.getKey();
+        final int iv = e.getValue();
+        if (iv < 1 || iv % base != 0) {
+          throw new IllegalArgumentException(
+              "AERE PQ ANCHOR: " + PROPERTY_ANCHOR_INTERVAL_SCHEDULE + " names interval " + iv
+                  + " at " + h + ", which is not a positive multiple of the base interval " + base
+                  + ": the anchors of the new regime must be a subset of the old ones");
+        }
+        if (h < anchorBlock || (h - anchorBlock) % iv != 0) {
+          throw new IllegalArgumentException(
+              "AERE PQ ANCHOR: " + PROPERTY_ANCHOR_INTERVAL_SCHEDULE + " changes the interval to "
+                  + iv + " at " + h + ", which is not on the new grid counted from H=" + anchorBlock
+                  + " ((h - H) % " + iv + " must be 0): the first anchor of the new regime is the"
+                  + " activation height itself, so every node can check it by hand");
+        }
+      }
+    }
+    if (anchorV2Block != NEVER) {
+      if (anchorV2Block < 1) {
+        throw new IllegalArgumentException(
+            "AERE PQ ANCHOR: " + PROPERTY_ANCHOR_V2_BLOCK + " must be at least 1, got " + anchorV2Block);
+      }
+      if (anchorBlock == NEVER) {
+        throw new IllegalArgumentException(
+            "AERE PQ ANCHOR: " + PROPERTY_ANCHOR_V2_BLOCK + "=" + anchorV2Block
+                + " is set but no anchor activation height is: a v2 certificate is a form of the"
+                + " anchor certificate, it cannot exist where no anchor does");
+      }
+      if (anchorV2Block < anchorBlock) {
+        throw new IllegalArgumentException(
+            "AERE PQ ANCHOR: " + PROPERTY_ANCHOR_V2_BLOCK + "=" + anchorV2Block
+                + " is below the anchor activation height " + anchorBlock
+                + "; the v2 form cannot take effect before the anchor rules do");
+      }
+    }
     if (anchorInterval.isPresent() && anchorInterval.getAsInt() < 1) {
       throw new IllegalArgumentException(
           "AERE PQ ANCHOR: "
@@ -550,7 +670,10 @@ public final class PqAnchorConfig {
 
     final PqAnchorConfig bare = strict(block, seals, chain, ceiling, false);
     final PqAnchorConfig config =
-        bare.withMaxSealsCarried(readMaxSeals()).withAnchorInterval(readAnchorInterval());
+        bare.withMaxSealsCarried(readMaxSeals())
+            .withAnchorInterval(readAnchorInterval())
+            .withAnchorIntervalSchedule(readAnchorIntervalSchedule())
+            .withAnchorV2Block(readAnchorV2Block());
     requireMinSealsFloorOrRefuse(config);
     if (config.anchorInterval().isPresent() && config.everActive()) {
       final int iv = config.anchorInterval().getAsInt();
@@ -564,6 +687,13 @@ public final class PqAnchorConfig {
           config.anchorBlock,
           iv,
           String.format("%.1f", 120.5 / iv));
+    }
+    if (!config.anchorIntervalSchedule().isEmpty() && config.everActive()) {
+      LOG.warn(
+          "AERE PQ ANCHOR: interval SCHEDULE in force - {} (height:interval). From each height the"
+              + " certificate is carried every that-many blocks; the anchors of every later regime are"
+              + " a subset of the earlier ones (D-336, disk).",
+          config.anchorIntervalSchedule());
     }
     if (config.maxSealsCarried().isPresent() && config.everActive()) {
       LOG.warn(
@@ -787,6 +917,66 @@ public final class PqAnchorConfig {
    * is a refusal, never a silent fallback, because a weakening asked for and quietly dropped and a
    * weakening quietly APPLIED are both states an operator must never be left guessing between.
    */
+  /**
+   * Read the v2 activation height. Absent means never; an unreadable value is a refusal, because
+   * this height is a consensus fork and a node guessing it differently from its peers rejects
+   * every anchor header its peers accept, or the other way round.
+   */
+  private static long readAnchorV2Block() {
+    final Read v2 = read(PROPERTY_ANCHOR_V2_BLOCK, ENV_ANCHOR_V2_BLOCK);
+    if (!v2.hasValue()) {
+      return NEVER;
+    }
+    try {
+      return Long.parseLong(v2.raw().trim());
+    } catch (final NumberFormatException e) {
+      throw new IllegalArgumentException(
+          REFUSAL_CODE
+              + ": "
+              + PROPERTY_ANCHOR_V2_BLOCK
+              + " is set to '"
+              + v2.raw()
+              + "' from "
+              + v2.source()
+              + ", which is not a whole number. It is NOT ignored: this height decides which form of"
+              + " the anchor certificate is valid, and a node guessing it differently from its peers"
+              + " parts from the chain at the first anchor.");
+    }
+  }
+
+  private static NavigableMap<Long, Integer> readAnchorIntervalSchedule() {
+    final Read sc = read(PROPERTY_ANCHOR_INTERVAL_SCHEDULE, ENV_ANCHOR_INTERVAL_SCHEDULE);
+    final NavigableMap<Long, Integer> out = new TreeMap<>();
+    if (!sc.hasValue()) {
+      return out;
+    }
+    for (final String part : Splitter.on(',').split(sc.raw())) {
+      final String p = part.trim();
+      if (p.isEmpty()) {
+        continue;
+      }
+      final int colon = p.indexOf(':');
+      try {
+        if (colon < 1) {
+          throw new NumberFormatException(p);
+        }
+        out.put(Long.parseLong(p.substring(0, colon).trim()), Integer.parseInt(p.substring(colon + 1).trim()));
+      } catch (final NumberFormatException e) {
+        throw new IllegalArgumentException(
+            REFUSAL_CODE
+                + ": "
+                + PROPERTY_ANCHOR_INTERVAL_SCHEDULE
+                + " is set to '"
+                + sc.raw()
+                + "' from "
+                + sc.source()
+                + ", which is not a list of height:interval. It is NOT ignored: two nodes that read"
+                + " it differently disagree about which headers carry a certificate.");
+      }
+    }
+    return out;
+  }
+
   private static OptionalInt readAnchorInterval() {
     final Read iv = read(PROPERTY_ANCHOR_INTERVAL, ENV_ANCHOR_INTERVAL);
     if (!iv.hasValue()) {
@@ -1173,7 +1363,8 @@ public final class PqAnchorConfig {
     // CAREFUL: the interval is carried across too. A copy method that drops a field along the way
     // is exactly how a disarm or an interval would vanish silently when the other control is set.
     return new PqAnchorConfig(
-        chainId, anchorBlock, minSealsSchedule, minSealsCeiling, disabled, cap, anchorInterval);
+        chainId, anchorBlock, minSealsSchedule, minSealsCeiling, disabled, cap, anchorInterval,
+        anchorV2Block);
   }
 
   /**
@@ -1184,6 +1375,43 @@ public final class PqAnchorConfig {
    */
   public OptionalInt anchorInterval() {
     return anchorInterval;
+  }
+
+  /**
+   * The interval in force at a height: the base interval, or the last scheduled change at or below
+   * the height (D-336).
+   *
+   * @param blockNumber the height
+   * @return the interval in force there; 1 when no interval is configured
+   */
+  public int intervalAt(final long blockNumber) {
+    if (anchorInterval.isEmpty()) {
+      return 1;
+    }
+    final Map.Entry<Long, Integer> e = anchorIntervalSchedule.floorEntry(blockNumber);
+    return e == null ? anchorInterval.getAsInt() : e.getValue();
+  }
+
+  /**
+   * The interval schedule (D-336), possibly empty.
+   *
+   * @return an unmodifiable view, height to interval
+   */
+  public NavigableMap<Long, Integer> anchorIntervalSchedule() {
+    return java.util.Collections.unmodifiableNavigableMap(anchorIntervalSchedule);
+  }
+
+  /**
+   * Return a copy carrying an interval schedule (D-336). Refused unless every entry keeps the new
+   * anchors a subset of the old ones; see the private constructor.
+   *
+   * @param schedule heights to intervals
+   * @return a copy of this configuration carrying the schedule
+   */
+  public PqAnchorConfig withAnchorIntervalSchedule(final Map<Long, Integer> schedule) {
+    return new PqAnchorConfig(
+        chainId, anchorBlock, minSealsSchedule, minSealsCeiling, disabled, maxSealsCarried,
+        anchorInterval, anchorV2Block, new TreeMap<>(schedule));
   }
 
   /**
@@ -1203,7 +1431,7 @@ public final class PqAnchorConfig {
     if (anchorBlock == NEVER || blockNumber < anchorBlock) {
       return false;
     }
-    return (blockNumber - anchorBlock) % anchorInterval.getAsInt() == 0;
+    return (blockNumber - anchorBlock) % intervalAt(blockNumber) == 0;
   }
 
   /**
@@ -1223,6 +1451,39 @@ public final class PqAnchorConfig {
   }
 
   /**
+   * The v2 activation height, or {@link #NEVER}.
+   *
+   * @return the height from which anchor headers carry the scheme-tagged certificate
+   */
+  public long anchorV2Block() {
+    return anchorV2Block;
+  }
+
+  /**
+   * Whether the header at this height must carry the SCHEME-TAGGED (v2) certificate and the v2
+   * digest. True only at an anchor height ({@link #anchorAppliesAt}) at or above the v2 activation
+   * height. The producer and both rules ask THIS question, not one that resembles it.
+   *
+   * @param blockNumber the height
+   * @return true when the v2 form is the only accepted form at this height
+   */
+  public boolean anchorV2AppliesAt(final long blockNumber) {
+    return anchorV2Block != NEVER && blockNumber >= anchorV2Block && anchorAppliesAt(blockNumber);
+  }
+
+  /**
+   * Copy with a v2 activation height.
+   *
+   * @param v2Block the height, or {@link #NEVER}
+   * @return a configuration identical to this one except for the v2 height
+   */
+  public PqAnchorConfig withAnchorV2Block(final long v2Block) {
+    return new PqAnchorConfig(
+        chainId, anchorBlock, minSealsSchedule, minSealsCeiling, disabled, maxSealsCarried,
+        anchorInterval, v2Block, anchorIntervalSchedule);
+  }
+
+  /**
    * Return a copy carrying an anchor interval.
    *
    * <p>THE SECURITY PROPERTY, stated so it can be argued with: block hashes chain, so an anchor at
@@ -1237,7 +1498,8 @@ public final class PqAnchorConfig {
    */
   public PqAnchorConfig withAnchorInterval(final OptionalInt interval) {
     return new PqAnchorConfig(
-        chainId, anchorBlock, minSealsSchedule, minSealsCeiling, disabled, maxSealsCarried, interval);
+        chainId, anchorBlock, minSealsSchedule, minSealsCeiling, disabled, maxSealsCarried, interval,
+        anchorV2Block, anchorIntervalSchedule);
   }
 
   /**

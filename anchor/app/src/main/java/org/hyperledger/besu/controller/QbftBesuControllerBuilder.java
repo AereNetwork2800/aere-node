@@ -41,6 +41,7 @@ import org.hyperledger.besu.consensus.common.bft.BlockTimer;
 import org.hyperledger.besu.consensus.common.bft.EthSynchronizerUpdater;
 import org.hyperledger.besu.consensus.common.bft.EventMultiplexer;
 import org.hyperledger.besu.consensus.common.bft.FalconSealSupport;
+import org.hyperledger.besu.consensus.common.bft.HybridSealSupport;
 import org.hyperledger.besu.consensus.common.bft.MessageTracker;
 import org.hyperledger.besu.consensus.common.bft.PqAnchorConfig;
 import org.hyperledger.besu.consensus.common.bft.PqAnchorSyncModeGuard;
@@ -234,6 +235,14 @@ public class QbftBesuControllerBuilder extends BesuControllerBuilder {
                     .map(h -> !qbftExtraDataCodec.decode(h).getFalconSeals().isEmpty())
                     .orElse(false),
             dataDirectory);
+
+    // D-334 (2026-09-03): the HYBRID configuration (scheme schedule, registry, SLH-DSA key) is
+    // loaded HERE, at startup, and not on first use. Measured on mainnet 2800: a registry the
+    // container user could not read passed every configuration gate (the file existed) and blew up
+    // inside the QBFT state machine at every anchor parent on three armed validators; with a fourth
+    // node restarting the chain stood 125 s. A defect in this configuration must refuse to START,
+    // exactly like the Falcon key above; QbftRound.hybridExtrasOrEmpty is the second net.
+    HybridSealSupport.instance();
 
     // AERE GARDA-CHEIE-MASINA (2026-08-07): the Falcon key loaded must be THIS machine's own.
     //

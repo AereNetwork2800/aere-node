@@ -113,7 +113,11 @@ public class BftBlockInterface implements BlockInterface {
             prevExtraData.getVote(),
             round,
             prevExtraData.getValidators(),
-            prevExtraData.getFalconSeals());
+            prevExtraData.getFalconSeals(),
+            // AERE ANCHOR V2 (2026-09-03, D-328): the scheme-tagged certificate rides along too. Without
+            // this line every v2 header lost its certificate at the round substitution and the fleet
+            // refused its own first v2 anchor (testnet 28001, block 168032, 3 hours stalled).
+            prevExtraData.getHybridSeals());
 
     final BlockHeaderBuilder headerBuilder = BlockHeaderBuilder.fromHeader(block.getHeader());
     headerBuilder

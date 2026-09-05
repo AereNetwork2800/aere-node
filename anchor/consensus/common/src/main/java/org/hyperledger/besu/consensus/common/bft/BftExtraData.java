@@ -28,6 +28,7 @@ import org.hyperledger.besu.ethereum.core.ParsedExtraData;
 
 import java.util.Collection;
 import java.util.Collections;
+import java.util.List;
 import java.util.Optional;
 
 import org.apache.tuweni.bytes.Bytes;
@@ -46,6 +47,8 @@ public class BftExtraData implements ParsedExtraData {
    * committed seals or the block/header hash.
    */
   private final Collection<FalconSeal> falconSeals;
+  /** AERE ANCHOR V2: the scheme-tagged certificate; empty on every header below the v2 height. */
+  private final List<SchemeSeal> hybridSeals;
 
   /**
    * Instantiates a new Bft extra data (no Falcon seals). Retained for callers, notably the IBFT
@@ -83,7 +86,30 @@ public class BftExtraData implements ParsedExtraData {
       final int round,
       final Collection<Address> validators,
       final Collection<FalconSeal> falconSeals) {
+    this(vanityData, seals, vote, round, validators, falconSeals, Collections.emptyList());
+  }
+
+  /**
+   * Full constructor.
+   *
+   * @param hybridSeals the scheme-tagged (v2) certificate, or empty; a header carries the v1 Falcon
+   *     list OR the v2 certificate, never both
+   */
+  public BftExtraData(
+      final Bytes vanityData,
+      final Collection<SECPSignature> seals,
+      final Optional<Vote> vote,
+      final int round,
+      final Collection<Address> validators,
+      final Collection<FalconSeal> falconSeals,
+      final List<SchemeSeal> hybridSeals) {
     checkNotNull(vanityData);
+    checkNotNull(hybridSeals);
+    if (!hybridSeals.isEmpty() && falconSeals != null && !falconSeals.isEmpty()) {
+      throw new IllegalArgumentException(
+          "AERE ANCHOR V2: a header carries the v1 Falcon list OR the v2 certificate, not both");
+    }
+    this.hybridSeals = List.copyOf(hybridSeals);
     checkNotNull(seals);
     checkNotNull(validators);
     checkNotNull(falconSeals);
@@ -149,6 +175,15 @@ public class BftExtraData implements ParsedExtraData {
     return falconSeals;
   }
 
+  /**
+   * The scheme-tagged (v2) certificate.
+   *
+   * @return the v2 seals, canonical order; empty below the v2 height
+   */
+  public List<SchemeSeal> getHybridSeals() {
+    return hybridSeals;
+  }
+
   @Override
   public String toString() {
     return "BftExtraData{"
@@ -164,6 +199,8 @@ public class BftExtraData implements ParsedExtraData {
         + round
         + ", falconSeals="
         + falconSeals
+        + ", hybridSeals="
+        + hybridSeals
         + '}';
   }
 }

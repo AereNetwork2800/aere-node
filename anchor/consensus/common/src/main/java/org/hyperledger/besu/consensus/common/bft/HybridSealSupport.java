@@ -127,7 +127,7 @@ public final class HybridSealSupport {
   }
 
   /** Drops the cached instance, for tests only. */
-  static void resetForTesting() {
+  public static void resetForTesting() {
     instance = null;
   }
 

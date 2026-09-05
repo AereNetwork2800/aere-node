@@ -270,6 +270,14 @@ public class QbftController implements QbftEventHandler {
       return;
     }
     PqSealCache.instance().record(head, headHeader.getHash(), List.of(seal.get()));
+    // D-339 (2026-09-04): the hybrid extras ride the SAME late commits, and until today this path
+    // dropped them. The anchor needs K seals of EVERY scheme, so a salvaged Falcon seal without its
+    // SLH-DSA twin still left the proposer short and the anchor still lost its round.
+    final List<org.hyperledger.besu.consensus.common.bft.SchemeSeal> extras =
+        commit.getExtraSeals();
+    if (!extras.isEmpty()) {
+      PqSealCache.instance().recordExtras(head, headHeader.getHash(), extras);
+    }
     LOG.trace("AERE D-227: salvaged a late Falcon seal for imported block {}", head);
   }
 

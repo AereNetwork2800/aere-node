@@ -18,18 +18,28 @@ import org.hyperledger.besu.consensus.common.bft.BftContext;
 import org.hyperledger.besu.consensus.common.bft.BftExtraData;
 import org.hyperledger.besu.consensus.common.bft.FalconSeal;
 import org.hyperledger.besu.consensus.common.bft.FalconSealSupport;
+import org.hyperledger.besu.consensus.common.bft.HybridSealSupport;
+import org.hyperledger.besu.consensus.common.bft.HybridSignerRegistry;
 import org.hyperledger.besu.consensus.common.bft.PqAnchor;
 import org.hyperledger.besu.consensus.common.bft.PqAnchorConfig;
 import org.hyperledger.besu.consensus.common.bft.PqAnchorLapse;
+import org.hyperledger.besu.consensus.common.bft.PqAnchorV2;
 import org.hyperledger.besu.consensus.common.bft.PqSignerRegistry;
+import org.hyperledger.besu.consensus.common.bft.SchemeSeal;
+import org.hyperledger.besu.consensus.common.bft.SealScheme;
+import org.hyperledger.besu.consensus.common.bft.SealSchemes;
 import org.hyperledger.besu.consensus.qbft.QbftExtraDataCodec;
 import org.hyperledger.besu.datatypes.Address;
 import org.hyperledger.besu.ethereum.ProtocolContext;
 import org.hyperledger.besu.ethereum.core.BlockHeader;
 import org.hyperledger.besu.ethereum.mainnet.AttachedBlockHeaderValidationRule;
 
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
+import java.util.Optional;
 import java.util.List;
 import java.util.OptionalInt;
 import java.util.Set;
@@ -171,6 +181,18 @@ public class PqAnchorSealsRule implements AttachedBlockHeaderValidationRule {
       observeValidatorsForDiagnostics(parent, protocolContext);
 
       final BftExtraData extraData = extraDataCodec.decodeRaw(header.getExtraData());
+      // AERE ANCHOR V2 (2026-09-03): one form per height, both directions refused (see R1).
+      if (config.anchorV2AppliesAt(number)) {
+        return judgeV2(number, parent, extraData, protocolContext);
+      }
+      if (!extraData.getHybridSeals().isEmpty()) {
+        LOG.warn(
+            "AERE PQ ANCHOR (R2): block {} REJECTED - carries a v2 (scheme-tagged) certificate below"
+                + " the v2 activation height {}.",
+            number,
+            config.anchorV2Block());
+        return false;
+      }
       final List<FalconSeal> certificate = List.copyOf(extraData.getFalconSeals());
       final int k = certificate.size();
 
@@ -244,59 +266,9 @@ public class PqAnchorSealsRule implements AttachedBlockHeaderValidationRule {
           PqAnchor.commitMessage(
               config.chainId(), parent.getNumber(), parent.getHash().getBytes());
 
-      final Set<Address> counted = new HashSet<>();
-      for (final FalconSeal seal : certificate) {
-        final int index = seal.getValidatorIndex();
-        // D-081: the key set is resolved AT THE PARENT'S HEIGHT, because that is the block these
-        // seals commit to. Resolving at this block's height would be wrong by one block, and at a
-        // rotation height "wrong by one block" is a different key set and a permanent chain stop.
-        // D2 (b-v2): the HISTORY door. This rule judges a header this node received, at the
-        // PARENT's height, which is the height the certificate commits to. It must refuse a
-        // height it has no registry binding for rather than answer from its own head.
-        final Address signer =
-            registry.addressForIndexAtHistoric(parent.getNumber(), index);
-        if (signer == null) {
-          LOG.warn(
-              "AERE PQ ANCHOR (R2): block {} REJECTED - certificate carries index {}, which the "
-                  + "registry does not bind to any validator address. An unbound index cannot be "
-                  + "shown to be eligible, so it is refused rather than skipped.",
-              number,
-              index);
-          return false;
-        }
-        if (!eligible.contains(signer)) {
-          LOG.warn(
-              "AERE PQ ANCHOR (R2): block {} REJECTED - certificate carries index {} (address {}), "
-                  + "which was NOT a validator of the parent block {}.",
-              number,
-              index,
-              signer,
-              parent.getNumber());
-          return false;
-        }
-        if (!counted.add(signer)) {
-          LOG.warn(
-              "AERE PQ ANCHOR (R2): block {} REJECTED - two distinct registry indices, including "
-                  + "{}, resolve to the same validator address {}. That would let one validator be "
-                  + "counted twice despite strictly increasing indices.",
-              number,
-              index,
-              signer);
-          return false;
-        }
-        if (!registry.verifyAtHistoric(
-            parent.getNumber(), index, message, seal.getSignature())) {
-          LOG.warn(
-              "AERE PQ ANCHOR (R2): block {} REJECTED - the Falcon signature from index {} "
-                  + "(address {}) does not verify over M(parent {}).",
-              number,
-              index,
-              signer,
-              parent.getNumber());
-          return false;
-        }
+      if (!falconSealsVerify(number, parent, eligible, message, certificate)) {
+        return false;
       }
-
       LOG.debug(
           "AERE PQ ANCHOR (R2): block {} accepted with {} verified Falcon seal(s) over parent {} "
               + "(threshold K={}, |parent validators|={}).",
@@ -329,6 +301,211 @@ public class PqAnchorSealsRule implements AttachedBlockHeaderValidationRule {
    * @param number its height
    * @return true iff the carried certificate decodes and its indices are distinct and non-negative
    */
+  /**
+   * The Falcon half, shared by the v1 and the v2 form: every seal from an index the registry binds
+   * to a validator of the parent, no two indices on one address, each verifying over M(parent).
+   */
+  private boolean falconSealsVerify(
+      final long number,
+      final BlockHeader parent,
+      final Set<Address> eligible,
+      final Bytes32 message,
+      final List<FalconSeal> certificate) {
+    final Set<Address> counted = new HashSet<>();
+    for (final FalconSeal seal : certificate) {
+      final int index = seal.getValidatorIndex();
+      // D-081: the key set is resolved AT THE PARENT'S HEIGHT, because that is the block these
+      // seals commit to. Resolving at this block's height would be wrong by one block, and at a
+      // rotation height "wrong by one block" is a different key set and a permanent chain stop.
+      // D2 (b-v2): the HISTORY door. This rule judges a header this node received, at the
+      // PARENT's height, which is the height the certificate commits to. It must refuse a
+      // height it has no registry binding for rather than answer from its own head.
+      final Address signer =
+          registry.addressForIndexAtHistoric(parent.getNumber(), index);
+      if (signer == null) {
+        LOG.warn(
+            "AERE PQ ANCHOR (R2): block {} REJECTED - certificate carries index {}, which the "
+                + "registry does not bind to any validator address. An unbound index cannot be "
+                + "shown to be eligible, so it is refused rather than skipped.",
+            number,
+            index);
+        return false;
+      }
+      if (!eligible.contains(signer)) {
+        LOG.warn(
+            "AERE PQ ANCHOR (R2): block {} REJECTED - certificate carries index {} (address {}), "
+                + "which was NOT a validator of the parent block {}.",
+            number,
+            index,
+            signer,
+            parent.getNumber());
+        return false;
+      }
+      if (!counted.add(signer)) {
+        LOG.warn(
+            "AERE PQ ANCHOR (R2): block {} REJECTED - two distinct registry indices, including "
+                + "{}, resolve to the same validator address {}. That would let one validator be "
+                + "counted twice despite strictly increasing indices.",
+            number,
+            index,
+            signer);
+        return false;
+      }
+      if (!registry.verifyAtHistoric(
+          parent.getNumber(), index, message, seal.getSignature())) {
+        LOG.warn(
+            "AERE PQ ANCHOR (R2): block {} REJECTED - the Falcon signature from index {} "
+                + "(address {}) does not verify over M(parent {}).",
+            number,
+            index,
+            signer,
+            parent.getNumber());
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * AERE ANCHOR V2: the scheme-tagged certificate. K Falcon seals verified exactly as in v1, and for
+   * EVERY extra scheme the scheme schedule names at the parent height, K seals that (a) come from an
+   * index also carrying a Falcon seal in this certificate and (b) verify under the hybrid registry's
+   * key for that index and scheme over the same M(parent). A scheme the schedule does not name is
+   * refused, a missing registry is refused: a node that cannot verify has not proved the header good.
+   */
+  private boolean judgeV2(
+      final long number,
+      final BlockHeader parent,
+      final BftExtraData extraData,
+      final ProtocolContext protocolContext) {
+    final List<SchemeSeal> seals = extraData.getHybridSeals();
+    if (seals.isEmpty()) {
+      LOG.warn(
+          "AERE PQ ANCHOR (R2): block {} REJECTED - at or above the v2 activation height {} the header"
+              + " carries no scheme-tagged certificate.",
+          number,
+          config.anchorV2Block());
+      return false;
+    }
+    final int required = config.minSealsAt(number);
+    final List<FalconSeal> falcon = new ArrayList<>();
+    final Set<Integer> falconIndices = new HashSet<>();
+    for (final SchemeSeal s : seals) {
+      if (s.getSchemeWireId() == SealSchemes.FALCON_512.wireId()) {
+        falcon.add(new FalconSeal(s.getValidatorIndex(), s.getSignature()));
+        falconIndices.add(s.getValidatorIndex());
+      }
+    }
+    if (falcon.size() < required) {
+      LOG.warn(
+          "AERE PQ ANCHOR (R2): block {} REJECTED - the v2 certificate has {} Falcon seal(s), below"
+              + " the threshold K={} in force at this height.",
+          number,
+          falcon.size(),
+          required);
+      return false;
+    }
+    final BftContext bftContext = protocolContext.getConsensusContext(BftContext.class);
+    final Collection<Address> parentValidators =
+        bftContext.getValidatorProvider().getValidatorsForBlock(parent);
+    if (parentValidators == null || parentValidators.isEmpty()) {
+      LOG.warn(
+          "AERE PQ ANCHOR (R2): block {} REJECTED - the validator set of the parent block {} could"
+              + " not be resolved, so seal eligibility cannot be decided.",
+          number,
+          parent.getNumber());
+      return false;
+    }
+    final Set<Address> eligible = new HashSet<>(parentValidators);
+    final Bytes32 message =
+        PqAnchor.commitMessage(config.chainId(), parent.getNumber(), parent.getHash().getBytes());
+    if (!falcon.isEmpty() && !falconSealsVerify(number, parent, eligible, message, falcon)) {
+      return false;
+    }
+    final HybridSealSupport hybrid = HybridSealSupport.instance();
+    final Set<String> requiredSchemes = new HashSet<>();
+    hybrid.schedule().ifPresent(sch -> requiredSchemes.addAll(sch.schemesAt(parent.getNumber())));
+    requiredSchemes.remove(SealSchemes.FALCON_512.id());
+    final Map<String, Integer> counted = new HashMap<>();
+    for (final SchemeSeal s : seals) {
+      if (s.getSchemeWireId() == SealSchemes.FALCON_512.wireId()) {
+        continue;
+      }
+      final Optional<SealScheme> scheme = SealSchemes.byWireId(s.getSchemeWireId());
+      if (scheme.isEmpty() || !requiredSchemes.contains(scheme.get().id())) {
+        LOG.warn(
+            "AERE PQ ANCHOR (R2): block {} REJECTED - the v2 certificate carries a seal of scheme 0x{},"
+                + " which the scheme schedule does not name at the parent height {} (named: {}).",
+            number,
+            Integer.toHexString(s.getSchemeWireId() & 0xff),
+            parent.getNumber(),
+            requiredSchemes);
+        return false;
+      }
+      if (!falconIndices.contains(s.getValidatorIndex())) {
+        LOG.warn(
+            "AERE PQ ANCHOR (R2): block {} REJECTED - a {} seal from index {} is not bound to a Falcon"
+                + " seal of the same index in this certificate.",
+            number,
+            scheme.get().id(),
+            s.getValidatorIndex());
+        return false;
+      }
+      final Optional<HybridSignerRegistry> registry = hybrid.registry();
+      if (registry.isEmpty()) {
+        LOG.warn(
+            "AERE PQ ANCHOR (R2): block {} REJECTED - the certificate carries {} seals and this node"
+                + " has NO hybrid registry loaded, so it cannot verify them. A node that cannot"
+                + " verify has not proved the header good.",
+            number,
+            scheme.get().id());
+        return false;
+      }
+      final Optional<byte[]> pk = registry.get().publicKey(s.getValidatorIndex(), scheme.get().id());
+      if (pk.isEmpty()) {
+        LOG.warn(
+            "AERE PQ ANCHOR (R2): block {} REJECTED - the hybrid registry holds no {} key for index {}.",
+            number,
+            scheme.get().id(),
+            s.getValidatorIndex());
+        return false;
+      }
+      if (!scheme.get().verifyRaw(pk.get(), message.toArray(), s.getSignature().toArray())) {
+        LOG.warn(
+            "AERE PQ ANCHOR (R2): block {} REJECTED - the {} signature from index {} does not verify"
+                + " over M(parent {}).",
+            number,
+            scheme.get().id(),
+            s.getValidatorIndex(),
+            parent.getNumber());
+        return false;
+      }
+      counted.merge(scheme.get().id(), 1, Integer::sum);
+    }
+    for (final String schemeId : requiredSchemes) {
+      final int have = counted.getOrDefault(schemeId, 0);
+      if (have < required) {
+        LOG.warn(
+            "AERE PQ ANCHOR (R2): block {} REJECTED - the v2 certificate has {} valid {} seal(s), below"
+                + " the threshold K={} the schedule demands of every named scheme.",
+            number,
+            have,
+            schemeId,
+            required);
+        return false;
+      }
+    }
+    LOG.debug(
+        "AERE PQ ANCHOR (R2): block {} accepted with a {}-seal scheme-tagged certificate over parent"
+            + " {} (K={} per scheme, schemes={}).",
+        number,
+        seals.size(),
+        parent.getNumber(),
+        required,
+        requiredSchemes);
+    return true;
+  }
+
   private boolean acceptAsWrittenInsideLapse(final BlockHeader header, final long number) {
     try {
       final BftExtraData extraData = extraDataCodec.decodeRaw(header.getExtraData());

@@ -68,6 +68,20 @@ public class Commit extends BftMessage<CommitPayload> {
    *
    * @return the digest
    */
+  /**
+   * D-339 (2026-09-04): the hybrid extra seals this Commit carries, as a plain accessor.
+   *
+   * <p>It exists so the two places that keep seals out of a dying message (the late-seal salvage in
+   * the controller and the no-proposal path in the round) do not have to reach through the signed
+   * payload. Reaching through it also broke every test that mocks a Commit, which is exactly the
+   * kind of surprise a wrapper class is meant to absorb.
+   *
+   * @return the non-Falcon scheme seals, empty on every commit that carries none
+   */
+  public java.util.List<org.hyperledger.besu.consensus.common.bft.SchemeSeal> getExtraSeals() {
+    return getPayload().getExtraSeals();
+  }
+
   public Hash getDigest() {
     return getPayload().getDigest();
   }

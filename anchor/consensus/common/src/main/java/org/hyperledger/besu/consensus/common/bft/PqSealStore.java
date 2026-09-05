@@ -84,6 +84,14 @@ public final class PqSealStore {
   /** The temporary file the atomic write goes through before the rename. */
   public static final String TEMP_FILE_NAME = "aere-pq-seals.rlp.tmp";
 
+  /**
+   * D-330 (2026-09-03): the PREVIOUS slot. The main file holds the highest height heard, which can be
+   * a proposal that never imported (testnet 28001: the file held 168032 while the head was 168031,
+   * and after a fleet-wide restart every node had zero seals for the head). The previous slot keeps
+   * what the main file held before its last rotation, so the head's seals survive one extra height.
+   */
+  public static final String PREVIOUS_FILE_NAME = "aere-pq-seals-anterior.rlp";
+
   /** Domain label, so a file written for any other purpose cannot be read as a seal set. */
   public static final String DOMAIN = "AERE-PQ-SEALSTORE-1";
 
@@ -117,6 +125,16 @@ public final class PqSealStore {
    */
   public static Path fileIn(final Path dataDirectory) {
     return dataDirectory.resolve(FILE_NAME);
+  }
+
+  /**
+   * The previous-slot file beside {@link #fileIn}.
+   *
+   * @param dataDirectory the node data directory
+   * @return the previous slot's path
+   */
+  public static Path previousFileIn(final Path dataDirectory) {
+    return dataDirectory.resolve(PREVIOUS_FILE_NAME);
   }
 
   /**

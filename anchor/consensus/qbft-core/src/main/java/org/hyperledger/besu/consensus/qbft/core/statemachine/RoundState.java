@@ -212,6 +212,18 @@ public class RoundState {
    *
    * @return the gossiped Falcon seals (possibly empty, never null)
    */
+  /**
+   * AERE ANCHOR V2: the extra (non-Falcon) scheme seals gossiped on the collected commit messages,
+   * raw and unverified, for the seal cache and the v2 certificate producer.
+   *
+   * @return the gossiped scheme seals (possibly empty, never null)
+   */
+  public java.util.List<org.hyperledger.besu.consensus.common.bft.SchemeSeal> getExtraSeals() {
+    return commitMessages.values().stream()
+        .flatMap(cp -> cp.getSignedPayload().getPayload().getExtraSeals().stream())
+        .collect(Collectors.toList());
+  }
+
   public Collection<FalconSeal> getFalconSeals() {
     return commitMessages.values().stream()
         .map(cp -> cp.getSignedPayload().getPayload().getFalconSeal())

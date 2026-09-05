@@ -185,7 +185,24 @@ public final class HybridSignerRegistry {
     if (perScheme == null) {
       return Optional.empty();
     }
-    return Optional.ofNullable(perScheme.get(schemeId)).map(byte[]::clone);
+    final byte[] exact = perScheme.get(schemeId);
+    if (exact != null) {
+      return Optional.of(exact.clone());
+    }
+    // D-325 (2026-09-03): a registry written with an ALIAS of a scheme id ("slh-dsa-128s") answers a
+    // lookup by the canonical id ("slh-dsa-sha2-128s") and the other way round. Stored names are
+    // kept as written so the registry's canonical hash does not move under a file that did not.
+    final String wanted = canonicalId(schemeId);
+    for (final Map.Entry<String, byte[]> e : perScheme.entrySet()) {
+      if (canonicalId(e.getKey()).equals(wanted)) {
+        return Optional.of(e.getValue().clone());
+      }
+    }
+    return Optional.empty();
+  }
+
+  private static String canonicalId(final String schemeId) {
+    return SealSchemes.byId(schemeId).map(SealScheme::id).orElse(schemeId);
   }
 
   /** The 20-byte address bound to {@code index}, or empty. */
@@ -196,7 +213,11 @@ public final class HybridSignerRegistry {
   /** How many indices hold a key under {@code schemeId}. The arming gate for a scheme asks this:
    * arming a K-of-N threshold under a scheme with coverage below K would be a chain stop. */
   public int coverage(final String schemeId) {
-    return (int) keys.values().stream().filter(m -> m.containsKey(schemeId)).count();
+    final String wanted = canonicalId(schemeId);
+    return (int)
+        keys.values().stream()
+            .filter(m -> m.keySet().stream().anyMatch(k -> canonicalId(k).equals(wanted)))
+            .count();
   }
 
   /** The canonical hash: domain || chainId || count || per index asc: index, addr, schemeCount,

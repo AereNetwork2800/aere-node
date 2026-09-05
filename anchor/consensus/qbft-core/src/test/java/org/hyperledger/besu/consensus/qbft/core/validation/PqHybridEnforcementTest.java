@@ -111,7 +111,8 @@ public class PqHybridEnforcementTest {
   }
 
   private PqCommitEnforcement hibrid() {
-    return new PqCommitEnforcement(H_ARMARE, registruFalcon(), orar, registry);
+    // every height counts as an anchor parent here, so the refusals below keep their meaning
+    return new PqCommitEnforcement(H_ARMARE, registruFalcon(), orar, registry, h -> true);
   }
 
   private FalconSeal sigiliuFalcon(final int index) {
@@ -291,5 +292,21 @@ public class PqHybridEnforcementTest {
     assertThat(registry.coverage(SealSchemes.SLH_DSA_128S.id())).isEqualTo(1);
     assertThat(registry.address(0)).isPresent();
     assertThat(Map.of()).isEmpty();
+  }
+
+  /** D-329 (2026-09-03): off the anchor parents the extra seals are neither demanded nor emitted. */
+  @Test
+  void offTheAnchorParentsACommitWithoutExtrasStillCounts() {
+    final PqCommitEnforcement pe =
+        new PqCommitEnforcement(H_ARMARE, registruFalcon(), orar, registry, h -> false);
+    final FalconSeal falcon = sigiliuFalcon(0);
+    assertThat(pe.refusal(H_HIBRID, VALIDATOR_0, DIGEST, java.util.Optional.of(falcon), java.util.List.of()))
+        .describedAs("no extras demanded where the successor is not an anchor")
+        .isEmpty();
+    final PqCommitEnforcement peOn =
+        new PqCommitEnforcement(H_ARMARE, registruFalcon(), orar, registry, h -> true);
+    assertThat(peOn.refusal(H_HIBRID, VALIDATOR_0, DIGEST, java.util.Optional.of(falcon), java.util.List.of()))
+        .describedAs("the same commit IS refused where the successor is an anchor")
+        .isPresent();
   }
 }

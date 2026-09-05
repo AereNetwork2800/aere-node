@@ -26,6 +26,8 @@ import static org.hyperledger.besu.consensus.common.bft.Vote.DROP_BYTE_VALUE;
 import org.hyperledger.besu.consensus.common.bft.BftExtraData;
 import org.hyperledger.besu.consensus.common.bft.BftExtraDataCodec;
 import org.hyperledger.besu.consensus.common.bft.FalconSeal;
+import org.hyperledger.besu.consensus.common.bft.PqAnchorV2;
+import org.hyperledger.besu.consensus.common.bft.SchemeSeal;
 import org.hyperledger.besu.consensus.common.bft.Vote;
 import org.hyperledger.besu.consensus.common.validator.VoteType;
 import org.hyperledger.besu.crypto.SECPSignature;
@@ -123,18 +125,43 @@ public class QbftExtraDataCodec extends BftExtraDataCodec {
     // Backward-tolerant: older/exclude/no-certificate encodings without this element decode to an
     // empty list.
     final List<FalconSeal> falconSeals;
+    final List<SchemeSeal> hybridSeals;
     if (!rlpInput.isEndOfCurrentList()) {
-      falconSeals =
-          rlpInput.readList(
-              rlp -> {
-                rlp.enterList();
-                final int idx = rlp.readIntScalar();
-                final Bytes sig = rlp.readBytes();
-                rlp.leaveList();
-                return new FalconSeal(idx, sig);
-              });
+      // AERE ANCHOR V2 (2026-09-03): the sixth element is EITHER the v1 Falcon list
+      // RLP[[idx,sig],...] OR the scheme-tagged v2 certificate RLP[2,[[scheme,idx,sig],...]].
+      // They cannot be confused: v1 opens with a LIST, v2 with the SCALAR 2. The raw bytes are
+      // taken first so the v2 decoder can enforce its canonical round trip on exactly what the
+      // header carried; the codec's own round trip (gate 2 below) then covers both forms.
+      final Bytes certificateRaw = rlpInput.readAsRlp().raw();
+      final RLPInput probe = new BytesValueRLPInput(certificateRaw, false);
+      probe.enterList();
+      final boolean v2 = !probe.isEndOfCurrentList() && !probe.nextIsList();
+      if (v2) {
+        falconSeals = Collections.emptyList();
+        try {
+          hybridSeals = PqAnchorV2.decode(certificateRaw);
+        } catch (final RuntimeException e) {
+          throw new RLPException(
+              "AERE ANCHOR V2: the header's certificate does not decode as a canonical v2"
+                  + " certificate: "
+                  + e.getMessage());
+        }
+      } else {
+        hybridSeals = Collections.emptyList();
+        falconSeals =
+            new BytesValueRLPInput(certificateRaw, false)
+                .readList(
+                    rlp -> {
+                      rlp.enterList();
+                      final int idx = rlp.readIntScalar();
+                      final Bytes sig = rlp.readBytes();
+                      rlp.leaveList();
+                      return new FalconSeal(idx, sig);
+                    });
+      }
     } else {
       falconSeals = Collections.emptyList();
+      hybridSeals = Collections.emptyList();
     }
 
     // AERE FIX-MALEABILITATE-BLOC (2026-08-01), gate 1 of 2: the leave is STRICT.
@@ -150,7 +177,7 @@ public class QbftExtraDataCodec extends BftExtraDataCodec {
     rlpInput.leaveList();
 
     final BftExtraData decoded =
-        new BftExtraData(vanityData, seals, vote, round, validators, falconSeals);
+        new BftExtraData(vanityData, seals, vote, round, validators, falconSeals, hybridSeals);
 
     // AERE FIX-MALEABILITATE-BLOC (2026-08-01), gate 2 of 2: CANONICAL ROUND TRIP.
     //
@@ -204,7 +231,10 @@ public class QbftExtraDataCodec extends BftExtraDataCodec {
         // committed-seal hash and the on-chain block hash are byte-identical to upstream Besu, and a
         // header with no certificate is byte-identical to upstream too, so the Falcon seals are
         // never part of any signed pre-image and never disturb the block hash.
-        if (!bftExtraData.getFalconSeals().isEmpty()) {
+        if (!bftExtraData.getHybridSeals().isEmpty()) {
+          // AERE ANCHOR V2: the scheme-tagged certificate, canonical bytes, in the same slot.
+          encoder.writeRaw(PqAnchorV2.encode(bftExtraData.getHybridSeals()));
+        } else if (!bftExtraData.getFalconSeals().isEmpty()) {
           encoder.writeList(
               bftExtraData.getFalconSeals(),
               (falconSeal, rlp) -> {

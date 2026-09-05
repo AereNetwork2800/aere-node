@@ -244,7 +244,9 @@ public class PqAnchorConfigTest {
     // set, with no anchor height, is no longer "a node with no anchor configuration"; it becomes
     // one with an incomplete configuration, and it refuses to start. A cap or an interval with no
     // anchor means nothing, and it is better for it to shout than to keep quiet.
-    assertThat(reader.accesses).hasSize(14);
+    // 16 since 2026-09-03: the v2 activation height (property + environment) joined the names
+    // 18 since 2026-09-04: the interval SCHEDULE (D-336, disk) joined them, between the interval and the v2 height
+    assertThat(reader.accesses).hasSize(18);
     assertThat(reader.accesses)
         .containsExactly(
             "property:" + PqAnchorConfig.PROPERTY_ANCHOR_BLOCK,
@@ -261,6 +263,12 @@ public class PqAnchorConfigTest {
             "environment:" + PqAnchorConfig.ENV_MAX_SEALS,
             "property:" + PqAnchorConfig.PROPERTY_ANCHOR_INTERVAL,
             "environment:" + PqAnchorConfig.ENV_ANCHOR_INTERVAL,
+            "property:" + PqAnchorConfig.PROPERTY_ANCHOR_INTERVAL_SCHEDULE,
+            "environment:" + PqAnchorConfig.ENV_ANCHOR_INTERVAL_SCHEDULE,
+            // added 2026-09-03 with the scheme-tagged (v2) certificate: its activation height sits
+            // between the interval and the disarm, as in ANCHOR_NAMES
+            "property:" + PqAnchorConfig.PROPERTY_ANCHOR_V2_BLOCK,
+            "environment:" + PqAnchorConfig.ENV_ANCHOR_V2_BLOCK,
             "property:" + PqAnchorConfig.PROPERTY_DISABLE,
             "environment:" + PqAnchorConfig.ENV_DISABLE);
   }
@@ -694,4 +702,53 @@ public class PqAnchorConfigTest {
     assertThatThrownBy(PqAnchorConfig::fromSystemConfiguration)
         .hasMessageContaining("SOURCE    environment variable " + PqAnchorConfig.ENV_ANCHOR_BLOCK);
   }
+  // ---- D-336: the interval schedule -------------------------------------------------------------
+
+  private static PqAnchorConfig every32() {
+    return new PqAnchorConfig(2800L, 1000L, schedule(), OptionalInt.empty(), false)
+        .withAnchorInterval(OptionalInt.of(32));
+  }
+
+  @Test
+  public void aScheduledIntervalKeepsTheOldGridBelowTheHeightAndThinsItAbove() {
+    // 1384 = 1000 + 3 * 128: on the new grid AND an old-grid anchor (384 % 32 == 0)
+    final PqAnchorConfig c = every32().withAnchorIntervalSchedule(java.util.Map.of(1384L, 128));
+    assertThat(c.intervalAt(1383L)).isEqualTo(32);
+    assertThat(c.intervalAt(1384L)).isEqualTo(128);
+    assertThat(c.isAnchorHeight(1032L)).isTrue();
+    assertThat(c.isAnchorHeight(1048L)).isFalse();
+    assertThat(c.isAnchorHeight(1352L)).isTrue(); // last old-grid anchor before the change
+    assertThat(c.isAnchorHeight(1384L)).isTrue(); // the activation height is itself an anchor
+    assertThat(c.isAnchorHeight(1416L)).isFalse(); // 1384 + 32: no longer an anchor
+    assertThat(c.isAnchorHeight(1512L)).isTrue(); // 1384 + 128
+    // every anchor of the new regime was an anchor of the old one
+    for (long h = 1384L; h < 1384L + 128L * 20; h++) {
+      if (c.isAnchorHeight(h)) {
+        assertThat(every32().isAnchorHeight(h)).isTrue();
+      }
+    }
+  }
+
+  @Test
+  public void aScheduleHeightOffTheNewGridIsRefused() {
+    assertThatThrownBy(() -> every32().withAnchorIntervalSchedule(java.util.Map.of(1400L, 128)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("not on the new grid");
+  }
+
+  @Test
+  public void anIntervalThatIsNotAMultipleOfTheBaseIsRefused() {
+    assertThatThrownBy(() -> every32().withAnchorIntervalSchedule(java.util.Map.of(1400L, 100)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("not a positive multiple");
+  }
+
+  @Test
+  public void aScheduleWithoutABaseIntervalIsRefused() {
+    final PqAnchorConfig everyBlock = new PqAnchorConfig(2800L, 1000L, schedule(), OptionalInt.empty(), false);
+    assertThatThrownBy(() -> everyBlock.withAnchorIntervalSchedule(java.util.Map.of(1384L, 128)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("cannot create one");
+  }
+
 }

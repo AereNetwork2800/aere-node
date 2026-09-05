@@ -26,12 +26,14 @@ import org.hyperledger.besu.consensus.common.bft.PqSignerRegistry;
 import org.hyperledger.besu.consensus.common.bft.SchemeSeal;
 import org.hyperledger.besu.consensus.common.bft.SealScheme;
 import org.hyperledger.besu.consensus.common.bft.SealSchemes;
+import org.hyperledger.besu.consensus.common.bft.blockcreation.PqAnchorProducer;
 import org.hyperledger.besu.datatypes.Address;
 import org.hyperledger.besu.datatypes.Hash;
 
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.LongPredicate;
 
 import org.apache.tuweni.bytes.Bytes;
 
@@ -110,6 +112,7 @@ public final class PqCommitEnforcement {
   // AERE HIBRID: null in Falcon-only mode, which is every node today.
   private final PqSchemeSchedule schemeSchedule;
   private final HybridSignerRegistry hybridRegistry;
+  private final LongPredicate extrasRequiredAt;
 
   /**
    * @param armedFromBlock first block height (inclusive) at which enforcement applies; use
@@ -146,10 +149,41 @@ public final class PqCommitEnforcement {
       final PqSignerRegistry registry,
       final PqSchemeSchedule schemeSchedule,
       final HybridSignerRegistry hybridRegistry) {
+    this(armedFromBlock, registry, schemeSchedule, hybridRegistry, anchorParentByConfig());
+  }
+
+  /**
+   * ANCHOR PARENTS ONLY (2026-09-03, D-329). An SLH-DSA-SHA2-128s signature costs seconds in this
+   * runtime; demanded on EVERY commit it stretched the testnet from 0.5 s to 4 s per block. The
+   * extra seal is only ever USED in the certificate of the next anchor, which is built from the
+   * seals heard over the anchor's PARENT. So the extra scheme seals are required (and emitted, see
+   * QbftRound) only on commits over a block whose successor is an anchor height. Falcon stays on
+   * every commit, exactly as before.
+   *
+   * @return the predicate "the block at this height is the parent of an anchor", from the live
+   *     anchor configuration
+   */
+  public static LongPredicate anchorParentByConfig() {
+    return h -> PqAnchorProducer.config().anchorAppliesAt(h + 1L);
+  }
+
+  /**
+   * Full constructor.
+   *
+   * @param extrasRequiredAt at which heights the extra (non-Falcon) scheme seals are demanded on a
+   *     commit; production passes {@link #anchorParentByConfig()}
+   */
+  public PqCommitEnforcement(
+      final long armedFromBlock,
+      final PqSignerRegistry registry,
+      final PqSchemeSchedule schemeSchedule,
+      final HybridSignerRegistry hybridRegistry,
+      final LongPredicate extrasRequiredAt) {
     this.armedFromBlock = armedFromBlock;
     this.registry = registry;
     this.schemeSchedule = schemeSchedule;
     this.hybridRegistry = hybridRegistry;
+    this.extrasRequiredAt = extrasRequiredAt;
     if ((schemeSchedule == null) != (hybridRegistry == null)) {
       // Half a hybrid configuration is the shape that starts a node believing it enforces
       // something it does not. Refuse at construction, the same stance as every other AERE gate.
@@ -198,7 +232,10 @@ public final class PqCommitEnforcement {
       final Optional<FalconSeal> seal,
       final List<SchemeSeal> extraSeals) {
     final Optional<String> falconVerdict = falconRefusal(height, author, commitDigest, seal);
-    if (falconVerdict.isPresent() || !armedAt(height) || schemeSchedule == null) {
+    if (falconVerdict.isPresent()
+        || !armedAt(height)
+        || schemeSchedule == null
+        || !extrasRequiredAt.test(height)) {
       return falconVerdict;
     }
     return hybridRefusal(height, author, commitDigest, seal.orElseThrow(), extraSeals);

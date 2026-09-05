@@ -167,11 +167,27 @@ public final class PqSealCache {
     if (file == null) {
       return 0;
     }
-    final List<FalconSeal> verified;
+    List<FalconSeal> verified;
     try {
       verified =
           PqSealStore.readVerified(
               file, persistenceChainId, blockNumber, onchainBlockHash, registry);
+      if (verified.isEmpty()) {
+        // MAGAZIA TINE VARFUL (D-330): the main file may hold a later height that never imported;
+        // the previous slot may hold exactly the head. Same verification, same registry.
+        final Path previous = file.resolveSibling(PqSealStore.PREVIOUS_FILE_NAME);
+        verified =
+            PqSealStore.readVerified(
+                previous, persistenceChainId, blockNumber, onchainBlockHash, registry);
+        if (!verified.isEmpty()) {
+          LOG.info(
+              "AERE PERSISTENTA-SIGILII: {} seal(s) for the chain head {} restored from the PREVIOUS slot {}"
+                  + " (the main file held a later height).",
+              verified.size(),
+              blockNumber,
+              previous);
+        }
+      }
     } catch (final RuntimeException e) {
       // readVerified is written not to throw; this is the belt on top of the braces, because an
       // exception escaping here would turn a lost cache into a node that refuses to start.
@@ -253,6 +269,15 @@ public final class PqSealCache {
         return;
       }
       try {
+        // MAGAZIA TINE VARFUL (D-330, 2026-09-03): before the main file moves to a HIGHER height, what it
+        // held becomes the previous slot. The main file may hold a proposal that never imports; the
+        // previous slot then still holds the head, and a restart can restore the head's seals from it.
+        if (persistedBlock >= 0 && blockNumber > persistedBlock && java.nio.file.Files.isRegularFile(file)) {
+          java.nio.file.Files.move(
+              file,
+              file.resolveSibling(PqSealStore.PREVIOUS_FILE_NAME),
+              java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
         PqSealStore.writeAtomically(
             file,
             PqSealStore.encode(
@@ -281,6 +306,60 @@ public final class PqSealCache {
    * @param onchainBlockHash the ON-CHAIN hash of that block
    * @return the seals, sorted by strictly increasing validator index, possibly empty
    */
+  /**
+   * AERE ANCHOR V2: remember the extra (non-Falcon) scheme seals heard on the commits of a block.
+   * Same key as {@link #record}, same window, same idempotence (first seal per validator and
+   * scheme wins). NOT persisted across a restart: a node that restarts holds no extras until it
+   * takes part in one commit, exactly the Falcon situation before PqSealStore, and the producer
+   * then refuses the v2 certificate for one proposer turn rather than writing a short one.
+   *
+   * @param blockNumber the height of the block the seals are over
+   * @param onchainBlockHash the round-independent on-chain hash of that block
+   * @param extraSeals the heard scheme seals, unverified
+   */
+  public void recordExtras(
+      final long blockNumber, final Hash onchainBlockHash, final Collection<SchemeSeal> extraSeals) {
+    synchronized (this) {
+      if (onchainBlockHash == null || extraSeals == null || extraSeals.isEmpty()) {
+        return;
+      }
+      final Entry entry =
+          byHash.computeIfAbsent(onchainBlockHash, unused -> new Entry(blockNumber));
+      for (final SchemeSeal seal : extraSeals) {
+        if (seal == null
+            || seal.getValidatorIndex() < 0
+            || seal.getSignature() == null
+            || seal.getSchemeWireId() == SealSchemes.FALCON_512.wireId()) {
+          continue;
+        }
+        final long key = ((long) seal.getValidatorIndex() << 8) | (seal.getSchemeWireId() & 0xffL);
+        entry.extras.putIfAbsent(key, seal);
+      }
+      if (blockNumber > highestSeen) {
+        highestSeen = blockNumber;
+      }
+      prune();
+    }
+  }
+
+  /**
+   * AERE ANCHOR V2: the extra scheme seals heard for a block, canonical order, unverified.
+   *
+   * @param blockNumber the height
+   * @param onchainBlockHash the round-independent on-chain hash
+   * @return the seals, or empty when nothing was heard under that key
+   */
+  public synchronized List<SchemeSeal> extrasFor(
+      final long blockNumber, final Hash onchainBlockHash) {
+    final Entry entry = byHash.get(onchainBlockHash);
+    if (entry == null || entry.blockNumber != blockNumber) {
+      return List.of();
+    }
+    final List<SchemeSeal> out = new ArrayList<>(entry.extras.values());
+    out.sort(PqAnchorV2.CANONICAL);
+    return out;
+  }
+
   public synchronized List<FalconSeal> sealsFor(
       final long blockNumber, final Hash onchainBlockHash) {
     final Entry entry = byHash.get(onchainBlockHash);
@@ -342,6 +421,8 @@ public final class PqSealCache {
   private static final class Entry {
     private final long blockNumber;
     private final Map<Integer, FalconSeal> seals = new LinkedHashMap<>();
+    /** AERE ANCHOR V2: heard extra (non-Falcon) scheme seals, keyed (index << 8 | wire). */
+    private final Map<Long, SchemeSeal> extras = new LinkedHashMap<>();
 
     private Entry(final long blockNumber) {
       this.blockNumber = blockNumber;

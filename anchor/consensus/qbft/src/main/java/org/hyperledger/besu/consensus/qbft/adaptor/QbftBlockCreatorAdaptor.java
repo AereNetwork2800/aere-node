@@ -118,7 +118,10 @@ public class QbftBlockCreatorAdaptor implements QbftBlockCreator {
               initialExtraData.getVote(),
               roundNumber,
               initialExtraData.getValidators(),
-              initialExtraData.getFalconSeals());
+              initialExtraData.getFalconSeals(),
+              // AERE ANCHOR V2 (2026-09-03, D-328): the sealed block keeps the proposer's v2 certificate
+              // verbatim, exactly as it keeps the v1 one; dropping it here is what stalled the testnet.
+              initialExtraData.getHybridSeals());
       final BlockHeader anchoredHeader =
           BlockHeaderBuilder.fromHeader(AdaptorUtil.toBesuBlockHeader(initialHeader))
               .extraData(bftExtraDataCodec.encode(anchoredExtraData))

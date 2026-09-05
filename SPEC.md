@@ -1,6 +1,6 @@
 # Aere Network chain 2800: full protocol specification
 
-Version: 1.1.0, written 2026-08-25, amended 2026-09-02 (section 2.6, D8, G11). Scope: everything a third party needs to implement a client
+Version: 1.2.0, written 2026-08-25, amended 2026-09-02 (section 2.6, D8, G11) and 2026-09-05 (sections 2.6 and 3.1: the message-layer arming heights, the v2 hybrid certificate, the anchor interval schedule). Scope: everything a third party needs to implement a client
 that follows chain 2800 from block 0 to the live head and validates what the network validates,
 without reading Aere source code. It specifies the follower (validation) protocol completely; it
 describes seal production only where a follower must understand it to validate.
@@ -264,7 +264,7 @@ factory and grepping `consensus/`; recorded in `RUN-A-NODE.md`, "Which Besu", an
 over the block hash, which commits to it. Section 5 states what this means for a client that DOES
 validate base fees.
 
-### 2.6 Consensus messages under post-quantum seal (emission live since 2026-09-02; enforcement not yet armed)
+### 2.6 Consensus messages under post-quantum seal (emission live since 2026-09-02; enforcement armed by height on 2026-09-05)
 
 Since 28-31 August 2026 every one of the four QBFT message types (PROPOSAL, PREPARE, COMMIT,
 ROUND-CHANGE) can carry a Falcon-512 seal of its author, and since 2 September 2026 all nine
@@ -273,9 +273,15 @@ validators of chain 2800 EMIT such seals on every message they send (source:
 `ProposalPayload.java`, `PreparePayload.java`, `CommitPayload.java`, `RoundChangePayload.java`;
 fleet configuration measured 2026-09-02). This section specifies the wire format, the signed
 pre-images, the emission gates and the enforcement rules exactly as the shipped client implements
-them. **Enforcement is a per-node height switch and is NOT active on chain 2800 at publication:**
-a message without a seal, or with an invalid seal, still counts as a vote everywhere on 2800. On
-the public testnet 28001 all four enforcements are active (source: `testnet-public/CITESTE-MA.md`).
+them. **Enforcement is a per-node height switch.** On chain 2800 the four heights were set on all
+nine validators on 2026-09-05 [MEASURED 2026-09-05, `docker inspect` of every validator]:
+`aere.pq.commitPq.forkBlock=17250000`, `aere.pq.proposalPq.forkBlock=17400000`,
+`aere.pq.roundChangePq.forkBlock=17550000`, `aere.pq.preparePq.forkBlock=17700000`. Below each
+height a message of that type without a seal, or with an invalid seal, still counts as a vote; from
+it, it does not. Emission heights on 2800: `proposalPq.attachBlock=16620000`,
+`roundChangePq.attachBlock=16660000`, `preparePq.attachBlock=16690000` (COMMIT seals are emitted
+from the anchor). On the public testnet 28001 all four enforcements have been active since
+2 September 2026 (source: `testnet-public/CITESTE-MA.md`).
 
 **Wire format.** Each payload keeps its upstream RLP list and appends, as its LAST element, an
 optional two-element list `[validatorIndex, signature]` (`validatorIndex` an integer index into the
@@ -285,8 +291,10 @@ and `readFrom` refuses any encoding that does not reproduce the received bytes, 
 a seal and the same message without one never share a hash (source: `PreparePayload.writeTo`,
 comment "This method DEFINES the canonical encoding"). A COMMIT may additionally carry a list of
 non-Falcon "extra" seals for the hybrid certificate (`[schemeWireId, index, signature]`), REQUIRED
-to be accompanied by a Falcon seal; no extra seals exist on the fleet today (source:
-`CommitPayload.java`, constructor javadoc "empty for every commit on the fleet today").
+to be accompanied by a Falcon seal. Since block 17,047,568 (`aere.pq.hybrid.attachBlock`) the
+COMMIT of an anchor's PARENT carries one SLH-DSA-SHA2-128s extra seal per validator; other commits
+carry none, because that seal costs seconds and is used only in the next anchor's certificate
+[MEASURED 2026-09-05] (source: `CommitPayload.java`; `HybridSealProducer.java`).
 
 **Signed pre-images: one domain per message type.** Every seal signs
 `keccak256(RLP[DOMAIN, chainId, height, ...])` with an ASCII domain string that names the message
@@ -364,9 +372,19 @@ section 3.1.
 
 ### 3.1 The claim, stated exactly
 
-From block 13,014,000, every 32nd header of chain 2800 (an "anchor block") carries a certificate
-of validator Falcon-512 seals over its parent, and the anchor block's keccak block hash covers a
-32-byte commitment to that certificate. The enforced minimum number of valid seals is a height
+From block 13,014,000, every 32nd header of chain 2800 (an "anchor block"), and from block
+17,225,968 every 128th (`aere.pq.anchorIntervalSchedule=17225968:128`, set on every node on
+2026-09-05), carries a certificate of validator seals over its parent, and the anchor block's keccak
+block hash covers a 32-byte commitment to that certificate. Until block 17,047,600 the certificate is
+v1, a list of `[index, falconSignature]` pairs under the domain `AERE-PQ-ANCHOR-1`; from block
+17,047,600 (`aere.pq.anchorV2Block`) it is v2, `RLP[2, [[scheme, index, signature], ...]]` under the
+domain `AERE-PQ-ANCHOR-2`, digest `keccak256(RLP[domain, chainId, parentNumber, parentHash,
+BYTES(rlp(certificate))])`, with scheme 1 = Falcon-512 and 2 = SLH-DSA-SHA2-128s; the scheme
+schedule `aere.pq.schemeSchedule=17047568:falcon-512+slh-dsa-sha2-128s` names which schemes are
+required, the minimum applies to each scheme separately, and every SLH-DSA seal must sit at an index
+that also carries a valid Falcon seal [MEASURED 2026-09-05, 400 consecutive anchors] (source:
+`anchor/consensus/common/.../PqAnchorV2.java`, `PqSchemeSchedule.java`; the public verifier
+`tools/verify-anchor.mjs`). The enforced minimum number of valid seals is a height
 schedule: 0 from 13,014,000 (warm-up), 3 from 13,034,000 (f+1 of nine; enforced on the fleet since
 2026-08-14), and **6 of 9 from block 14,961,456** (a full 2f+1 quorum, the same count QBFT itself
 requires) (source: `anchor/README.md`, "Scope boundary"; `RUN-A-NODE.md`, the anchor section).
@@ -413,6 +431,10 @@ passes"):
 -Daere.pq.chainId=2800
 -Daere.pq.anchorBlock=13014000
 -Daere.pq.anchorInterval=32
+-Daere.pq.anchorIntervalSchedule=17225968:128
+-Daere.pq.anchorV2Block=17047600
+-Daere.pq.hybrid.attachBlock=17047568
+-Daere.pq.schemeSchedule=17047568:falcon-512+slh-dsa-sha2-128s
 -Daere.pq.anchor.maxSeals=9
 -Daere.pq.anchorMinSeals=13014000:0,13034000:3,14961456:6
 -Daere.pq.anchor.minSealsCeiling=1
@@ -437,6 +459,12 @@ Semantics of each parameter (source: `PqAnchorConfig.java`):
 - `aere.pq.anchorInterval` (32): anchor heights are counted FROM H:
   `(n - 13014000) % 32 == 0`, equivalently `n mod 32 == 16`. H itself is an anchor height. Between
   anchor heights the rules judge nothing.
+- `aere.pq.anchorIntervalSchedule` (`h:interval,...`): from `h` the interval changes; `h` must itself
+  be on the previous grid and the new interval a multiple of the old one, so every new anchor height is
+  also an old one. On 2800: `17225968:128`, so from that block `(n - 13014000) % 128 == 0`. A node
+  without the schedule keeps judging the old grid and rejects the first old-grid height that carries
+  no certificate; every node that judges anchors must carry the same schedule [MEASURED 2026-09-05 on
+  the public testnet, schedule `312000:128`].
 - `aere.pq.anchorMinSeals`: `height:K` steps, floor semantics via `floorEntry(height)`; a step must
   exist exactly at H; steps below H refuse.
 - `aere.pq.anchor.minSealsCeiling`: effective K is `min(scheduled, ceiling)`. The ceiling can only

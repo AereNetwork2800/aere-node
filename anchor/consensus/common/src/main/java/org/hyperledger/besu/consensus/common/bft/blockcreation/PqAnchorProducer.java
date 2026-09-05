@@ -14,15 +14,23 @@
  */
 package org.hyperledger.besu.consensus.common.bft.blockcreation;
 
+import org.apache.tuweni.bytes.Bytes;
+import org.hyperledger.besu.datatypes.Hash;
 import org.hyperledger.besu.consensus.common.bft.BftContext;
 import org.hyperledger.besu.consensus.common.bft.BftExtraData;
 import org.hyperledger.besu.consensus.common.bft.FalconSeal;
 import org.hyperledger.besu.consensus.common.bft.FalconSealSupport;
+import org.hyperledger.besu.consensus.common.bft.HybridSealSupport;
+import org.hyperledger.besu.consensus.common.bft.HybridSignerRegistry;
 import org.hyperledger.besu.consensus.common.bft.PqAnchor;
 import org.hyperledger.besu.consensus.common.bft.PqAnchorConfig;
 import org.hyperledger.besu.consensus.common.bft.PqAnchorNotReadyException;
+import org.hyperledger.besu.consensus.common.bft.PqAnchorV2;
 import org.hyperledger.besu.consensus.common.bft.PqSealCache;
 import org.hyperledger.besu.consensus.common.bft.PqSignerRegistry;
+import org.hyperledger.besu.consensus.common.bft.SchemeSeal;
+import org.hyperledger.besu.consensus.common.bft.SealScheme;
+import org.hyperledger.besu.consensus.common.bft.SealSchemes;
 import org.hyperledger.besu.datatypes.Address;
 import org.hyperledger.besu.ethereum.ProtocolContext;
 import org.hyperledger.besu.ethereum.core.BlockHeader;
@@ -31,6 +39,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -157,6 +166,51 @@ public final class PqAnchorProducer {
   }
 
   /**
+   * AERE D-311 (2026-09-02): THE ONE PLACE that says which bytes a commit's post-quantum seal
+   * signs. Both the emitter ({@code QbftRound.pqSealMessageFor}) and the verifier
+   * ({@code MessageValidator.SubsequentMessageValidator}, feeding {@code PqCommitEnforcement})
+   * call this and nothing else.
+   *
+   * <p>Why it exists, measured on the public testnet 28001 the day it was born: with the anchor
+   * armed (as on 2800 since 13,014,000) the emitter signed the anchor form, while the commit
+   * enforcement verified over the ECDSA committed-seal hash. Two copies of one rule, and they
+   * drifted: at {@code aere.pq.commitPq.forkBlock} every commit of every validator was refused
+   * ("does NOT verify over the commit digest") and the chain stopped. The rehearsal (F95) never
+   * saw it because its kit runs without the anchor armed. Arming H1 on 2800 with the old
+   * verifier would have stopped the live chain.
+   *
+   * @param blockNumber the height of the block the commit votes for
+   * @param onchainHash the ROUND-INDEPENDENT on-chain hash of that block (round forced to 0)
+   * @param commitHash the ECDSA committed-seal hash (round-specific)
+   * @return the 32 bytes the Falcon seal (and any hybrid extras) must sign at this height
+   */
+  public static Bytes32 commitSealMessage(
+      final long blockNumber, final Bytes onchainHash, final Hash commitHash) {
+    return commitSealMessage(blockNumber, () -> onchainHash, commitHash);
+  }
+
+  /**
+   * Same as {@link #commitSealMessage(long, Bytes, Hash)}, with the on-chain hash supplied LAZILY:
+   * it is only needed (and only computed) in the anchor form. Below the anchor the ECDSA digest is
+   * the message and no round-0 re-encoding happens, which is also what keeps every upstream test
+   * that mocks {@code QbftBlockInterface} exactly as it was.
+   *
+   * @param blockNumber the height of the block the commit votes for
+   * @param onchainHash supplier of the ROUND-INDEPENDENT on-chain hash (round forced to 0)
+   * @param commitHash the ECDSA committed-seal hash (round-specific)
+   * @return the 32 bytes the Falcon seal (and any hybrid extras) must sign at this height
+   */
+  public static Bytes32 commitSealMessage(
+      final long blockNumber,
+      final java.util.function.Supplier<Bytes> onchainHash,
+      final Hash commitHash) {
+    if (sealMessageIsAnchorForm(blockNumber)) {
+      return PqAnchor.commitMessage(config().chainId(), blockNumber, onchainHash.get());
+    }
+    return Bytes32.wrap(commitHash.getBytes());
+  }
+
+  /**
    * Return the extra data the proposer should encode for a block on top of this parent.
    *
    * <p>Below the activation height the input is returned UNCHANGED, so pre-fork behaviour is
@@ -275,6 +329,9 @@ public final class PqAnchorProducer {
               + "refusing to write it. This is a bug in the producer, not a configuration fault.");
     }
 
+    if (cfg.anchorV2AppliesAt(blockNumber)) {
+      return applyV2(cfg, blockNumber, parentHeader, base, certificate, message, required, sealCap);
+    }
     final Bytes32 digest =
         PqAnchor.anchorDigest(
             cfg.chainId(), parentNumber, parentHeader.getHash().getBytes(), certificate);
@@ -294,6 +351,126 @@ public final class PqAnchorProducer {
         base.getRound(),
         base.getValidators(),
         certificate);
+  }
+
+  /**
+   * AERE ANCHOR V2 (2026-09-03): the SCHEME-TAGGED certificate. Carries the Falcon seals already
+   * verified by the caller, tagged 0x01, plus, for every extra scheme the scheme schedule names at
+   * the PARENT height, the heard seals of that scheme that (a) come from an index that also holds a
+   * Falcon seal in this very certificate, the binding that stops a lone hash-based seal from
+   * standing in for a validator, and (b) verify under the hybrid registry's key for that index and
+   * scheme, over the SAME message M(parent) the Falcon seal signs. K seals per scheme, capped like
+   * Falcon. vanityData becomes the v2 digest under "AERE-PQ-ANCHOR-2". Refuses, through the same
+   * not-ready exception the v1 path uses, rather than writing a certificate short of a scheme.
+   */
+  private static BftExtraData applyV2(
+      final PqAnchorConfig cfg,
+      final long blockNumber,
+      final BlockHeader parentHeader,
+      final BftExtraData base,
+      final List<FalconSeal> falconCertificate,
+      final Bytes32 message,
+      final int required,
+      final int sealCap) {
+    final long parentNumber = parentHeader.getNumber();
+    final List<SchemeSeal> v2 = new ArrayList<>();
+    final Set<Integer> falconIndices = new LinkedHashSet<>();
+    for (final FalconSeal f : falconCertificate) {
+      v2.add(new SchemeSeal(SealSchemes.FALCON_512.wireId(), f.getValidatorIndex(), f.getSignature()));
+      falconIndices.add(f.getValidatorIndex());
+    }
+    final HybridSealSupport hybrid = HybridSealSupport.instance();
+    final Set<String> schemes =
+        hybrid.schedule().map(sch -> sch.schemesAt(parentNumber)).orElse(Set.of());
+    final List<SchemeSeal> heard =
+        PqSealCache.instance().extrasFor(parentNumber, parentHeader.getHash());
+    for (final String schemeId : schemes) {
+      if (SealSchemes.FALCON_512.id().equals(schemeId)) {
+        continue;
+      }
+      final Optional<SealScheme> scheme = SealSchemes.byId(schemeId);
+      if (scheme.isEmpty()) {
+        throw new PqAnchorNotReadyException(
+            parentNumber,
+            0,
+            required,
+            "the scheme schedule names '" + schemeId + "', which this binary does not implement");
+      }
+      final Optional<HybridSignerRegistry> registry = hybrid.registry();
+      if (registry.isEmpty()) {
+        throw new PqAnchorNotReadyException(
+            parentNumber,
+            0,
+            required,
+            "no hybrid registry is loaded on this node, so no " + schemeId + " seal can be verified");
+      }
+      int kept = 0;
+      int rejected = 0;
+      for (final SchemeSeal s : heard) {
+        if (s.getSchemeWireId() != scheme.get().wireId()) {
+          continue;
+        }
+        if (!falconIndices.contains(s.getValidatorIndex())) {
+          rejected++;
+          continue;
+        }
+        final Optional<byte[]> pk = registry.get().publicKey(s.getValidatorIndex(), schemeId);
+        if (pk.isEmpty()
+            || !scheme.get().verifyRaw(pk.get(), message.toArray(), s.getSignature().toArray())) {
+          rejected++;
+          continue;
+        }
+        v2.add(s);
+        kept++;
+        if (kept >= sealCap) {
+          break;
+        }
+      }
+      if (kept < required) {
+        throw new PqAnchorNotReadyException(
+            parentNumber,
+            kept,
+            required,
+            "V2: heard "
+                + heard.size()
+                + " extra seal(s) for parent hash "
+                + parentHeader.getHash()
+                + "; "
+                + kept
+                + " valid "
+                + schemeId
+                + " seal(s) bound to a Falcon-certified index, "
+                + rejected
+                + " rejected. The v2 certificate needs K="
+                + required
+                + " seals of EVERY scheme the schedule names at height "
+                + parentNumber
+                + " ("
+                + String.join("+", schemes)
+                + ").");
+      }
+    }
+    v2.sort(PqAnchorV2.CANONICAL);
+    final Bytes32 digest =
+        PqAnchorV2.anchorDigestV2(
+            cfg.chainId(), parentNumber, parentHeader.getHash().getBytes(), v2);
+    LOG.debug(
+        "AERE PQ-ANCHOR V2: block {} carries a {}-seal scheme-tagged certificate over parent {} "
+            + "(K={} per scheme, schemes={}), vanity D2={}",
+        blockNumber,
+        v2.size(),
+        parentNumber,
+        required,
+        schemes,
+        digest);
+    return new BftExtraData(
+        digest,
+        base.getSeals(),
+        base.getVote(),
+        base.getRound(),
+        base.getValidators(),
+        List.of(),
+        v2);
   }
 
   /**

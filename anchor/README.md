@@ -26,6 +26,22 @@ should not be confused:
    startup guard refuses any threshold above N - f = 7, the highest count reachable with the fault
    budget down. Blocks between anchors carry no Falcon seals and are finalized by ECDSA alone, so
    the post-quantum guarantee is a checkpoint about every 16 seconds, not a per-block quorum.
+3. **The hybrid certificate.** Since block 17,047,600 (2026-09-04) the certificate is the v2, scheme-tagged
+   form `RLP[2, [[scheme, index, signature], ...]]` and carries Falcon-512 (lattice) AND SLH-DSA-SHA2-128s
+   (hash-based) seals; the enforced minimum applies to EACH scheme on its own, at least six of nine valid
+   seals of each, and every SLH-DSA seal must sit at an index that also carries a valid Falcon seal. Properties:
+   `aere.pq.anchorV2Block=17047600`, `aere.pq.hybrid.attachBlock=17047568`,
+   `aere.pq.schemeSchedule=17047568:falcon-512+slh-dsa-sha2-128s`, `aere.pq.hybridRegistry` (the epoch-2 key
+   manifest, also published under `/pq/manifests/`). The fleet schedule carries one dated step,
+   `17102384:0,17102416:6`: on 2026-09-04 a run of validator restarts emptied every node's seal store, the
+   chain stalled at anchor 17,102,384 for eleven minutes, and it was released by lowering the minimum to
+   zero at exactly that height and restoring six at the next anchor. The step stays in the schedule because
+   every node must agree on that history.
+4. **The anchor interval.** `aere.pq.anchorIntervalSchedule=17225968:128`, set on all nine validators and
+   on every reading node on 2026-09-05: from block 17,225,968 an anchor falls on every 128th block instead
+   of every 32nd. Each hybrid certificate adds about 53 KB to its header; quartering the frequency divides
+   that cost by four without touching the rule, the thresholds or the schemes. Until that height the
+   interval is 32, and the checkpoint above becomes one about every 64 seconds after it.
 
 Correction 2026-08-19: the fleet was also configured on 2026-08-15 with `aere.falcon.forkBlock`
 at 14,050,000, intended as a per-block blocking Falcon quorum. In the shipped code that rule
@@ -35,12 +51,17 @@ inert, and the chain itself confirms it: blocks between anchors carry no Falcon 
 per-block quorum rule would have rejected. The earlier statement in this repository that from
 14,050,000 every block required a 2f+1 Falcon quorum to finalize is withdrawn.
 
-"Hybrid" is the honest word only in the checkpoint sense above, and "post-quantum consensus"
-without that qualification overstates: block proposal, validator identity and message transport
-are classical elliptic-curve cryptography, and a cryptographically relevant quantum computer would
-break those exactly as on any other ECDSA chain. What it cannot do is rewrite history past the
-last anchor without also forging Falcon-512 signatures. None of this has been audited by a third
-party.
+"Hybrid" is the honest word in two senses and no more: the checkpoint sense above and, since
+2026-09-04, the two-scheme certificate. "Post-quantum consensus" without qualification still
+overstates: per-block finality and validator identity are classical elliptic-curve cryptography. The
+four QBFT message types carry a post-quantum seal of their author on chain 2800 since blocks
+16,620,000 (PROPOSAL), 16,660,000 (ROUND-CHANGE) and 16,690,000 (PREPARE), COMMIT seals since the
+anchor itself; and a message without a valid seal is REFUSED from blocks 17,250,000 (COMMIT),
+17,400,000 (PROPOSAL), 17,550,000 (ROUND-CHANGE) and 17,700,000 (PREPARE). Those four enforcement
+heights were set on all nine validators on 2026-09-05 and take effect as the chain reaches them;
+until each height passes, that message type is still accepted without a seal. What a quantum
+adversary cannot do at any height is rewrite history past the last anchor without also forging
+Falcon-512 and SLH-DSA-SHA2-128s signatures. None of this has been audited by a third party.
 
 The threat it addresses is not "harvest now, decrypt later". A signature is public; there is nothing
 to harvest. The threat is **retroactive rewriting**: validator keys recovered later can be used to
@@ -145,13 +166,16 @@ This matters more than the file list, so it is stated before it.
 | Anchor certificate under the block hash | yes | **yes**, since block 13,014,000 |
 | Enforced minimum seals at an anchor height | yes | **yes**, 6 of 9 since 14,961,456 |
 | Legacy per-block Falcon rule (`aere.falcon.forkBlock`) | yes | **no** — retired at the anchor block |
-| Post-quantum seal on PREPARE, emission | yes | **no** — no node sets the property |
-| Post-quantum seal on PREPARE, enforcement | yes | **no** — no node sets the property |
-| Post-quantum seal on the PROPOSAL, emission | yes | **no** — no node sets the property |
-| Post-quantum seal on the PROPOSAL, enforcement | yes | **no** — no node sets the property |
-| Hybrid Falcon + SLH-DSA certificate | yes | **no** — needs new keys, not generated |
+| Post-quantum seal on PREPARE, emission | yes | **yes**, since block 16,690,000 |
+| Post-quantum seal on PREPARE, enforcement | yes | **armed for block 17,700,000** (set 2026-09-05) |
+| Post-quantum seal on the PROPOSAL, emission | yes | **yes**, since block 16,620,000 |
+| Post-quantum seal on the PROPOSAL, enforcement | yes | **armed for block 17,400,000** (set 2026-09-05) |
+| Post-quantum seal on ROUND-CHANGE, emission / enforcement | yes | **yes**, since block 16,660,000 / **armed for block 17,550,000** |
+| Post-quantum seal on COMMIT, emission / enforcement | yes | **yes**, since the anchor / **armed for block 17,250,000** |
+| Hybrid Falcon + SLH-DSA certificate (v2) | yes | **yes**, since block 17,047,600 (2026-09-04) |
+| Anchor interval 128 (`aere.pq.anchorIntervalSchedule`) | yes | **armed for block 17,225,968** (set 2026-09-05) |
 
-Everything in the "no" rows is **disarmed by absence, not by a flag**: the properties that arm them
+Everything not yet in force is **disarmed by absence or by height, never by a flag**: the properties that arm them
 are unset, and unset means never. Each refuses loudly on a value it cannot parse rather than booting
 a node that believes itself armed — a node that disarms itself because of a mistyped character looks
 exactly like a correctly configured one, right up to the day it matters. The tests for that
@@ -159,8 +183,9 @@ behaviour are in this directory and they are the ones to read if you doubt the c
 
 The PREPARE layer is newer than the anchor and stronger where it applies: an armed node that refuses
 unsealed PREPAREs never reaches the prepared state, so it never sends COMMIT at all. That also means
-it has no safety net during an activation, which is why it is not armed anywhere and why its
-activation height is a decision that has not been taken.
+it has no safety net during an activation, which is why it was armed LAST and highest: its
+enforcement height on chain 2800 is 17,700,000, set on 2026-09-05 after the COMMIT, PROPOSAL and
+ROUND-CHANGE heights, so that the three other layers are in force before it.
 
 The PROPOSAL layer (added 2026-08-30) closes the remaining hot-path gap, and its claim is stated
 precisely because the imprecise version oversells: an adversary who breaks ECDSA cannot finalize
@@ -168,9 +193,9 @@ anything while the PREPARE layer is armed, since "prepared" needs a full quorum 
 forged proposals could still do is OPEN rounds and waste them. With proposal enforcement armed, a
 proposal without a valid Falcon seal from its own proposer does not open a round. The seal signs
 its own domain over (chainId, height, round, digest), so an honest proposal seal cannot be replayed
-as a vote nor a vote seal as a proposal - both directions are tested. What remains classical: the
-ROUND-CHANGE message itself (its embedded justifications are already coupled to PREPARE
-enforcement) and node-level devp2p authentication.
+as a vote nor a vote seal as a proposal - both directions are tested. The ROUND-CHANGE message
+carries its own seal since 2026-08-31 (its embedded justifications are coupled to PREPARE
+enforcement). What remains classical: node-level devp2p authentication and validator identity.
 
 ### The files
 
@@ -194,9 +219,16 @@ already take the dependency in exactly this versionless form. So the line adds a
 and no new artifact, and it does not move any version. That is the entire build change, and it is
 called out here rather than left to be found in the diff.
 
-No cryptography is implemented in this overlay. Falcon signature verification calls Bouncy Castle's
-implementation; what is ours is the framing, the registry that maps a validator to a key, the digest,
-and the validation rules.
+Falcon signature verification calls Bouncy Castle's implementation. SLH-DSA-SHA2-128s signing and
+verification use the `slhdsa/` package in `consensus/common`: Bouncy Castle 1.80's own SLH-DSA
+implementation, copied into the tree with one change, the SHA-256 and SHA-512 digests come from the
+JDK (`MessageDigest`, hardware SHA extensions) instead of Bouncy Castle's pure-Java digests, because
+the pure-Java path made one anchor signature cost 1.4 to 2.7 seconds on the consensus thread
+(measured 2026-09-04). Signatures are byte-identical to the original in deterministic mode, which
+`SlhDsaFastEngineTest` pins with cross-verification in both directions. The package is regenerated
+from the published Bouncy Castle sources by a script, not edited by hand, and carries the Bouncy
+Castle licence next to it (`slhdsa/LICENSE-BouncyCastle.txt`). What is ours is the framing, the
+registry that maps a validator to its keys, the digest, the scheme schedule and the validation rules.
 
 ---
 
@@ -225,14 +257,15 @@ and the validation rules.
   upgraded every node.
 - **Nothing here demonstrates what is configured on any live network.** These files show what the
   code does when armed. They are not evidence about any running fleet, and should not be read as any.
-- **The PREPARE layer has not run on a live network.** It has been exercised on a test network,
-  including a mixed run against a second, independent client implementation, and it has not been
-  armed on chain 2800 or anywhere else that carries value. Test-network evidence is evidence about a
-  test network.
-- **The hybrid Falcon + SLH-DSA certificate has never been signed with a real key.** The scheme
-  layer is here and a second algorithm passes through the same consensus code untouched, which is
-  what the tests measure. Generating hybrid validator keys is a separate decision that has not been
-  taken, so no hybrid certificate exists on any chain.
+- **The message-layer ENFORCEMENT has not yet refused anything on chain 2800.** Emission runs on the
+  live fleet; enforcement is armed by height (see the table) and, at the time of writing, none of the
+  four heights has passed. The refusal path has been exercised on the public testnet 28001, including
+  against a second, independent client implementation; test-network evidence is evidence about a test
+  network.
+- **The hybrid certificate is live but young.** Hybrid certificates have been produced on chain 2800
+  since 2026-09-04 with real validator keys, and the public verifier reproduces them from the
+  internet. What is not shown here is any third-party review of the SLH-DSA engine copy or of the
+  scheme layer.
 
 ## One claim we retracted, on purpose
 
@@ -275,4 +308,6 @@ each seal costs bytes in every header forever.
 ## Licence
 
 Apache 2.0, matching upstream Hyperledger Besu. See `../LICENSE` and `../NOTICE`. Files that modify
-upstream carry the change notice required by section 4(b); files that are new are ours.
+upstream carry the change notice required by section 4(b); files that are new are ours. The `slhdsa/`
+package in `consensus/common` is derived from Bouncy Castle and stays under the Bouncy Castle licence
+(MIT-style); its notice is kept next to the code in `LICENSE-BouncyCastle.txt`.

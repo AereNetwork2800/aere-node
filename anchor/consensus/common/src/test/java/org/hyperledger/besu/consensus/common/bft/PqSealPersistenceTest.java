@@ -620,4 +620,33 @@ public class PqSealPersistenceTest {
     f.setAccessible(true);
     f.set(null, null);
   }
+
+  /**
+   * D-330 (2026-09-03, testnet 28001): the main file followed the highest height HEARD, which was a
+   * proposal that never imported (168032), so after a fleet-wide restart no node held the seals of
+   * the head (168031). The previous slot keeps them one height longer.
+   */
+  @Test
+  public void theSealsOfTheHeadSurviveTheStoreMovingToALaterHeightThatNeverImported() {
+    PqSealCache.instance().enablePersistence(dataDirectory, CHAIN_ID);
+    for (int i = 0; i < K; i++) {
+      PqSealCache.instance().record(head.getNumber(), head.getHash(), List.of(genuineSeal(i)));
+    }
+    // the fleet now hears commits for a NEXT block that will never import
+    final BlockHeader next = new BlockHeaderTestFixture().number(head.getNumber() + 1L).buildHeader();
+    final Bytes32 mNext = PqAnchor.commitMessage(CHAIN_ID, next.getNumber(), next.getHash().getBytes());
+    final FalconSigner signer = new FalconSigner();
+    signer.init(true, privateKeys.get(0));
+    PqSealCache.instance()
+        .record(next.getNumber(), next.getHash(),
+            List.of(new FalconSeal(0, Bytes.wrap(signer.generateSignature(mNext.toArray())))));
+    assertThat(PqSealStore.previousFileIn(dataDirectory)).describedAs("the previous slot exists after the rotation").exists();
+    // restart: memory gone, the main file holds the never-imported height
+    PqSealCache.instance().clear();
+    final int restored =
+        PqSealCache.instance()
+            .restoreFromDisk(head.getNumber(), head.getHash(), PqSignerRegistry.falconSealSupport());
+    assertThat(restored).describedAs("the head's seals come back from the previous slot").isEqualTo(K);
+    assertThat(PqAnchorProducer.apply(base, head, context).getFalconSeals()).hasSize(K);
+  }
 }

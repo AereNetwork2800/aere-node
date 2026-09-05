@@ -20,6 +20,8 @@ import org.hyperledger.besu.consensus.common.bft.FalconSeal;
 import org.hyperledger.besu.consensus.common.bft.PqAnchor;
 import org.hyperledger.besu.consensus.common.bft.PqAnchorConfig;
 import org.hyperledger.besu.consensus.common.bft.PqAnchorLapse;
+import org.hyperledger.besu.consensus.common.bft.PqAnchorV2;
+import org.hyperledger.besu.consensus.common.bft.SchemeSeal;
 import org.hyperledger.besu.consensus.qbft.QbftExtraDataCodec;
 import org.hyperledger.besu.ethereum.core.BlockHeader;
 import org.hyperledger.besu.ethereum.mainnet.DetachedBlockHeaderValidationRule;
@@ -152,6 +154,20 @@ public class PqAnchorDigestRule implements DetachedBlockHeaderValidationRule {
         return false;
       }
 
+      // AERE ANCHOR V2 (2026-09-03): from the v2 height the ONLY accepted form is the scheme-tagged
+      // certificate under the v2 digest; below it a v2 certificate is refused. Both directions
+      // are checked so the switch is a clean fork and never a header two nodes read differently.
+      if (config.anchorV2AppliesAt(number)) {
+        return judgeV2(number, header, extraData, vanity);
+      }
+      if (!extraData.getHybridSeals().isEmpty()) {
+        LOG.warn(
+            "AERE PQ ANCHOR (R1): block {} REJECTED - carries a v2 (scheme-tagged) certificate below"
+                + " the v2 activation height {}.",
+            number,
+            config.anchorV2Block());
+        return false;
+      }
       final List<FalconSeal> certificate = List.copyOf(extraData.getFalconSeals());
       // Height aware since 2026-08-11. Inside the one measured historical window the ordering
       // requirement relaxes from SORTED to DISTINCT, because 36 canonical headers were written
@@ -201,6 +217,36 @@ public class PqAnchorDigestRule implements DetachedBlockHeaderValidationRule {
           e.toString());
       return false;
     }
+  }
+
+  /** AERE ANCHOR V2: vanityData must be the v2 digest over the carried scheme-tagged certificate. */
+  private boolean judgeV2(
+      final long number, final BlockHeader header, final BftExtraData extraData, final Bytes vanity) {
+    final List<SchemeSeal> seals = extraData.getHybridSeals();
+    if (seals.isEmpty()) {
+      LOG.warn(
+          "AERE PQ ANCHOR (R1): block {} REJECTED - at or above the v2 activation height {} the header"
+              + " carries no scheme-tagged certificate ({} v1 Falcon seal(s) instead).",
+          number,
+          config.anchorV2Block(),
+          extraData.getFalconSeals().size());
+      return false;
+    }
+    final Bytes32 expected =
+        PqAnchorV2.anchorDigestV2(
+            config.chainId(), number - 1L, header.getParentHash().getBytes(), seals);
+    if (!expected.equals(Bytes32.wrap(vanity))) {
+      LOG.warn(
+          "AERE PQ ANCHOR (R1): block {} REJECTED - v2 anchor digest mismatch. vanityData carries {}"
+              + " but the {}-seal scheme-tagged certificate actually carried digests to {}. The"
+              + " certificate was stripped, replaced or reordered after the proposer wrote it.",
+          number,
+          vanity,
+          seals.size(),
+          expected);
+      return false;
+    }
+    return true;
   }
 
   /**

@@ -47,6 +47,11 @@ public class CommitValidator {
   private final ConsensusRoundIdentifier targetRound;
   private final Hash expectedDigest;
   private final Hash expectedCommitDigest;
+  // AERE D-311 (2026-09-02): the message the post-quantum seal must have signed. It is NOT always
+  // the committed-seal digest: once the anchor is armed the emitter signs the anchor form (see
+  // PqAnchorProducer.commitSealMessage). The upstream-shaped constructors keep the digest, so no
+  // existing caller changes behaviour; the production path (MessageValidator) passes the real one.
+  private final Hash expectedPqSealMessage;
   // AERE full-PQ: optional height-gated enforcement. Null means "upstream behaviour", which is
   // exactly what the pre-existing constructor supplies, so nothing changes for existing callers.
   private final PqCommitEnforcement pqEnforcement;
@@ -75,6 +80,33 @@ public class CommitValidator {
         targetRound,
         expectedDigest,
         expectedCommitDigest,
+        expectedCommitDigest,
+        PqCommitEnforcement.fromSystemConfig());
+  }
+
+  /**
+   * AERE D-311: the production constructor. Self-wires enforcement from the system configuration
+   * and takes the exact message the PQ seal signs at this height, computed by the caller with
+   * {@code PqAnchorProducer.commitSealMessage}, the same helper the emitter uses.
+   *
+   * @param validators the validators
+   * @param targetRound the target round
+   * @param expectedDigest the expected digest
+   * @param expectedCommitDigest the expected commit digest (ECDSA committed seal)
+   * @param expectedPqSealMessage the message the post-quantum seal must have signed
+   */
+  public CommitValidator(
+      final Collection<Address> validators,
+      final ConsensusRoundIdentifier targetRound,
+      final Hash expectedDigest,
+      final Hash expectedCommitDigest,
+      final Hash expectedPqSealMessage) {
+    this(
+        validators,
+        targetRound,
+        expectedDigest,
+        expectedCommitDigest,
+        expectedPqSealMessage,
         PqCommitEnforcement.fromSystemConfig());
   }
 
@@ -98,10 +130,37 @@ public class CommitValidator {
       final Hash expectedDigest,
       final Hash expectedCommitDigest,
       final PqCommitEnforcement pqEnforcement) {
+    this(validators, targetRound, expectedDigest, expectedCommitDigest, expectedCommitDigest, pqEnforcement);
+  }
+
+  /** AERE D-311: the message the post-quantum seal must have signed; for the plumbing proof only. */
+  @com.google.common.annotations.VisibleForTesting
+  Hash expectedPqSealMessageForTesting() {
+    return expectedPqSealMessage;
+  }
+
+  /**
+   * AERE D-311: the fully explicit constructor (tests and the production constructor above).
+   *
+   * @param validators the validators
+   * @param targetRound the target round
+   * @param expectedDigest the expected digest
+   * @param expectedCommitDigest the expected commit digest (ECDSA committed seal)
+   * @param expectedPqSealMessage the message the post-quantum seal must have signed
+   * @param pqEnforcement the enforcement, or null for upstream behaviour
+   */
+  public CommitValidator(
+      final Collection<Address> validators,
+      final ConsensusRoundIdentifier targetRound,
+      final Hash expectedDigest,
+      final Hash expectedCommitDigest,
+      final Hash expectedPqSealMessage,
+      final PqCommitEnforcement pqEnforcement) {
     this.validators = validators;
     this.targetRound = targetRound;
     this.expectedDigest = expectedDigest;
     this.expectedCommitDigest = expectedCommitDigest;
+    this.expectedPqSealMessage = expectedPqSealMessage;
     this.pqEnforcement = pqEnforcement;
   }
 
@@ -166,7 +225,7 @@ public class CommitValidator {
           pqEnforcement.refusal(
               targetRound.getSequenceNumber(),
               signedPayload.getAuthor(),
-              expectedCommitDigest,
+              expectedPqSealMessage,
               payload.getFalconSeal(),
               payload.getExtraSeals());
       if (refusal.isPresent()) {

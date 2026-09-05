@@ -13,14 +13,22 @@ import java.security.SecureRandom;
 import java.util.Optional;
 
 import org.bouncycastle.crypto.AsymmetricCipherKeyPair;
-import org.bouncycastle.pqc.crypto.slhdsa.SLHDSAKeyGenerationParameters;
-import org.bouncycastle.pqc.crypto.slhdsa.SLHDSAKeyPairGenerator;
-import org.bouncycastle.pqc.crypto.slhdsa.SLHDSAParameters;
-import org.bouncycastle.pqc.crypto.slhdsa.SLHDSAPrivateKeyParameters;
-import org.bouncycastle.pqc.crypto.slhdsa.SLHDSAPublicKeyParameters;
-import org.bouncycastle.pqc.crypto.slhdsa.SLHDSASigner;
+import org.hyperledger.besu.consensus.common.bft.slhdsa.SLHDSAKeyGenerationParameters;
+import org.hyperledger.besu.consensus.common.bft.slhdsa.SLHDSAKeyPairGenerator;
+import org.hyperledger.besu.consensus.common.bft.slhdsa.SLHDSAParameters;
+import org.hyperledger.besu.consensus.common.bft.slhdsa.SLHDSAPrivateKeyParameters;
+import org.hyperledger.besu.consensus.common.bft.slhdsa.SLHDSAPublicKeyParameters;
+import org.hyperledger.besu.consensus.common.bft.slhdsa.SLHDSASigner;
 
 /** SLH-DSA-128s (small, SHA2 family) as a pluggable seal scheme. */
+/*
+ * D-337 (2026-09-04): the SLH-DSA classes come from the in-tree copy of Bouncy Castle's engine
+ * (package ..bft.slhdsa) whose SHA-2 runs on the JDK's SHA-NI intrinsics. Bouncy Castle's pure-Java
+ * digest made one sha2_128s signature cost 1.4-2.7 s on the validators' CPUs, on the QBFT thread, at
+ * every anchor parent, and the chain slowed from 0.56 to 0.76 s per block. Measured on the same CPUs
+ * the in-tree engine signs in 0.3-0.7 s; same keys, same bytes (SlhDsaFastEngineTest pins that
+ * against the original).
+ */
 public final class SlhDsaSealScheme implements SealScheme {
 
   /** Registry form: the encoded SLH-DSA-128s public key (PK.seed || PK.root), 32 bytes. */
@@ -32,10 +40,15 @@ public final class SlhDsaSealScheme implements SealScheme {
 
   private record Priv(SLHDSAPrivateKeyParameters params) implements PrivateHandle {}
 
+  // D-325 (2026-09-03): the id the SECOND client and the public verifier use, "slh-dsa-sha2-128s";
+  // the shorter "slh-dsa-128s" stays accepted as an alias in SealSchemes.byId so no schedule breaks.
   @Override
   public String id() {
-    return "slh-dsa-128s";
+    return "slh-dsa-sha2-128s";
   }
+
+  /** The alias this build accepted before D-325. */
+  public static final String LEGACY_ID = "slh-dsa-128s";
 
   @Override
   public byte wireId() {

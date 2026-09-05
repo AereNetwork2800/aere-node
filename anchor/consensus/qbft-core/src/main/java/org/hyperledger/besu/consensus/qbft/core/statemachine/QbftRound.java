@@ -512,6 +512,9 @@ public class QbftRound {
     // this node has already imported the block. Those late seals are exactly the ones that let a
     // proposer reach the threshold K without waiting for its own round to be re-run.
     roundState.getProposedBlock().ifPresent(this::pqCacheHeardSeals);
+    if (roundState.getProposedBlock().isEmpty()) {
+      pqCacheSealsOfCommitWithoutProposal(msg);
+    }
     // AERE hybrid PQC: attempt import on every commit while not yet imported. In the common case
     // this fires exactly once (on the quorum-th commit). Post-fork, if the first attempt lacked a
     // complete Falcon quorum certificate (e.g. one of the quorum's validators had a faulty Falcon
@@ -589,12 +592,52 @@ public class QbftRound {
    * on-chain hash, which is the key the producer of the next block looks under. Cheap and
    * idempotent: the cache keeps the first seal seen per validator index.
    */
+  /**
+   * D-339 (2026-09-04): keep the seals of a Commit even when this node has NO proposal for the
+   * round, keyed on the digest the Commit itself names.
+   *
+   * <p>Why, measured on chain 2800 the same evening: the proposer of an anchor kept refusing with
+   * "this node holds 1 valid eligible Falcon seal ... 0 rejected" - it was not rejecting seals, it
+   * had never heard them. The path above caches only when the round holds the proposed block, so a
+   * node that missed the proposal of the parent's round (or imported that block by any route other
+   * than its own round) collected the Commits and threw their seals away. It then could not build
+   * the certificate of the next anchor, the round expired, and every 32nd height paid the
+   * round-change timeout. Eleven of twelve anchors measured before this fix.
+   *
+   * <p>Safety: only the seal is copied, never the message; the digest is the one the Commit names,
+   * so a losing round writes an entry under a hash that never becomes canonical and is simply never
+   * looked up; and the producer Falcon-verifies every cached seal against the anchored registry
+   * before carrying it, so a seal that lies about its index still cannot reach a header.
+   *
+   * @param msg the commit whose seals are kept
+   */
+  private void pqCacheSealsOfCommitWithoutProposal(final Commit msg) {
+    final long height = roundState.getRoundIdentifier().getSequenceNumber();
+    msg.getFalconSeal()
+        .ifPresent(
+            seal ->
+                PqSealCache.instance()
+                    .record(height, msg.getDigest(), java.util.List.of(seal)));
+    final java.util.List<org.hyperledger.besu.consensus.common.bft.SchemeSeal> extras =
+        msg.getExtraSeals();
+    if (!extras.isEmpty()) {
+      PqSealCache.instance().recordExtras(height, msg.getDigest(), extras);
+    }
+  }
+
   private void pqCacheHeardSeals(final QbftBlock block) {
     final Collection<FalconSeal> seals = roundState.getFalconSeals();
     if (seals.isEmpty()) {
       return;
     }
-    PqSealCache.instance().record(block.getHeader().getNumber(), pqOnchainHashOf(block), seals);
+    final Hash onchain = pqOnchainHashOf(block);
+    PqSealCache.instance().record(block.getHeader().getNumber(), onchain, seals);
+    // AERE ANCHOR V2: the extra scheme seals ride the same commits and go under the same key.
+    final java.util.List<org.hyperledger.besu.consensus.common.bft.SchemeSeal> extras =
+        roundState.getExtraSeals();
+    if (!extras.isEmpty()) {
+      PqSealCache.instance().recordExtras(block.getHeader().getNumber(), onchain, extras);
+    }
   }
 
   /**
@@ -619,20 +662,54 @@ public class QbftRound {
    */
   private java.util.List<org.hyperledger.besu.consensus.common.bft.SchemeSeal> extraSealsFor(
       final QbftBlock block, final Hash commitHash) {
-    return org.hyperledger.besu.consensus.common.bft.HybridSealSupport.instance()
-        .producer()
-        .sealsFor(block.getHeader().getNumber(), pqSealMessageFor(block, commitHash));
+    // ANCHOR PARENTS ONLY (2026-09-03, D-329): an SLH-DSA-128s signature costs seconds here; it is
+    // only ever used in the next anchor's certificate, which is built over the anchor's parent. So
+    // the extras are signed only when the block being committed is the parent of an anchor height.
+    // The same predicate gates the enforcement (PqCommitEnforcement.anchorParentByConfig).
+    final long number = block.getHeader().getNumber();
+    if (!org.hyperledger.besu.consensus.common.bft.blockcreation.PqAnchorProducer.config()
+        .anchorAppliesAt(number + 1L)) {
+      return java.util.List.of();
+    }
+    return hybridExtrasOrEmpty(number, pqSealMessageFor(block, commitHash));
+  }
+
+  /**
+   * D-334 (2026-09-03, mainnet 2800, 125 s of halted chain): the hybrid loader is lazy, so a
+   * registry the container could not read surfaced here, as an exception thrown INTO the QBFT
+   * state machine, at every anchor parent, on every armed node. Three such nodes plus one node
+   * restarting left five of nine. A broken hybrid configuration may cost this node its SLH-DSA
+   * contribution; it must never cost the node its vote. The loader still refuses to START on the
+   * same defect (QbftBesuControllerBuilder calls it at boot), so this catch is the second net.
+   *
+   * @param number the height being committed
+   * @param message the seal message
+   * @return the extras, or an empty list with an ERROR line when the hybrid support cannot sign
+   */
+  static java.util.List<org.hyperledger.besu.consensus.common.bft.SchemeSeal> hybridExtrasOrEmpty(
+      final long number, final Bytes32 message) {
+    try {
+      return org.hyperledger.besu.consensus.common.bft.HybridSealSupport.instance()
+          .producer()
+          .sealsFor(number, message);
+    } catch (final RuntimeException e) {
+      LOG.error(
+          "AERE HIBRID: extras NOT signed at height {} - {}. This node keeps voting but contributes no"
+              + " SLH-DSA seal until the hybrid configuration is repaired (D-334).",
+          number,
+          e.getMessage());
+      return java.util.List.of();
+    }
   }
 
   /** The exact bytes a PQ seal over this block signs; shared by Falcon and the hybrid extras,
    * so the two halves of a hybrid certificate can never drift onto different messages. */
   private Bytes32 pqSealMessageFor(final QbftBlock block, final Hash commitHash) {
-    final long blockNumber = block.getHeader().getNumber();
-    if (PqAnchorProducer.sealMessageIsAnchorForm(blockNumber)) {
-      return PqAnchor.commitMessage(
-          PqAnchorProducer.config().chainId(), blockNumber, pqOnchainHashOf(block).getBytes());
-    }
-    return Bytes32.wrap(commitHash.getBytes());
+    // AERE D-311 (2026-09-02): the form is decided in ONE place, shared with the verifier
+    // (MessageValidator.SubsequentMessageValidator). A second copy of this rule drifted once and
+    // stopped a chain; see PqAnchorProducer.commitSealMessage.
+    return PqAnchorProducer.commitSealMessage(
+        block.getHeader().getNumber(), () -> pqOnchainHashOf(block).getBytes(), commitHash);
   }
 
   private Optional<FalconSeal> falconSealFor(final QbftBlock block, final Hash commitHash) {
