@@ -1,4 +1,4 @@
-# Falcon validator registries for chain 2800
+# Falcon and SLH-DSA validator registries for chain 2800
 
 These files are the **public** Falcon-512 validator registries that a node must hold to validate the
 post-quantum certificate anchor (see `../anchor/README.md` and `../RUN-A-NODE.md`). Without them a
@@ -29,6 +29,7 @@ are mode 600 and stay on the validators. The repository's secret gate passes on 
 | `manifest-13014000.json` | 13,014,000 | 7 | the registry in force from the first anchor; carried in `registry.history` |
 | `registru-2800-v2-13600000.properties` | 13,600,000 | 9 | the nine-validator registry from the set expansion; carried in `registry.history` |
 | `manifest-13600000.json` | 13,600,000 | 9 | the head registry, passed as `aere.falcon.manifest` |
+| `hibrid-1.properties` | 17,047,568 | 9 | the SLH-DSA-SHA2-128s public keys of the same nine validators (`formatVersion=hybrid-1`), passed as `aere.pq.hybridRegistry`; needed from the first hybrid anchor, block 17,047,600 |
 
 `SHA256SUMS` carries the digests. Verify after copying:
 

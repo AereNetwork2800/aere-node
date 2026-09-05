@@ -142,10 +142,14 @@ controls run in both directions (641 tests, 0 failures).
 Measured 2026-08-15: on a pristine `d2032017` checkout, `git apply` (no flags) accepted
 `0001`, `0003` and `0004` in that order, and `./gradlew --no-daemon installDist
 -x spotlessJavaCheck -x test` exited 0 on JDK 21, producing
-`besu/v26.8-develop-d203201/linux-x86_64/openjdk-java-21`. That proves the recipe builds.
+`besu/v26.8-develop-d203201/linux-x86_64/openjdk-java-21`. That proves the recipe builds. Measured again on 2026-09-05 with the regenerated `0003` (169 files: 30 upstream files modified, 139 new, among them the 22 of the SLH-DSA engine): on a pristine `d2032017` checkout `git apply --check` accepted `0001`, `0003`, `0004` and `0005` in the order `run-node.sh` uses, and the patched tree equals `anchor/` file for file. The `installDist` build and the from-genesis import were NOT repeated that day; see the revision note below.
 The import proof above, measured 2026-08-16, proves the build follows the live chain from genesis
 to the tip. The proof is repeated, not assumed: see `IMPORT-PROOF-STARE-2026-08-15.md` for the
-measured heights of each run.
+measured heights of each run. **Revision note, 2026-09-05:** the anchor patch and the configuration
+below were updated for the hybrid certificate and the interval schedule; the from-genesis import proof
+has NOT yet been repeated against this revision (the last measured run is the one above, on the
+previous revision). What is measured for this revision is that the same code follows the live tip on
+the network's reading nodes, and validates every hybrid anchor there, since 2026-09-05.
 
 ---
 
@@ -154,7 +158,12 @@ measured heights of each run.
 The Aere fork reads its per-node configuration from JVM system properties passed through the
 `BESU_OPTS` environment variable, not from the genesis file. `run-node.sh` sets these for you; this
 is what it sets, and what a manual operator must export before the `besu` command below, or the node
-will refuse the first anchor at block 13,014,000.
+will refuse the first anchor at block 13,014,000. Revised 2026-09-05: the five properties added that
+day are the ones without which a node stops at block 17,047,600 (the first hybrid, v2 certificate) or at
+the first anchor after 17,225,968 (the interval change): `anchorV2Block`, `schemeSchedule`,
+`hybridRegistry` (the SLH-DSA-SHA2-128s public keys, `registries/hibrid-1.properties`),
+`anchorIntervalSchedule`, and the two dated steps in `anchorMinSeals` (see `anchor/README.md`, scope
+item 3). The set below is the one the network's own public reading node runs with, measured that day.
 
 ```bash
 REG=/path/to/aere-node/registries
@@ -164,9 +173,13 @@ export BESU_OPTS="\
 -Daere.pq.chainId=2800 \
 -Daere.pq.anchorBlock=13014000 \
 -Daere.pq.anchorInterval=32 \
+-Daere.pq.anchorIntervalSchedule=17225968:128 \
 -Daere.pq.anchor.maxSeals=9 \
--Daere.pq.anchorMinSeals=13014000:0,13034000:3,14961456:6 \
+-Daere.pq.anchorMinSeals=13014000:0,13034000:3,14961456:6,17102384:0,17102416:6 \
 -Daere.pq.anchor.minSealsCeiling=1 \
+-Daere.pq.anchorV2Block=17047600 \
+-Daere.pq.schemeSchedule=17047568:falcon-512+slh-dsa-sha2-128s \
+-Daere.pq.hybridRegistry=$REG/hibrid-1.properties \
 -Daere.falcon.anchor.address=0x5214F0e53899Dad805ef3AdF0624F5e49d2a5EB5 \
 -Daere.falcon.anchor.block=13889290 \
 -Daere.falcon.manifest=$REG/manifest-13600000.json \
