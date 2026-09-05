@@ -83,7 +83,12 @@ There is a second Aere change to the client, and it is not in patch `0001`:
 `patches/0004-aere-basefee-floor.patch`, one file, `LondonFeeMarket.java`. From block **10,141,734**
 chain 2800 clamps the EIP-1559 base fee to a floor of 1 Gwei. The patch is fork gated by two JVM
 system properties and is a byte behaviour no-op when they are unset, so a node that applies it
-without setting them is stock Besu:
+without setting them is stock Besu. Regenerated 2026-09-05 from the production tree: the previous
+revision of this patch hard-coded both values as constants, so on a node built from this recipe the
+two properties were dead (the floor was still 1 Gwei from 10,141,734, so the computed base fee was
+the same, but the sentence above was not true of the code). Found by comparing the fleet's jars
+with a build of this recipe class by class; the three consensus jars were already identical, this
+one class was not.
 
 ```
 -Daere.basefee.floor.forkBlock=10141734 -Daere.basefee.floor.value=1000000000
