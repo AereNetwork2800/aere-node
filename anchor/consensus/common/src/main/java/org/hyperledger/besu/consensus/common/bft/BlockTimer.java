@@ -59,7 +59,11 @@ public class BlockTimer {
       final ForksSchedule<? extends BftConfigOptions> forksSchedule,
       final BftExecutors bftExecutors,
       final Clock clock) {
-    // D-334: o configuratie gresita se refuza la PORNIRE, nu la prima intrebuintare in masina de stari
+    // Load the anchor proposal-delay configuration HERE, at construction, so a malformed value
+    // refuses START-UP rather than surfacing on its first use inside the consensus state machine.
+    // Measured 2026-09-03 on mainnet: a lazily-loaded consensus setting turned an unreadable file
+    // into 125 seconds of halted chain, while every configuration gate stayed green because the
+    // files existed.
     AereAnchorProposalDelay.configuredMillis();
     this.queue = queue;
     this.forksSchedule = forksSchedule;
