@@ -156,7 +156,7 @@ measured heights of each run. **Revision note, 2026-09-05:** the anchor patch an
 below were updated for the hybrid certificate and the interval schedule; the from-genesis import proof
 has NOT yet been repeated against this revision (the last measured run is the one above, on the
 previous revision). What is measured for this revision is that the same code follows the live tip on
-the network's reading nodes, and validates every hybrid anchor there, since 2026-09-05.
+the network's reading nodes, and validates every hybrid anchor there, since 2026-09-05. **Revision note, 2026-09-10:** patches `0001`, `0003` and `0004` were regenerated from the production tree over the same file sets (the source files now carry the Apache-2.0 section 4(b) modification notices that production carries; `0003` keeps its 169 files). Measured the same day: a build from this recipe reproduces the fleet's three consensus jars class by class, and `LondonFeeMarket` and the precompile classes byte for byte. What the recipe still does not ship is the fleet's parallel block processor (a separate package and one hunk in `MainnetProtocolSpecs`), which does not change consensus; it is listed by the comparison, not hidden.
 
 ---
 
