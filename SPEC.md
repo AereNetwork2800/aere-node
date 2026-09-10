@@ -50,7 +50,7 @@ Primary sources in this bundle:
 |---|---|---|
 | Chain id | 2800 (0xaf0) | (source: `genesis.json` `config.chainId`) |
 | Network id | 2800 | (source: `RUN-A-NODE.md`, `--network-id=2800`) |
-| Genesis file sha256 | `361709dccec4e9fc85be5aec33b30b58a55dc53424087d84c1ad11bd1d944c24` | (source: `RUN-A-NODE.md`; hash of the published file with LF line endings) |
+| Genesis file sha256 | `e5038e6a1437bd85fa51294609edf2126a997f14f4fa7a65a0d39bd0aa24d2e5` | (source: `RUN-A-NODE.md`; hash of the published file with LF line endings) |
 | Block 0 hash | `0xd86d57a899cbfa580669f0e1c7cd4ae5f525247c3c823f8f75df176a0c5d7f1a` | [MEASURED 2026-08-03, `eth_getBlockByNumber("0x0")` against a from-genesis node and both public endpoints; recorded in `RUN-A-NODE.md`] |
 | Consensus | QBFT (Hyperledger Besu implementation) | (source: `genesis.json` `config.qbft`) |
 | Native token | AERE, 18 decimals, total genesis supply 2,800,000,000 | (source: `genesis.json` `alloc`; the six balances sum to 2.8e27 wei) |
@@ -428,15 +428,16 @@ passes"):
 ```
 -Daere.basefee.floor.forkBlock=10141734
 -Daere.basefee.floor.value=1000000000
--Daere.falcon.anchor.address=0x5214F0e53899Dad805ef3AdF0624F5e49d2a5EB5
+-Daere.falcon.anchor.address=0xC01Bb2843EFAF92D8389F14aC1dD26dbeAf9144C
 -Daere.falcon.anchor.block=13889290
 -Daere.falcon.attachBlock=13889296
+-Daere.falcon.attachBlockAcknowledgePast=13889296
 -Daere.falcon.attachInterval=32
 -Daere.falcon.forkBlock=14050000
--Daere.falcon.manifest=<registries>/manifest-13600000.json
+-Daere.falcon.manifest=<registries>/manifest-18082816.json
 -Daere.falcon.minAttachFutureMargin=5
 -Daere.falcon.registry.history=<registries>/manifest-13014000.json,<registries>/registru-2800-v2-13600000.properties
--Daere.falcon.validatorCount=9
+-Daere.falcon.validatorCount=10
 -Daere.pq.anchorBlock=13014000
 -Daere.pq.anchorInterval=32
 -Daere.pq.anchorIntervalSchedule=17225968:128
@@ -444,7 +445,7 @@ passes"):
 -Daere.pq.anchorMinSeals=13014000:0,13034000:3,14961456:6,17102384:0,17102416:6
 -Daere.pq.anchorV2Block=17047600
 -Daere.pq.chainId=2800
--Daere.pq.hybridRegistry=<registries>/hibrid-1.properties
+-Daere.pq.hybridRegistry=<registries>/hibrid-10.properties
 -Daere.pq.schemeSchedule=17047568:falcon-512+slh-dsa-sha2-128s
 -Daere.pq.anchor.minSealsCeiling=1
 ```
@@ -608,7 +609,9 @@ indices cannot be mapped to validator addresses.
 |---|---|---|---|---|
 | `manifest-13014000.json` | 13,014,000 | 7 | registry in force from the first anchor; carried in history | `006b1b3fb814ed84622539160956263faca7c0b76585c22f2e8acb926c0bcb7f` |
 | `registru-2800-v2-13600000.properties` | 13,600,000 | 9 | nine-validator registry from the set expansion; carried in history | `c9a215d294e106f69fb2f16e3af21f9787523969e4b7260a3098f4b2cf458059` |
-| `manifest-13600000.json` | 13,600,000 | 9 | head registry, passed as `aere.falcon.manifest` | `23736b7d4ba1d3213496f8b5a5f756d5c958b08efebdeb1329b24d7dfa45fb6e` |
+| `manifest-13600000.json` | 13,600,000 | 9 | head registry until 2026-09-10; kept for provenance, not wired (its nine keys are the ones in `registru-2800-v2-13600000.properties`) | `23736b7d4ba1d3213496f8b5a5f756d5c958b08efebdeb1329b24d7dfa45fb6e` |
+| `manifest-18082816.json` | 18,082,816 | 10 | head registry since 2026-09-10, passed as `aere.falcon.manifest`; the nine validators and one further validator index bound at 18,082,816 | `c6601ae5159875a090066946991517c9a38e5d6206da76b018c0917e1ca6f12f` |
+| `hibrid-10.properties` | 18,082,816 | 10 | the SLH-DSA-SHA2-128s public keys for the same ten indices (`formatVersion=hybrid-1`), passed as `aere.pq.hybridRegistry` since 2026-09-10 (`hibrid-1.properties` before) | `35d69f60e357d405aff39fd33858de901dfb21327b0c4aeb18be17ffdaa115d6` |
 
 Each JSON manifest carries `formatVersion` (2), `chainId` (2800), `bindHeight`, `count`, and rows
 keyed `"0".."count-1"`, each row holding:
@@ -956,7 +959,7 @@ material historically; the wrong lesson is to pick one and "fix" the other (sour
 **D2. Genesis `qbft.startBlock` folklore.** Any Aere document giving 2,138,451 as "when the chain
 accelerated" is quoting configuration, not measurement; the acceleration is at 2,137,652
 [MEASURED, section 1.4]. The genesis file the fleet runs is identical on all nine validators
-(sha256 `361709dcce...`) and is not to be touched.
+(sha256 `e5038e6a14...` since 2026-09-10, when a third `config.pqRegistryHash` entry at 18,082,816 was added; `361709dcce...` before) and is not to be touched.
 
 **D3. Base-fee floor lapse, blocks 12,978,617 to 13,087,959 inclusive.** On 2026-08-09 the
 validators lost the floor system properties for about sixteen hours (a configuration rewrite

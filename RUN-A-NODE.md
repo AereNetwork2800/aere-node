@@ -47,7 +47,7 @@ audit each step rather than run it.
 
 | What | Where |
 |---|---|
-| `genesis.json` | The genesis file, byte for byte as it sits on the Foundation nodes. sha256 `361709dccec4e9fc85be5aec33b30b58a55dc53424087d84c1ad11bd1d944c24` (of the published file with LF line endings, exactly as `curl` fetches it; a Windows checkout that converts line endings will hash differently) |
+| `genesis.json` | The genesis file, byte for byte as it sits on the Foundation nodes. sha256 `e5038e6a1437bd85fa51294609edf2126a997f14f4fa7a65a0d39bd0aa24d2e5` (of the published file with LF line endings, exactly as `curl` fetches it; a Windows checkout that converts line endings will hash differently) Updated 2026-09-10: the fleet genesis gained a third `config.pqRegistryHash` entry at 18,082,816 (block-0 hash unchanged; only `config` changed), so the file and its digest changed on that date. |
 | `registries/` | The public Falcon validator registries. Without them a node imports fine to block 13,014,000 (the first anchor) and then refuses every anchor block, because it cannot map a certificate's seal indices to validator addresses. See `registries/README.md`; sha256 of each below. |
 | a bootnode enode | two published in the bootnodes section below; run-node.sh uses them by default |
 | `patches/`, `precompiles/` | The Besu fork, see `README.md`. Needed to sync past block 9,189,161 |
@@ -58,6 +58,8 @@ possession and an ECDSA claim; no private key material). Their sha256, also in `
 ```
 006b1b3fb814ed84622539160956263faca7c0b76585c22f2e8acb926c0bcb7f  manifest-13014000.json
 23736b7d4ba1d3213496f8b5a5f756d5c958b08efebdeb1329b24d7dfa45fb6e  manifest-13600000.json
+c6601ae5159875a090066946991517c9a38e5d6206da76b018c0917e1ca6f12f  manifest-18082816.json
+35d69f60e357d405aff39fd33858de901dfb21327b0c4aeb18be17ffdaa115d6  hibrid-10.properties
 c9a215d294e106f69fb2f16e3af21f9787523969e4b7260a3098f4b2cf458059  registru-2800-v2-13600000.properties
 ```
 
@@ -200,7 +202,7 @@ is what it sets, and what a manual operator must export before the `besu` comman
 will refuse the first anchor at block 13,014,000. Five of them are the ones without which a node stops
 at block 17,047,600 (the first hybrid, v2 certificate) or at the first anchor after 17,225,968 (the
 interval change): `anchorV2Block`, `schemeSchedule`, `hybridRegistry` (the SLH-DSA-SHA2-128s public
-keys, `registries/hibrid-1.properties`), `anchorIntervalSchedule`, and the two dated steps in
+keys, `registries/hibrid-10.properties` since 2026-09-10; `hibrid-1.properties` before), `anchorIntervalSchedule`, and the two dated steps in
 `anchorMinSeals` (see `anchor/README.md`, scope item 3).
 
 > **Correction, 2026-09-06.** On 2026-09-05 those five properties were added to THIS DOCUMENT and not
@@ -223,15 +225,16 @@ REG=/path/to/aere-node/registries
 export BESU_OPTS="\
 -Daere.basefee.floor.forkBlock=10141734 \
 -Daere.basefee.floor.value=1000000000 \
--Daere.falcon.anchor.address=0x5214F0e53899Dad805ef3AdF0624F5e49d2a5EB5 \
+-Daere.falcon.anchor.address=0xC01Bb2843EFAF92D8389F14aC1dD26dbeAf9144C \
 -Daere.falcon.anchor.block=13889290 \
 -Daere.falcon.attachBlock=13889296 \
+-Daere.falcon.attachBlockAcknowledgePast=13889296 \
 -Daere.falcon.attachInterval=32 \
 -Daere.falcon.forkBlock=14050000 \
--Daere.falcon.manifest=$REG/manifest-13600000.json \
+-Daere.falcon.manifest=$REG/manifest-18082816.json \
 -Daere.falcon.minAttachFutureMargin=5 \
 -Daere.falcon.registry.history=$REG/manifest-13014000.json,$REG/registru-2800-v2-13600000.properties \
--Daere.falcon.validatorCount=9 \
+-Daere.falcon.validatorCount=10 \
 -Daere.pq.anchorBlock=13014000 \
 -Daere.pq.anchorInterval=32 \
 -Daere.pq.anchorIntervalSchedule=17225968:128 \
@@ -239,7 +242,7 @@ export BESU_OPTS="\
 -Daere.pq.anchorMinSeals=13014000:0,13034000:3,14961456:6,17102384:0,17102416:6 \
 -Daere.pq.anchorV2Block=17047600 \
 -Daere.pq.chainId=2800 \
--Daere.pq.hybridRegistry=$REG/hibrid-1.properties \
+-Daere.pq.hybridRegistry=$REG/hibrid-10.properties \
 -Daere.pq.schemeSchedule=17047568:falcon-512+slh-dsa-sha2-128s \
 -Daere.pq.anchor.minSealsCeiling=1"
 ```
