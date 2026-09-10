@@ -33,3 +33,5 @@ Unresolvable distinct paths in this repository: **18**.
 - `testnet-public/CITESTE-MA.md`  cited in: aere-node/SPEC.md
 - `testnet-public/D-311-DOVADA-2026-09-02.md`  cited in: aere-node/SPEC.md
 - `VERIFICARE-FORMALA-2026-08-24.md`  cited in: aere-node/SPEC.md
+- `nethermind-pqc/nethermind-intree/patches/osaka-antet-besu.sh`  cited in: aere-node/SPEC.md  (operator repository, 2026-09-10: the Osaka header patch for the second client and its gate; not part of the node package)
+- `scripts/deschise/antetul-osaka-e-al-lantului.sh`  cited in: aere-node/SPEC.md  (operator repository, 2026-09-10: the Osaka header patch for the second client and its gate; not part of the node package)

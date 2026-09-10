@@ -227,7 +227,7 @@ the pure-Java path made one anchor signature cost 1.4 to 2.7 seconds on the cons
 (measured 2026-09-04). Signatures are byte-identical to the original in deterministic mode, which
 `SlhDsaFastEngineTest` pins with cross-verification in both directions. The package is regenerated
 from the published Bouncy Castle sources by a script, not edited by hand, and carries the Bouncy
-Castle licence next to it (`slhdsa/LICENSE-BouncyCastle.txt`). What is ours is the framing, the
+Castle licence next to it (`consensus/common/src/main/java/org/hyperledger/besu/consensus/common/bft/slhdsa/LICENSE-BouncyCastle.txt`). What is ours is the framing, the
 registry that maps a validator to its keys, the digest, the scheme schedule and the validation rules.
 
 ---
