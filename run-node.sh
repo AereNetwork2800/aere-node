@@ -251,7 +251,6 @@ export BESU_OPTS="\
 -Daere.falcon.anchor.address=0xC01Bb2843EFAF92D8389F14aC1dD26dbeAf9144C \
 -Daere.falcon.anchor.block=13889290 \
 -Daere.falcon.attachBlock=13889296 \
--Daere.falcon.attachBlockAcknowledgePast=13889296 \
 -Daere.falcon.attachInterval=32 \
 -Daere.falcon.forkBlock=14050000 \
 -Daere.falcon.manifest=$REG/manifest-18082816.json \
