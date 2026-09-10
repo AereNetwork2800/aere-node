@@ -1,10 +1,36 @@
 From 65a97c099634691fed1c2ee619b74b5cf0254739 Mon Sep 17 00:00:00 2001
 From: Aere Network <node@aere.network>
-Date: Thu, 10 Sep 2026 21:47:55 +0300
+Date: Thu, 10 Sep 2026 22:36:08 +0300
 Subject: [PATCH] Aere Network: post-quantum certificate anchor for QBFT
 
-Regenerated 2026-09-10 from the production tree (overlay applied) over the same file set.
+Puts a 32-byte digest of the validator certificate into vanityData, which is
+already covered by the block hash, so that the hash commits to the certificate.
+The certificate itself still rides outside the hash and is pinned by the digest.
 
+Apache License 2.0, section 4(b): the files this patch modifies are the work of
+Hyperledger Besu and carry its copyright notice. This patch changes them. The
+modifications are by contributors to the Aere Network and are offered under the
+same Apache License 2.0; the upstream copyright headers are left as found.
+
+The slhdsa/ package under consensus/common is derived from Bouncy Castle 1.80
+and stays under the Bouncy Castle licence; its notice is carried alongside
+(LICENSE-BouncyCastle.txt).
+
+Updated 2026-09-05: the v2, scheme-tagged hybrid certificate (Falcon-512 and
+SLH-DSA-SHA2-128s seals, live on chain 2800 since block 17,047,600), the in-tree
+SLH-DSA engine on the JDK digest, the seal-store repair (a commit heard before
+the round held its proposal, or a late commit, was dropped from the store; the
+round-0 proposer of an anchor then refused to propose), and the anchor interval
+schedule (aere.pq.anchorIntervalSchedule, 17225968:128 on chain 2800). The
+post-quantum message layers (PROPOSAL, PREPARE, COMMIT, ROUND-CHANGE seals with
+per-type domains) are included with their emission and enforcement height
+switches; see anchor/README.md for what is armed on chain 2800.
+
+Regenerated 2026-09-10 from the production tree over the same file set, so that
+the public recipe carries the same Apache-2.0 section 4(b) modification notices
+that the production sources carry; measured the same day: a build from this
+recipe reproduces the fleet's consensus jars class for class.
+---
 diff --git a/app/src/main/java/org/hyperledger/besu/cli/BesuCommand.java b/app/src/main/java/org/hyperledger/besu/cli/BesuCommand.java
 index 2767db2eb..df19c1dd2 100644
 --- a/app/src/main/java/org/hyperledger/besu/cli/BesuCommand.java
