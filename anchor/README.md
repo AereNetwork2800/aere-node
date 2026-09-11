@@ -20,9 +20,11 @@ should not be confused:
 2. **The enforced minimum.** Since 2026-08-14 a node does not finalize an anchor block unless
    its certificate holds at least three valid Falcon-512 seals (f+1 of nine, the guarantee that at
    least one honest validator signed; eight or nine are carried in practice). Raised at block
-   14,961,456 (August 21, 2026): the enforced minimum is now **six of nine, a full 2f+1 quorum**,
-   the same count of validators QBFT itself requires to agree on the block. The schedule step is
-   `aere.pq.anchorMinSeals=13014000:0,13034000:3,14961456:6`, uniform on all nine validators; the
+   14,961,456 (August 21, 2026): the enforced minimum became **six**, which at that time was a full
+   2f+1 quorum of the nine-validator set, the same count QBFT itself required to agree on the block.
+   **Since 2026-09-11 the set is ten and QBFT's quorum is seven, so the same six is above f+1 and
+   below the quorum.** The threshold did not move; the set did. The schedule step is
+   `aere.pq.anchorMinSeals=13014000:0,13034000:3,14961456:6`, uniform on all ten validators; the
    startup guard refuses any threshold above N - f = 7, the highest count reachable with the fault
    budget down. Blocks between anchors carry no Falcon seals and are finalized by ECDSA alone, so
    the post-quantum guarantee is a checkpoint about every 16 seconds, not a per-block quorum.
@@ -282,18 +284,23 @@ sentence. Someone else has to do the verifying, which is why it is here.
 
 ## Terminology, used precisely
 
-**A certificate at an anchor height is signed by a quorum of six of nine validators, since block
-14,961,456 (August 21, 2026). It was f+1 before that, and this paragraph said so.** The distinction
+**A certificate at an anchor height is signed by at least six validators, since block 14,961,456
+(August 21, 2026). It was f+1 before that, and this paragraph said so. Between that date and
+2026-09-11 six WAS the 2f+1 quorum of a nine-validator set; since the tenth validator joined, the
+quorum is seven and six is not one, so we do not call it a quorum.** The distinction
 is worth keeping in view rather than deleting, because it is the difference between two genuinely
 different claims. f+1 signatures guarantee only that at least one honest validator signed. A quorum
-of 2f+1 is the same count QBFT itself requires to agree on the block, so from 14,961,456 the
-post-quantum certificate at an anchor height is backed by as many validators as the block itself.
+of 2f+1 is the same count QBFT itself requires to agree on the block. Between 14,961,456 and
+2026-09-11 the post-quantum certificate at an anchor height was backed by as many validators as the
+block itself; with ten validators it is backed by six of the seven the block needs, which is more
+than f+1 and less than the block's own quorum. Raising it to seven is a deliberate decision with a
+liveness cost, and it has not been taken.
 
 Two things follow, and both should be said rather than left to be discovered. The word "quorum"
 applies **only at anchor heights** - about every 32nd block; the blocks between them carry no Falcon
 seals at all and are finalized by ECDSA alone, so "a post-quantum quorum on every block" would be
-false. And the higher threshold costs liveness margin: at K=6 of nine, three late validators are
-enough to stall an anchor block, where K=3 tolerated six. That trade was made deliberately, and it
+false. And the higher threshold costs liveness margin: at K=6 of ten, four late validators are
+enough to stall an anchor block, where K=3 tolerated seven. That trade was made deliberately, and it
 is the reason the threshold is a configured schedule rather than a constant.
 
 Anyone counting will notice which of the two regimes a given height falls in, and they should. The

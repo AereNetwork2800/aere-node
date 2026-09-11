@@ -267,8 +267,32 @@ instructs (`--Xaere-pq-anchor-min-seals-max`). It does not weaken the post-quant
 follower checks: every anchor must still carry a valid validator Falcon seal that verifies against
 the registry, and its digest must still bind the certificate under the block hash; only the
 seal-COUNT floor, which is a proposer-liveness property relative to the current set and not a
-history-verification property, is relaxed to one. Real anchor blocks carry three to nine seals, so
-all import cleanly. A validator, which starts into the full set and proposes, does not set this.
+history-verification property, is relaxed to one. Real anchor blocks carry far more than one seal, so
+all import cleanly: measured 2026-09-12 by our own second implementation walking the live chain, the
+certificates carried 14, 16, 18 or 20 seals in total, which is seven to ten per half since the
+certificate became hybrid on 2026-09-03. A validator, which starts into the full set and proposes,
+does not set this.
+
+**What you will see in the log, and why it is not an incident.** With this ceiling set, the node
+prints a red startup banner (`AERE-PQC-EMG-BANNER-01`, "starting with 1 POST-QUANTUM SAFETY
+CONTROL lowered") and then one ERROR line **per anchor block**:
+
+```
+ERROR | PqEmergencyShoutRule | AERE PQC EMERGENCY [AERE-PQC-EMG-CEILING-01]: height N validated
+WITH A LOWERED SEAL THRESHOLD. The schedule in force asks for K=...
+```
+
+That is the binary doing what we asked it to do: a safety control that has been lowered must be
+impossible to forget, so it shouts on every use rather than once at startup. On a from-genesis sync
+it is loud - measured on our own import run, 2,786 such lines in three megabytes of log. It is not a
+chain fault and not a failed verification.
+
+What WOULD be a fault, and what you should watch for instead: an anchor **refused**. Those read
+`IneligibleSeal`, `SealCountBelowThreshold`, or `AnchorDigestMismatch` and stop the import. If you
+prefer a quiet log once you are past the early heights, restart the node without
+`aere.pq.anchor.minSealsCeiling` after it is synced beyond block 13,034,000: by then the live
+validator set is large enough for the scheduled threshold to arm, and the shouting stops because the
+control is no longer lowered.
 
 This is the FOLLOWER subset, and the distinction is in the code under `anchor/`, not guessed. A
 validator additionally passes `aere.falcon.key` (the signing key), the `aere.falcon.attach*` and

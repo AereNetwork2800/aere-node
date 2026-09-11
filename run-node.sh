@@ -240,7 +240,10 @@ mkdir -p "$DATA_PATH"
 # valid validator Falcon seal that verifies against the registry, and its digest must still bind the
 # certificate under the block hash; only the seal-COUNT floor (a proposer-liveness property relative
 # to the current set, not a history-verification property) is relaxed to one. Real anchor blocks
-# carry three to nine seals, so all import cleanly. A validator, which starts into the full set and
+# carry far more than one seal (measured 2026-09-12 on the live chain: 14 to 20 in total, seven to ten
+# per half since the certificate became hybrid), so all import cleanly. With the ceiling set the node
+# shouts one ERROR per anchor by design (AERE-PQC-EMG-CEILING-01); RUN-A-NODE.md says what that is and
+# what a real refusal looks like instead. A validator, which starts into the full set and
 # proposes, does not set this.
 ANCHOR_MIN_SEALS_CEILING="${AERE_ANCHOR_MIN_SEALS_CEILING:-1}"
 REG="$REG_DIR"
