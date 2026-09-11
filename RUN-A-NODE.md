@@ -49,7 +49,7 @@ audit each step rather than run it.
 |---|---|
 | `genesis.json` | The genesis file, byte for byte as it sits on the Foundation nodes. sha256 `e5038e6a1437bd85fa51294609edf2126a997f14f4fa7a65a0d39bd0aa24d2e5` (of the published file with LF line endings, exactly as `curl` fetches it; a Windows checkout that converts line endings will hash differently) Updated 2026-09-10: the fleet genesis gained a third `config.pqRegistryHash` entry at 18,082,816 (block-0 hash unchanged; only `config` changed), so the file and its digest changed on that date. |
 | `registries/` | The public Falcon validator registries. Without them a node imports fine to block 13,014,000 (the first anchor) and then refuses every anchor block, because it cannot map a certificate's seal indices to validator addresses. See `registries/README.md`; sha256 of each below. |
-| a bootnode enode | two published in the bootnodes section below; run-node.sh uses them by default |
+| a bootnode enode | one published in the bootnodes section below; run-node.sh uses it by default |
 | `patches/`, `precompiles/` | The Besu fork, see `README.md`. Needed to sync past block 9,189,161 |
 
 The registries are public (Falcon public keys and validator addresses, each carrying a proof of
@@ -292,29 +292,27 @@ besu \
   --min-gas-price=0
 ```
 
-Two bootnodes are published here since 2026-08-25. Both are public read hosts that are NOT in
-the validator set, so taking them down cannot cost the network consensus; their addresses were
-already public through the services they serve. The first runs Besu, the second runs Nethermind,
-so your first two peers are also two independent implementations:
+One bootnode is published here (two from 2026-08-25 to 2026-09-11; the second address was withdrawn on 2026-09-11
+because its host no longer fits the rule in the section below, and a replacement public read host will be
+published when it exists). It is a public read host that is NOT in the validator set, so taking it down
+cannot cost the network consensus; its address was already public through the service it serves. It runs Besu:
 
 ```
 enode://7e8ff740b79bf28a6d7e46ea8d2317cea4a223e7af60be36e91e13dc7051f4cb29077631452e699a5e18e640a94fd6e370e9e51dd91ecba1f2ba9666e07ff01b@37.27.216.110:30303
-enode://a4b90d4f5fc7758814d41acfe00f6a2516683f3d3052410091b894d014dbb2184d6158da76f72e84ca268c2ccde3590d5686f978868f3b6ad6af87e398179fb8@157.180.67.185:30303
 ```
 
-`run-node.sh` uses both by default when `--bootnode` is not given. A written address is not a
-live address: only your own `net_peerCount` proves they are up. If both are unreachable, write
+`run-node.sh` uses it by default when `--bootnode` is not given. A written address is not a
+live address: only your own `net_peerCount` proves it is up. If it is unreachable, write
 to office@aere.network with the subject "bootnode" for a current enode by return.
 
-Measured 2026-09-11: the second bootnode currently accepts connections only from its own configured
-peers, so in practice your first peer is the first bootnode. A node that cannot receive inbound
+Measured 2026-09-11: a node that cannot receive inbound
 connections (behind NAT without a forwarded port) keeps that single peer, and Besu does not fetch the
 bodies of blocks that carry transactions from a single busy peer: the log repeats
 `Unable to retrieve blocks for block numbers ... Restarting after short delay` and the import crawls.
 Forward your P2P port (30303 by default) and, when you run the manual command below, add
 `--p2p-host=<your public IP>` so that peers can bond with you; once discovery works the node reaches the
 rest of the network on its own (measured the same day with ten peers: about 1,300 blocks per second
-from genesis, no body failures).
+from genesis, no body failures). With a single published bootnode this matters more, not less.
 
 `--sync-mode=FULL` is deliberate. Chain 2800 runs QBFT with a half second block period, so the head
 was about 12.2 million blocks when this was written (2026-08-03), passed 14.6 million on 2026-08-19,
@@ -377,15 +375,15 @@ the two.
 
 ---
 
-## What the two bootnodes are, and what they are not
+## What the bootnode is, and what it is not
 
-They are two full nodes that are **not** in the validator set. Chain 2800 seals blocks with nine
-QBFT validators (seven until 2026-08-09), and none of the nine is listed here, on purpose. Publishing a validator's p2p
+It is a full node that is **not** in the validator set. Chain 2800 seals blocks with ten QBFT
+validators (nine from 2026-08-09, seven before; ten since 2026-09-11), and none of them is listed here, on purpose. Publishing a validator's p2p
 address hands an attacker a target whose downtime costs the network consensus headroom, which is why
-sentry style architectures exist. The two nodes above carry no consensus responsibility: if both are
-taken down, new nodes cannot bootstrap until they are replaced, and block production is unaffected.
+sentry style architectures exist. The node above carries no consensus responsibility: if it is
+taken down, new nodes cannot bootstrap until it is replaced, and block production is unaffected.
 
-**Update, 2026-08-28.** The first bootnode (37.27.216.110) now also serves the devp2p
+**Update, 2026-08-28.** The bootnode (37.27.216.110) now also serves the devp2p
 `snap/1` protocol (`SnapServer ... Bonsai full flat db` in its startup log, capability list
 `[eth/68..71], [istanbul/100], [snap/1]`). A client that chooses `--sync-mode=SNAP` against it
 downloads headers plus the state at the pivot instead of replaying every historic block body,
@@ -395,7 +393,7 @@ a complete stranger's snap sync to head against it has not yet been run, and the
 `run-node.sh` path deliberately stays `--sync-mode=FULL`, because a validating node that replayed
 every block is a stronger statement than one that trusted a pivot.
 
-A written address is not a live address. This file cannot prove the bootnodes are up at the moment
+A written address is not a live address. This file cannot prove the bootnode is up at the moment
 you read it; only your own `net_peerCount` can.
 
 Both were reachable and serving blocks when this file was written. Both are Foundation operated, so

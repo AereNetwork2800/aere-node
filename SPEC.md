@@ -182,7 +182,7 @@ Aere adds, changes, or that a follower must check.
 - Validator set changes are made by the standard QBFT voting mechanism (the vote element of
   extraData, section 2.3). The set had 3 validators at genesis (source: `genesis.json`), and the
   live chain seals with ten validators since 2026-09-11 (nine from 2026-08-09, seven until then) (source: `RUN-A-NODE.md`, "What the
-  two bootnodes are"). The block-by-block vote history is on the chain itself and is not restated
+  bootnode is"). The block-by-block vote history is on the chain itself and is not restated
   here.
 
 ### 2.2 Quorum

@@ -15,7 +15,7 @@
 # Re-running it does not rebuild what is already built or re-apply patches already applied.
 #
 # Usage:
-#   ./run-node.sh [options]     (the two published bootnodes are used unless --bootnode is given)
+#   ./run-node.sh [options]     (the published bootnode is used unless --bootnode is given)
 #
 # Options:
 #   --bootnode <enode>   Override the published bootnodes with your own peer for discovery.
@@ -207,10 +207,10 @@ fi
 # --- 6. start ----------------------------------------------------------------------------------
 say "6/6  Starting the node"
 if [ -z "$BOOTNODE" ]; then
-  # The two published bootnodes (RUN-A-NODE.md, bootnodes section): both public read hosts,
-  # neither in the validator set, one Besu and one Nethermind. --bootnode overrides them.
-  BOOTNODE="enode://7e8ff740b79bf28a6d7e46ea8d2317cea4a223e7af60be36e91e13dc7051f4cb29077631452e699a5e18e640a94fd6e370e9e51dd91ecba1f2ba9666e07ff01b@37.27.216.110:30303,enode://a4b90d4f5fc7758814d41acfe00f6a2516683f3d3052410091b894d014dbb2184d6158da76f72e84ca268c2ccde3590d5686f978868f3b6ad6af87e398179fb8@157.180.67.185:30303"
-  say "     no --bootnode given; using the two published bootnodes from RUN-A-NODE.md"
+  # The published bootnode (RUN-A-NODE.md, bootnodes section): a public read host, not in the validator
+  # set. A second address was published from 2026-08-25 to 2026-09-11 and withdrawn. --bootnode overrides it.
+  BOOTNODE="enode://7e8ff740b79bf28a6d7e46ea8d2317cea4a223e7af60be36e91e13dc7051f4cb29077631452e699a5e18e640a94fd6e370e9e51dd91ecba1f2ba9666e07ff01b@37.27.216.110:30303"
+  say "     no --bootnode given; using the published bootnode from RUN-A-NODE.md"
 fi
 
 mkdir -p "$DATA_PATH"

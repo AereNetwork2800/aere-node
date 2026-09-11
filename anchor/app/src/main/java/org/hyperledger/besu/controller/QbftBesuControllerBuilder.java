@@ -318,6 +318,69 @@ public class QbftBesuControllerBuilder extends BesuControllerBuilder {
                 + "opens again.",
             e.toString());
       }
+
+      // AERE-D358 (2026-09-10, measured on validator 8 of chain 2800): the "import path" named above
+      // is FalconSealValidationRule, and on 2800 that rule is RETIRED from the anchor block
+      // (PqAnchorConfig.legacyFalconRuleRetirementBlock), so it never runs. The startup attempt
+      // above is therefore the ONLY attempt, and it is silent when the head world state is not yet
+      // readable at that instant: after a plain container restart at 15:41Z the manifest loaded as
+      // PENDING, no STARTUP line was logged at all, and the node stayed PENDING for 55 minutes -
+      // refusing every peer Commit and Prepare as "NO post-quantum seal", emitting nothing, timing
+      // out its proposer slot every rotation, and slowing the whole chain from 0.56 to 1.07 s/block.
+      // A second restart activated at once, which is exactly what a race looks like.
+      //
+      // The repair: while the late anchor is PENDING, retry the same read (same contract, same
+      // slot 0, same activateLateAnchor) on every block added to the chain, and stop retrying once
+      // it is activated or terminally failed. It invents nothing and weakens no check.
+      if (FalconSealSupport.instance().anchorAddress() != null
+          && FalconSealSupport.instance().lateAnchorPending()) {
+        final java.util.concurrent.atomic.AtomicLong aereD358Retries =
+            new java.util.concurrent.atomic.AtomicLong();
+        blockchain.observeBlockAdded(
+            event -> {
+              final FalconSealSupport pqc = FalconSealSupport.instance();
+              if (!pqc.lateAnchorPending()) {
+                return;
+              }
+              try {
+                final BlockHeader h = event.getBlock().getHeader();
+                protocolContext
+                    .getWorldStateArchive()
+                    .get(h.getStateRoot(), h.getHash())
+                    .ifPresent(
+                        ws -> {
+                          final var cont =
+                              ws.get(Address.fromHexString(pqc.anchorAddress()));
+                          if (cont == null) {
+                            return;
+                          }
+                          final var slot0 =
+                              cont.getStorageValue(
+                                  org.apache.tuweni.units.bigints.UInt256.ZERO);
+                          if (slot0 == null || slot0.isZero()) {
+                            return;
+                          }
+                          final long n = aereD358Retries.incrementAndGet();
+                          final boolean armat =
+                              pqc.activateLateAnchor(slot0.toBytes().toUnprefixedHexString());
+                          if (armat || n == 1 || n % 100 == 0) {
+                            LOG.info(
+                                "AERE-D358: late-anchor activation retried at block {} (attempt {}): {}",
+                                h.getNumber(),
+                                n,
+                                armat
+                                    ? "SUCCEEDED"
+                                    : "still pending (contract present, hash mismatch or refused)");
+                          }
+                        });
+              } catch (final Exception e) {
+                LOG.debug("AERE-D358: retry could not read the head state ({})", e.toString());
+              }
+            });
+        LOG.info(
+            "AERE-D358: late anchor is PENDING after the startup attempt; activation will be "
+                + "retried on every imported block until it succeeds or terminally fails.");
+      }
     }
 
     // AERE A8 (2026-08-01): bind the Falcon registry to consensus.
