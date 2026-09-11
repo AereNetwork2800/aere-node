@@ -26,7 +26,7 @@ import org.bouncycastle.pqc.crypto.falcon.FalconSigner;
  * Shared logic for the AERE Falcon-512 / Falcon-1024 verification precompiles.
  *
  * <p>Transcodes the NIST round-3 reference "signed message" (sm) blob into the encoding Bouncy
- * Castle's {@link FalconSigner#verifySignature(byte[], byte[])} expects and drives the audited
+ * Castle's {@link FalconSigner#verifySignature(byte[], byte[])} expects and drives that
  * verifier. No cryptography is reimplemented here.
  *
  * <p>NIST sm layout: {@code sigLen(2, big-endian) || nonce(40) || message || esig} where
