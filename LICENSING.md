@@ -121,14 +121,16 @@ the section 4(b) notice of changed files), and each keeps its original notice pe
 | `anchor/consensus/qbft-core/src/main/java/org/hyperledger/besu/consensus/qbft/core/types/QbftBlockCreator.java` | `Copyright contributors to Besu.` | upstream, **modified by Aere Network** |
 | `anchor/ethereum/eth/src/main/java/org/hyperledger/besu/ethereum/eth/sync/DownloadHeadersStep.java` | `Copyright ConsenSys AG.` | upstream, **modified by Aere Network** |
 
-<!-- GENERAT: lista de mai jos se rescrie cu regenereaza-licensing-anchor.cjs -->
+<!-- GENERAT: lista de mai jos se rescrie de unealta de licentiere din depozitul de constructie -->
 
 ## anchor/: every file that carries someone else's copyright (generated 2026-09-12)
 
 This list is **generated from the files this package actually ships**, not written by hand: the
 previous hand-written table fell behind the tree on 2026-09-12 and seven upstream files went
-unrecorded for ten days. Regenerate it with `publish-bundle/regenereaza-licensing-anchor.cjs`;
-the publisher refuses to ship a package whose list disagrees with its own files.
+unrecorded for ten days. It is regenerated from this tree by a tool in the Foundation's build
+repository, and the publisher refuses to ship a package whose list disagrees with its own files.
+You do not need that tool to check the list: every row below names a file in this package, and
+`grep -i copyright` on it shows the same line.
 
 Measured 2026-09-12 over `anchor/`: **179 files**. **90** carry someone
 else's copyright alone, **45** carry a shared notice naming both upstream and us, and **11** name only
