@@ -150,8 +150,9 @@ The anchor ships in this repository both as source, under `anchor/`, and as
 `patches/0003-aere-pq-anchor.patch`. A node built without it has not been shown to import
 headers past block 13,014,000: the second client needed an explicit change to accept the sixth
 element, and no floor-only build has been observed following the chain past that height. Apply
-`0001`, `0003`, `0004` and `0005` together and treat a build missing any of them as unable to
-follow the current chain.
+`0001`, `0003`, `0004`, `0005`, `0006` and `0007` together and treat a build missing any of them as
+unable to follow the current chain (from 2026-09-22 the last two are part of the recipe; see the
+section on them below).
 
 ## Patch 0005 exists because the import proof was actually attempted
 
@@ -187,6 +188,45 @@ below were updated for the hybrid certificate and the interval schedule; the fro
 has NOT yet been repeated against this revision (the last measured run is the one above, on the
 previous revision). What is measured for this revision is that the same code follows the live tip on
 the network's reading nodes, and validates every hybrid anchor there, since 2026-09-05. **Revision note, 2026-09-10:** patches `0001`, `0003` and `0004` were regenerated from the production tree over the same file sets (the source files now carry the Apache-2.0 section 4(b) modification notices that production carries; `0003` keeps its 169 files). Measured the same day: a build from this recipe reproduces the fleet's three consensus jars class by class, and `LondonFeeMarket` and the precompile classes byte for byte. What the recipe still does not ship is the fleet's parallel block processor (a separate package and one hunk in `MainnetProtocolSpecs`), which does not change consensus; it is listed by the comparison, not hidden.
+
+## Patches 0006 and 0007: native post-quantum transactions and verifiable per-block finality (2026-09-22)
+
+Since 2026-09-22 21:45Z every node of chain 2800 that validates or reads blocks runs a
+distribution that carries two more Aere changes, and the recipe here carries them as
+`patches/0006-aere-pq-transactions.patch` (AIP-20) and `patches/0007-aere-pq-finality.patch`
+(AIP-21), generated as exact deltas over the tree that `0001+0003+0004+0005` produce.
+
+- **0006, AIP-20.** Transaction type `0x50`, authorized by an ML-DSA (FIPS 204) signature, sender
+  derived from the post-quantum public key. Activation is the per-node property
+  `aere.pqtx.forkBlock`, which `run-node.sh` now sets to **19,900,000** for chain 2800. Below that
+  height the node behaves exactly as before. **From that height a node without this patch, or
+  without the property, rejects the first block that carries such a transaction and stops
+  following the chain.** That is the one reason this revision is not optional.
+- **0007, AIP-21.** The JSON-RPC method `aere_getPqFinality` and the on-disk window of Falcon seals
+  behind it. It changes nothing about block validity, so it has no activation height; a follower
+  built with it answers `unavailable` for every block (it hears no seals; only validators do),
+  which is the honest answer, and the method exists.
+
+Measured 2026-09-22 22:16Z: the six patches applied in order with plain `git apply` on a pristine
+`d2032017` checkout (187 files changed), `./gradlew --no-daemon installDist -x spotlessJavaCheck
+-x test` exited 0, and the resulting jars were compared class by class, in both directions, with
+the fleet distribution running on every chain-2800 node (`wt3f12ef0d`): 3,503 classes in the
+public build, 3,529 in the fleet; nothing only in the public build; **every consensus class and
+every AIP-20/21 class has identical code** (`javap -p -c` on each pair whose bytes differ). Of the
+44 classes whose bytes differ, 38 differ only in their line-number table, because the public
+patches carry the Apache 4(b) modification notice at the top of each modified upstream file and
+the fleet build of 22 September does not yet; the other 6 are the same known non-consensus
+differences the recipe carried before this revision: the Block-STM wiring hunk in
+`MainnetProtocolSpecs` (its 26 classes exist only in the fleet, as an optional parallel processor)
+and five RPC read-path classes (`EthGetBalance`, `EthGetCode`, `EthGetStorageAt`,
+`EthGetTransactionCount`, `BlockchainQueries`: the fleet's fix for `latest` resolving to a null
+state during import, 2026-09-10). None of those touches block validity; they are listed here
+rather than hidden. The from-genesis import proof has NOT been repeated with this revision yet; what is
+measured is that the same code follows the live tip on the network's own readers since 2026-09-22.
+The Apache-2.0 section 4(b) statement for the upstream files these patches modify is in each
+patch message; the in-file "Modifications Copyright" blocks for those files are deliberately not in
+the delta (it is exact to the fleet sources) and enter the production sources with the next fleet
+distribution.
 
 ---
 

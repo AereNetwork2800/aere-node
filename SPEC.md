@@ -1,6 +1,6 @@
 # Aere Network chain 2800: full protocol specification
 
-Version: 1.2.0, written 2026-08-25, amended 2026-09-02 (section 2.6, D8, G11), 2026-09-05 (sections 2.6 and 3.1: the message-layer arming heights, the v2 hybrid certificate, the anchor interval schedule) and 2026-09-17 (sections 2.6 and 3.1: the four enforcement heights have passed, hybrid keys are live; the "emission only" qualification is dated history). Scope: everything a third party needs to implement a client
+Version: 1.2.0, written 2026-08-25, amended 2026-09-02 (section 2.6, D8, G11), 2026-09-05 (sections 2.6 and 3.1: the message-layer arming heights, the v2 hybrid certificate, the anchor interval schedule) and 2026-09-17 (sections 2.6 and 3.1: the four enforcement heights have passed, hybrid keys are live; the "emission only" qualification is dated history), and 2026-09-22 (sections 2.7 and 5.3: AIP-21 verifiable per-block post-quantum finality live on chain 2800; AIP-20 native post-quantum transactions armed for height 19,900,000, patches 0006 and 0007 added to the recipe). Scope: everything a third party needs to implement a client
 that follows chain 2800 from block 0 to the live head and validates what the network validates,
 without reading Aere source code. It specifies the follower (validation) protocol completely; it
 describes seal production only where a follower must understand it to validate.
@@ -372,6 +372,40 @@ enforces since 2026-09-11). The hybrid (Falcon-512 + SLH-DSA-SHA2-128s) keys exi
 every anchor certificate is v2 since block 17,047,600 (2026-09-04). Between 2026-09-01 and
 2026-09-08 this paragraph read "post-quantum in EMISSION only"; that was true for those days and
 is history now. What remains classical is named in section 3.1.
+
+### 2.7 Verifiable post-quantum finality of every block (AIP-21; live on chain 2800 since 2026-09-22)
+
+Normative for a validator-capable build; informative for a pure follower, which answers honestly
+that it has nothing to report.
+
+- Every validator keeps the Falcon-512 seals it hears on QBFT COMMIT messages (section 2.6) in a
+  retention window of the last 256 heights, keyed by the canonical block hash (not by the QBFT
+  message digest, which carries the round and differs from the on-chain hash for any block
+  finalised in a round above zero; source: `patches/0007-aere-pq-finality.patch`, `PqSealCache`).
+  The window is persisted under `<data-path>/aere-pq-seal-window` in segments of 64 heights (frame:
+  `length(4 BE) || RLP[domain, chainId, height, hash, certificate] || crc32(4 BE)`), restored at
+  startup only for frames whose hash is the node's own canonical hash at that height and whose
+  seals verify now; `-Daere.pq.finality.persist=false` disables the journal.
+- JSON-RPC method `aere_getPqFinality(blockParameter)` (QBFT method set; `blockParameter` is a hex
+  quantity or `latest`) returns, for a block in the window: `blockNumber`, `blockHash`, `quorum`
+  (ceil(2N/3) of the validator set at that height), `falconSealsHeard`, `falconSealsVerified` (each
+  seal re-verified now against the registry epoch of that height, section 3.5), `finality` in
+  {`post-quantum`, `partial`, `none`, `unavailable`, `unverifiable-form`}, `retentionBlocks` (256)
+  and a `note`. An unknown block returns `null`; a block outside the window, or any block on a node
+  that hears no seals (a reader, a follower), returns `unavailable`. `post-quantum` means: at least
+  the commit quorum of distinct validators sealed this block hash with Falcon-512 and every counted
+  seal verifies.
+- Nothing here changes block validity, so there is no activation height and no fork: a build
+  without patch 0007 follows the chain exactly as before; it only lacks the method and the window.
+  The permanent, header-committed record remains the anchor certificate (section 3); this record is
+  the per-block complement, held by validators.
+
+[MEASURED 2026-09-22 21:45Z] on chain 2800, `deploy/validators/aip2021-2026-09-22/dovedeste-aip2021-2800.sh`
+(Aere repository): all nine Besu-derived validators answer `post-quantum` for head minus 16 with
+`falconSealsVerified` 10 of 10 heard and `quorum` 7; the Nethermind-derived validator answers the
+same verdict, hash and quorum for the same block; the two public readers answer `unavailable`.
+Specification and the two-client conformance record: `aips/AIP-21.md`, `aips/aip21-conformitate/`
+in the Aere repository.
 
 ---
 
@@ -823,6 +857,31 @@ endpoints since the floor went live.
   reproduce the sequence (source: `AereFloorLapse.cs` javadoc).
 - `--min-gas-price` is a local mempool policy, not consensus; the Foundation nodes run it at zero
   (source: `RUN-A-NODE.md`).
+
+### 5.3 Native post-quantum transactions, type 0x50 (AIP-20; activation height 19,900,000). Normative.
+
+- From block **19,900,000** chain 2800 accepts EIP-2718 transaction type `0x50`. Its sender is not
+  recovered from a secp256k1 signature: it is derived from an ML-DSA (FIPS 204) public key carried
+  in the transaction, and the authorization is an ML-DSA signature over a signing pre-image that
+  includes the chain id (so the same key yields the same address on 28001 and 2800, and the chain
+  id prevents replay). Algorithm ids: 1 = ML-DSA-44, 2 = ML-DSA-65, 3 = ML-DSA-87 (source:
+  `patches/0006-aere-pq-transactions.patch`, `AerePqAlgorithm`; the exact RLP layout, the signing
+  pre-image and the 14 conformance vectors are in the same patch under
+  `ethereum/core/src/test/resources/aere/pqtx/`, and in `aips/AIP-20.md` in the Aere repository).
+- The activation is per node, by the system property `aere.pqtx.forkBlock` (absent means never):
+  `run-node.sh` sets `-Daere.pqtx.forkBlock=19900000` for chain 2800. Below the height the type is
+  refused at the transaction pool ("not enabled until H"); a build without patch 0006 does not know
+  the type at all and answers `Invalid params` to such a raw transaction.
+- Consequence for a follower: **a build without patch 0006, or with it but without the property, rejects
+  the first block that carries a type-0x50 transaction after 19,900,000 and stops following the chain.**
+  Apply `0001`, `0003`, `0004`, `0005`, `0006` and `0007` together.
+
+[MEASURED 2026-09-22 21:45Z] every node that validates or reads blocks on chain 2800 (nine Besu-derived
+validators, the Nethermind-derived validator, both public readers, the archive unit) runs the same
+distribution with `aere.pqtx.forkBlock=19900000`; a type-0x50 vector for chain 28001 sent through the
+public door is refused with `Wrong chainId` (the binary knows the type). [NOT MEASURED] as of this
+revision: a block carrying a type-0x50 transaction imported by every node after 19,900,000; that
+is the next dated record.
 
 ---
 

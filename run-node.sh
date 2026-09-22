@@ -47,6 +47,8 @@ PATCHES=(
   "0003-aere-pq-anchor.patch"
   "0004-aere-basefee-floor.patch"
   "0005-aere-eip2935-futureeips.patch"
+  "0006-aere-pq-transactions.patch"
+  "0007-aere-pq-finality.patch"
 )
 
 # --- locate self -------------------------------------------------------------------------------
@@ -269,6 +271,7 @@ export BESU_OPTS="\
 -Daere.pq.chainId=2800 \
 -Daere.pq.hybridRegistry=$REG/hibrid-10.properties \
 -Daere.pq.schemeSchedule=17047568:falcon-512+slh-dsa-sha2-128s \
+-Daere.pqtx.forkBlock=19900000 \
 -Daere.pq.anchor.minSealsCeiling=$ANCHOR_MIN_SEALS_CEILING"
 # <<< OPTIUNI DERIVATE
 

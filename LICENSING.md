@@ -123,7 +123,7 @@ the section 4(b) notice of changed files), and each keeps its original notice pe
 
 <!-- GENERAT: lista de mai jos se rescrie de unealta de licentiere din depozitul de constructie -->
 
-## anchor/: every file that carries someone else's copyright (generated 2026-09-17)
+## anchor/: every file that carries someone else's copyright (generated 2026-09-23)
 
 This list is **generated from the files this package actually ships**, not written by hand: the
 previous hand-written table fell behind the tree on 2026-09-12 and seven upstream files went
@@ -132,7 +132,7 @@ repository, and the publisher refuses to ship a package whose list disagrees wit
 You do not need that tool to check the list: every row below names a file in this package, and
 `grep -i copyright` on it shows the same line.
 
-Measured 2026-09-17 over `anchor/`: **179 files**. **90** carry someone
+Measured 2026-09-23 over `anchor/`: **179 files**. **90** carry someone
 else's copyright alone, **45** carry a shared notice naming both upstream and us, and **11** name only
 `contributors to the AERE Network`; 33 carry no copyright line at all.
 The first two groups are the table below. A shared notice is listed too: those are precisely the
