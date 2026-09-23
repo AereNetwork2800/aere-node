@@ -167,6 +167,16 @@ public class RoundState {
   }
 
   /**
+   * AIP-22 stage 5: the post-quantum seal of the accepted proposal, which becomes element 6 of the
+   * sealed header from H_hdr (every node writes the same one, the proposer's).
+   *
+   * @return the proposal's seal, or empty
+   */
+  public Optional<FalconSeal> getProposalFalconSeal() {
+    return proposalMessage.flatMap(p -> p.getSignedPayload().getPayload().getFalconSeal());
+  }
+
+  /**
    * Gets proposed block access list.
    *
    * @return the block access list

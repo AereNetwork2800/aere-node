@@ -27,13 +27,13 @@ import org.hyperledger.besu.consensus.common.bft.BftHelpers;
 import org.hyperledger.besu.consensus.common.bft.FalconSealSupport;
 import org.hyperledger.besu.consensus.common.bft.PqAnchorConfig;
 import org.hyperledger.besu.consensus.common.bft.headervalidationrules.BftCoinbaseValidationRule;
-import org.hyperledger.besu.consensus.common.bft.headervalidationrules.BftCommitSealsValidationRule;
 import org.hyperledger.besu.consensus.qbft.headervalidationrules.AereBaseFeeImportRule;
 import org.hyperledger.besu.consensus.qbft.headervalidationrules.FalconSealValidationRule;
 import org.hyperledger.besu.consensus.qbft.headervalidationrules.PqAnchorDigestAttachedRule;
 import org.hyperledger.besu.consensus.qbft.headervalidationrules.PqAnchorDigestRule;
 import org.hyperledger.besu.consensus.qbft.headervalidationrules.PqAnchorSealsRule;
 import org.hyperledger.besu.consensus.qbft.headervalidationrules.PqCheckpointRule;
+import org.hyperledger.besu.consensus.qbft.headervalidationrules.PqHeaderSealRule;
 import org.hyperledger.besu.consensus.qbft.headervalidationrules.PqEmergencyShoutRule;
 import org.hyperledger.besu.consensus.qbft.headervalidationrules.PqRegistryBindingRule;
 import org.hyperledger.besu.consensus.qbft.headervalidationrules.QbftValidatorsValidationRule;
@@ -162,7 +162,9 @@ public class QbftBlockHeaderValidationRulesetFactory {
                     "Difficulty", BlockHeader::getDifficulty, UInt256.ONE))
             .addRule(new QbftValidatorsValidationRule(useValidatorContract))
             .addRule(new BftCoinbaseValidationRule())
-            .addRule(new BftCommitSealsValidationRule())
+            // AERE AIP-22 stage 5: upstream's committed seals rule below H_hdr, unchanged; from H_hdr the proposer's
+            // post-quantum seal (element 6) and an EMPTY committed-seal element (PqHeaderSealRule)
+            .addRule(PqHeaderSealRule.forFleet(pqAnchorConfig.chainId()))
             // AERE ANCORA-V2: the legacy log-only Falcon rule now stands down at H. With an
             // unconfigured anchor this is Long.MAX_VALUE, i.e. it never stands down and behaviour is
             // unchanged.

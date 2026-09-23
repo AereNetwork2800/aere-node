@@ -80,6 +80,22 @@ public interface QbftBlockCreator {
   }
 
   /**
+   * AIP-22 stage 5: seal a block from H_hdr, with NO ECDSA committed seal and the proposer's
+   * post-quantum seal as element 6, everything else of the proposed header carried over (the anchor
+   * certificate included). An implementation that cannot do this must say so, never seal the old way.
+   *
+   * @param block the proposed block
+   * @param roundNumber the round number
+   * @param proposerSeal the proposal's post-quantum seal
+   * @return the sealed block
+   */
+  default QbftBlock createSealedBlockWithProposerSeal(
+      final QbftBlock block, final int roundNumber, final FalconSeal proposerSeal) {
+    throw new UnsupportedOperationException(
+        "AERE-PQC-HDR-02: this block creator cannot seal a stage-5 header (proposer seal, no ECDSA seals)");
+  }
+
+  /**
    * Convenience empty Falcon seal collection.
    *
    * @return an empty collection of Falcon seals

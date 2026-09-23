@@ -22,6 +22,7 @@ package org.hyperledger.besu.consensus.qbft.core.statemachine;
 
 import static java.util.Collections.emptyList;
 
+import org.hyperledger.besu.consensus.common.bft.AerePqHeaderSeal;
 import org.hyperledger.besu.consensus.common.bft.ConsensusRoundIdentifier;
 import org.hyperledger.besu.consensus.common.bft.FalconSeal;
 import org.hyperledger.besu.consensus.common.bft.FalconSealSupport;
@@ -539,6 +540,27 @@ public class QbftRound {
     // least K valid seals, K being the configured schedule (6 of 9 on chain 2800 today). Between
     // anchor heights nothing is written. The older wording here said "a >= 2f+1 Falcon quorum
     // certificate" and described the legacy per-block rule, which is retired at the anchor block.
+    // AERE AIP-22 stage 5: from H_hdr the sealed header carries no ECDSA committed seal and the
+    // accepted proposal's post-quantum seal as element 6 (the same bytes on every node). A proposal
+    // without one cannot have been accepted from H_fin <= H_hdr; if it happens anyway nothing is
+    // imported, because the only other header this node could build is one every node refuses.
+    final long aereHeight = roundState.getRoundIdentifier().getSequenceNumber();
+    if (AerePqHeaderSeal.active(aereHeight)) {
+      final Optional<FalconSeal> proposerSeal = roundState.getProposalFalconSeal();
+      if (proposerSeal.isEmpty()) {
+        LOG.error(
+            "AERE-PQC-HDR-02: committed at {} but the accepted proposal carries no post-quantum seal;"
+                + " a header from H_hdr cannot be sealed without it. Not importing.",
+            aereHeight);
+        return;
+      }
+      importSealedBlock(
+          blockCreator.createSealedBlockWithProposerSeal(
+              roundState.getProposedBlock().get(),
+              roundState.getRoundIdentifier().getRoundNumber(),
+              proposerSeal.get()));
+      return;
+    }
     final Collection<FalconSeal> falconSeals = roundState.getFalconSeals();
     final QbftBlock blockToImport =
         falconSeals.isEmpty()
@@ -552,6 +574,11 @@ public class QbftRound {
                 roundState.getCommitSeals(),
                 falconSeals);
 
+    importSealedBlock(blockToImport);
+  }
+
+  /** Imports a sealed block into the chain (shared by the stage-5 and the ECDSA sealing paths). */
+  private void importSealedBlock(final QbftBlock blockToImport) {
     final long blockNumber = blockToImport.getHeader().getNumber();
     if (getRoundIdentifier().getRoundNumber() > 0) {
       LOG.info(

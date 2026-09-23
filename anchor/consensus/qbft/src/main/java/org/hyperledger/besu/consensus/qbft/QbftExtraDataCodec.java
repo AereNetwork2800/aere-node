@@ -164,6 +164,20 @@ public class QbftExtraDataCodec extends BftExtraDataCodec {
       hybridSeals = Collections.emptyList();
     }
 
+    // AERE AIP-22 stage 5: an OPTIONAL seventh element, the proposer's seal [index, signature], after
+    // the certificate slot. When it is present the certificate slot is ALWAYS written (an empty list
+    // when the header carries no certificate), so the POSITION tells the two apart, never the shape
+    // (a proposer seal from index 2 would otherwise look like the head of a v2 certificate), and the
+    // canonical round trip below keeps every value to exactly one encoding.
+    Optional<FalconSeal> proposerSeal = Optional.empty();
+    if (!rlpInput.isEndOfCurrentList()) {
+      rlpInput.enterList();
+      final int idx = rlpInput.readIntScalar();
+      final Bytes sig = rlpInput.readBytes();
+      rlpInput.leaveList();
+      proposerSeal = Optional.of(new FalconSeal(idx, sig));
+    }
+
     // AERE FIX-MALEABILITATE-BLOC (2026-08-01), gate 1 of 2: the leave is STRICT.
     //
     // Upstream ends this decode with leaveListLenient(), which silently discards anything still
@@ -177,7 +191,8 @@ public class QbftExtraDataCodec extends BftExtraDataCodec {
     rlpInput.leaveList();
 
     final BftExtraData decoded =
-        new BftExtraData(vanityData, seals, vote, round, validators, falconSeals, hybridSeals);
+        new BftExtraData(
+            vanityData, seals, vote, round, validators, falconSeals, hybridSeals, proposerSeal);
 
     // AERE FIX-MALEABILITATE-BLOC (2026-08-01), gate 2 of 2: CANONICAL ROUND TRIP.
     //
@@ -243,6 +258,16 @@ public class QbftExtraDataCodec extends BftExtraDataCodec {
                 rlp.writeBytes(falconSeal.getSignature());
                 rlp.endList();
               });
+        } else if (bftExtraData.getPqProposerSeal().isPresent()) {
+          // AERE AIP-22 stage 5: the certificate slot stays in place, empty, so the seal is element 6
+          encoder.writeEmptyList();
+        }
+        if (bftExtraData.getPqProposerSeal().isPresent()) {
+          final FalconSeal ps = bftExtraData.getPqProposerSeal().get();
+          encoder.startList();
+          encoder.writeIntScalar(ps.getValidatorIndex());
+          encoder.writeBytes(ps.getSignature());
+          encoder.endList();
         }
       } else {
         encoder.writeEmptyList();

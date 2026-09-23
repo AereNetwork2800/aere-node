@@ -49,6 +49,12 @@ public class BftExtraData implements ParsedExtraData {
   private final Collection<FalconSeal> falconSeals;
   /** AERE ANCHOR V2: the scheme-tagged certificate; empty on every header below the v2 height. */
   private final List<SchemeSeal> hybridSeals;
+  /**
+   * AERE AIP-22 stage 5: the proposer's post-quantum seal (element 6 of the stored extraData, from
+   * H_hdr), the PROPOSAL layer's seal over the proposal digest; outside every hash, like the
+   * certificate. Empty on every header below H_hdr.
+   */
+  private final Optional<FalconSeal> proposerSeal;
 
   /**
    * Instantiates a new Bft extra data (no Falcon seals). Retained for callers, notably the IBFT
@@ -103,7 +109,33 @@ public class BftExtraData implements ParsedExtraData {
       final Collection<Address> validators,
       final Collection<FalconSeal> falconSeals,
       final List<SchemeSeal> hybridSeals) {
+    this(vanityData, seals, vote, round, validators, falconSeals, hybridSeals, Optional.empty());
+  }
+
+  /**
+   * Full constructor with the proposer's post-quantum seal (AIP-22 stage 5).
+   *
+   * @param vanityData the vanity data
+   * @param seals the ECDSA committed seals (from H_hdr: empty)
+   * @param vote the vote
+   * @param round the round
+   * @param validators the validators
+   * @param falconSeals the v1 Falcon certificate, or empty
+   * @param hybridSeals the v2 certificate, or empty
+   * @param proposerSeal the proposer's seal (element 6), or empty
+   */
+  public BftExtraData(
+      final Bytes vanityData,
+      final Collection<SECPSignature> seals,
+      final Optional<Vote> vote,
+      final int round,
+      final Collection<Address> validators,
+      final Collection<FalconSeal> falconSeals,
+      final List<SchemeSeal> hybridSeals,
+      final Optional<FalconSeal> proposerSeal) {
     checkNotNull(vanityData);
+    checkNotNull(proposerSeal);
+    this.proposerSeal = proposerSeal;
     checkNotNull(hybridSeals);
     if (!hybridSeals.isEmpty() && falconSeals != null && !falconSeals.isEmpty()) {
       throw new IllegalArgumentException(
@@ -184,6 +216,30 @@ public class BftExtraData implements ParsedExtraData {
     return hybridSeals;
   }
 
+  /**
+   * The proposer's post-quantum seal (AIP-22 stage 5, element 6).
+   *
+   * @return the seal, or empty below H_hdr
+   */
+  public Optional<FalconSeal> getPqProposerSeal() {
+    return proposerSeal;
+  }
+
+  /**
+   * The same extra data with another proposer seal and ECDSA seals, everything else carried over
+   * (the certificate included): the one way to seal a stage-5 header, so no caller can drop the
+   * certificate while adding the seal (the lesson of 2026-09-03, D-328).
+   *
+   * @param newSeals the ECDSA committed seals (from H_hdr: empty)
+   * @param newProposerSeal the proposer's seal
+   * @return the new extra data
+   */
+  public BftExtraData withSeals(
+      final Collection<SECPSignature> newSeals, final Optional<FalconSeal> newProposerSeal) {
+    return new BftExtraData(
+        vanityData, newSeals, vote, round, validators, falconSeals, hybridSeals, newProposerSeal);
+  }
+
   @Override
   public String toString() {
     return "BftExtraData{"
@@ -201,6 +257,8 @@ public class BftExtraData implements ParsedExtraData {
         + falconSeals
         + ", hybridSeals="
         + hybridSeals
+        + ", proposerSeal="
+        + proposerSeal
         + '}';
   }
 }

@@ -87,6 +87,38 @@ public class QbftBlockCreatorAdaptor implements QbftBlockCreator {
     return createSealedBlock(block, roundNumber, commitSeals, Collections.emptyList());
   }
 
+  /**
+   * AIP-22 stage 5: the stage-5 header, from H_hdr. The proposed header's extraData is carried over
+   * whole (vanity with the anchor digest, validators, vote, the anchor certificate verbatim) through
+   * {@link BftExtraData#withSeals}, so nothing the proposer chose can be dropped here; only the round
+   * is set to the commit round, the ECDSA committed seals are EMPTY and element 6 is the proposal's
+   * post-quantum seal. Every node seals the same bytes: the header is no longer assembled from what
+   * each node heard.
+   */
+  @Override
+  public QbftBlock createSealedBlockWithProposerSeal(
+      final QbftBlock block, final int roundNumber, final FalconSeal proposerSeal) {
+    final Block besuBlock = AdaptorUtil.toBesuBlock(block);
+    final BftExtraData initial = bftExtraDataCodec.decode(AdaptorUtil.toBesuBlockHeader(block.getHeader()));
+    final BftExtraData withRound =
+        new BftExtraData(
+            initial.getVanityData(),
+            Collections.emptyList(),
+            initial.getVote(),
+            roundNumber,
+            initial.getValidators(),
+            initial.getFalconSeals(),
+            initial.getHybridSeals(),
+            initial.getPqProposerSeal());
+    final BftExtraData sealed = withRound.withSeals(Collections.emptyList(), Optional.of(proposerSeal));
+    final BlockHeader header =
+        BlockHeaderBuilder.fromHeader(AdaptorUtil.toBesuBlockHeader(block.getHeader()))
+            .extraData(bftExtraDataCodec.encode(sealed))
+            .blockHeaderFunctions(BftBlockHeaderFunctions.forOnchainBlock(bftExtraDataCodec))
+            .buildBlockHeader();
+    return new QbftBlockAdaptor(new Block(header, besuBlock.getBody()));
+  }
+
   @Override
   public QbftBlock createSealedBlock(
       final QbftBlock block,

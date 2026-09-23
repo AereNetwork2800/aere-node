@@ -31,6 +31,7 @@ import org.hyperledger.besu.consensus.common.BftValidatorOverrides;
 import org.hyperledger.besu.consensus.common.EpochManager;
 import org.hyperledger.besu.consensus.common.ForksSchedule;
 import org.hyperledger.besu.consensus.common.bft.AerePqFinality;
+import org.hyperledger.besu.consensus.common.bft.AerePqHeaderSeal;
 import org.hyperledger.besu.consensus.common.bft.AerePqIdentity;
 import org.hyperledger.besu.consensus.common.bft.BftBlockInterface;
 import org.hyperledger.besu.consensus.common.bft.BftContext;
@@ -480,6 +481,15 @@ public class QbftBesuControllerBuilder extends BesuControllerBuilder {
         FalconSealSupport.proposalAttachBlock(),
         FalconSealSupport.prepareAttachBlock(),
         FalconSealSupport.roundChangeAttachBlock());
+    // AERE AIP-22 stage 5: H_hdr (aere.pq.headerBlock), from which a header carries the proposer's post-quantum seal
+    // and no ECDSA committed seal; refuses unless H_fin is at or below it (AERE-PQC-HDR-01). Inert when unset.
+    AerePqHeaderSeal.installFromSystemProperties();
+    if (AerePqHeaderSeal.headerBlock() != AerePqIdentity.NEVER) {
+      LOG.info(
+          "AERE PQ HEADER: H_hdr armed at {}; from it a header carries the proposer's post-quantum seal and NO ECDSA"
+              + " committed seal",
+          AerePqHeaderSeal.headerBlock());
+    }
     if (AerePqFinality.finalityBlock() != AerePqIdentity.NEVER) {
       LOG.info(
           "AERE PQ FINALITY: H_fin armed at {}; from it a message's author is the id of its VERIFIED post-quantum seal and the"

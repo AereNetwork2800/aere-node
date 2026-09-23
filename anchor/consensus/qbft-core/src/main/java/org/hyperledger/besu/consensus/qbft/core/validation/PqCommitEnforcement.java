@@ -312,15 +312,28 @@ public final class PqCommitEnforcement {
                 + " but the Falcon seal on the same commit is index "
                 + falconSeal.getValidatorIndex() + " - one commit, one signer");
       }
-      final Optional<byte[]> bound = hybridRegistry.address(found.getValidatorIndex());
-      if (bound.isEmpty()
-          || !AerePqIdentity.author(Address.wrap(Bytes.wrap(bound.get())), height).equals(author)) {
+      // AIP-22 stage 3b: from H_k the keys and the index->author binding are those of the v3 epoch in force, as in the anchor
+      // producer and PqAnchorSealsRule. Paid 2026-09-23 on testnet 28001: this check alone still read the static v2 hybrid
+      // registry, so after the rotation at 3,097,600 the ROTATED row (index 2) signed with its new SLH-DSA key and every one of its
+      // commits at an anchor's parent was refused here; latent while four other validators sufficed, it stopped the chain at
+      // 3,135,679 when the Nethermind validator fell behind.
+      final boolean v3 = AerePqIdentity.keysFromV3(height);
+      final Optional<Address> boundId =
+          v3
+              ? AerePqIdentity.v3IdAt(height, found.getValidatorIndex())
+              : hybridRegistry
+                  .address(found.getValidatorIndex())
+                  .map(a -> AerePqIdentity.author(Address.wrap(Bytes.wrap(a)), height));
+      if (boundId.isEmpty() || !boundId.get().equals(author)) {
         return Optional.of(
             "AERE HIBRID: index " + found.getValidatorIndex()
-                + " is not bound to the commit author " + author + " in the hybrid registry");
+                + " is not bound to the commit author " + author
+                + (v3 ? " in the v3 epoch in force" : " in the hybrid registry"));
       }
       final Optional<byte[]> publicKey =
-          hybridRegistry.publicKey(found.getValidatorIndex(), schemeId);
+          v3
+              ? AerePqIdentity.v3KeyAt(height, found.getValidatorIndex(), schemeId)
+              : hybridRegistry.publicKey(found.getValidatorIndex(), schemeId);
       if (publicKey.isEmpty()) {
         return Optional.of(
             "AERE HIBRID: the hybrid registry holds no " + schemeId + " key for index "
