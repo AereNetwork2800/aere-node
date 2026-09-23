@@ -176,7 +176,9 @@ console.log('');
 console.log('KEY MANIFESTS (leg 2): every row signed by its Falcon key (possession) AND by the validator\'s ECDSA key (claim)');
 const manifests = [];
 let manifestBad = 0;
+const v3Entries = []; // AIP-22 stage 3: registry v3 epochs live in the same index; they are verified further below
 for (const m of index.manifests) {
+  if (String(m.formatVersion) === '3') { v3Entries.push(m); continue; }
   const text = await loadText(join(MANIFESTS, m.file));
   const digest = Buffer.from(sha256(Buffer.from(text, 'utf8'))).toString('hex');
   const man = JSON.parse(text);
@@ -308,21 +310,63 @@ if (anchor < ANCHOR_FROM) { console.error('FAIL: no anchor at or below ' + top +
   if (vanity.length !== 32 || Buffer.from(vanity).includes(Buffer.from('besu'))) { console.error('FAIL: block ' + anchor + ' does not look like an anchor (vanity is the client string, not a digest)'); process.exit(1); }
 }
 
-// AIP-22 stage 3 (2026-09-23): from IDENTITY_BLOCK a chain's validator set holds post-quantum ids, not ECDSA addresses, while
-// the Falcon/hybrid manifests above still name each index by its classical address (the first stage keeps the keys where they
-// are and adds the identity). REGISTRY_V3 (a v3 epoch manifest, file or URL) supplies the link: the row whose ecdsa.addr is the
-// manifest's address gives the id that must be in the set. This tool only READS the link; the v3 manifest's own proofs are
-// verified by verifica-epoca-v3.mjs (the independent JS implementation of the registry). Without both variables nothing changes.
-const IDENTITY_BLOCK = process.env.IDENTITY_BLOCK ? Number(process.env.IDENTITY_BLOCK) : Infinity;
-let V3_LINK = null;
-if (process.env.REGISTRY_V3 && Number.isFinite(IDENTITY_BLOCK)) {
-  const v3 = JSON.parse(await loadText(process.env.REGISTRY_V3));
-  if (v3.formatVersion !== 3 || v3.chainId !== CHAIN_ID) { console.error('FAIL: REGISTRY_V3 is not a v3 epoch of chain ' + CHAIN_ID); process.exit(1); }
-  V3_LINK = new Map();
-  for (let i = 0; i < v3.count; i++) { const r = v3[String(i)]; if (r && r.ecdsa) V3_LINK.set(r.ecdsa.addr.toLowerCase(), r.id.toLowerCase()); }
-  console.log('identity: post-quantum ids from block ' + IDENTITY_BLOCK + ', ' + V3_LINK.size + ' ecdsa links from the v3 epoch bound at ' + v3.bindHeight);
+// AIP-22 stage 3 (2026-09-23): from the identity height a chain's validator set holds post-quantum ids, not ECDSA addresses.
+// The v3 registry epochs are read from the SAME manifest index (entries with formatVersion 3), so a stranger needs no variable:
+// each epoch's sha256 must match the index, and each is verified in full by registry-v3.mjs (the independent JavaScript
+// implementation of the registry: every proof of possession, Falcon-512 from the spec and SLH-DSA via @noble, every ecdsa link,
+// the rotation chain from the epoch before, and the Merkle registry hash). In this first stage the keys that SIGN seals are still
+// the ones of the key manifests above, so every v3 row must carry exactly the Falcon key (0x09 || the 896 bytes), the SLH-DSA key
+// and the address of the same index in the key manifest in force at its bindHeight: otherwise its id would be a label on a key
+// that does not sign, and this tool refuses. The identity height is the first v3 epoch's bindHeight. IDENTITY_BLOCK and
+// REGISTRY_V3 (a v3 epoch file or URL, verified the same way) override the index, for an epoch not yet published.
+// IDENTITY_BLOCK=none ignores the v3 epochs altogether (the set is read as ECDSA addresses at every height): a negative
+// control, under which every anchor sealed after the identity height must fail with "keys not in validator set".
+const IDENTITY_OFF = process.env.IDENTITY_BLOCK === 'none';
+let IDENTITY_BLOCK = process.env.IDENTITY_BLOCK && !IDENTITY_OFF ? Number(process.env.IDENTITY_BLOCK) : Infinity;
+const V3_EPOCHS = []; // [{ bindHeight, link: Map(ecdsa addr -> id) }], ascending
+if (IDENTITY_OFF) console.log('identity: IDENTITY_BLOCK=none, v3 epochs ignored (negative control)');
+if (!IDENTITY_OFF) {
+  const sources = process.env.REGISTRY_V3
+    ? [{ loc: process.env.REGISTRY_V3, sha: null, file: process.env.REGISTRY_V3 }]
+    : [...v3Entries].sort((a, b) => Number(a.bindHeight) - Number(b.bindHeight)).map(m => ({ loc: join(MANIFESTS, m.file), sha: String(m.sha256).toLowerCase(), file: m.file }));
+  if (sources.length) {
+    let reg;
+    try { reg = await import('./registry-v3.mjs'); }
+    catch (e) { console.error('FAIL: this chain publishes v3 registry epochs, and registry-v3.mjs (published beside this tool) cannot be loaded: ' + e.message); process.exit(1); }
+    let previous = null, link = new Map();
+    for (const s of sources) {
+      const text = await loadText(s.loc);
+      if (s.sha && Buffer.from(sha256(Buffer.from(text, 'utf8'))).toString('hex') !== s.sha) { console.error('FAIL: v3 epoch ' + s.file + ': sha256 does not match the index'); process.exit(1); }
+      const json = JSON.parse(text);
+      let r;
+      try { r = reg.load(json, CHAIN_ID, schemesAt(json.bindHeight), previous, previous === null); }
+      catch (e) { console.error('FAIL: v3 epoch ' + s.file + ' does not verify: ' + e.message); process.exit(1); }
+      const km = manifestAt(r.bindHeight);
+      if (!km || km.count !== r.count) { console.error('FAIL: v3 epoch bound at ' + r.bindHeight + ' has ' + r.count + ' rows; the key manifest in force there has ' + (km ? km.count : 'none')); process.exit(1); }
+      for (const row of r.rows) {
+        const k = km.rows[row.index];
+        const f = row.keys.find(x => x.name === 'falcon-512'), sl = row.keys.find(x => x.name === 'slh-dsa-sha2-128s');
+        const falconSame = f && Buffer.concat([Buffer.from([0x09]), Buffer.from(k.pk)]).equals(Buffer.from(f.pk));
+        const slhSame = !k.keys['slh-dsa-sha2-128s'] ? !sl : (sl && Buffer.from(k.keys['slh-dsa-sha2-128s']).equals(Buffer.from(sl.pk)));
+        const addrSame = !row.ecdsa || ('0x' + row.ecdsa.addr.toString('hex')) === k.addr.toLowerCase();
+        if (!(falconSame && slhSame && addrSame)) { console.error('FAIL: v3 epoch bound at ' + r.bindHeight + ', row ' + row.index + ': ' + (falconSame ? '' : 'falcon key ') + (slhSame ? '' : 'slh-dsa key ') + (addrSame ? '' : 'ecdsa address ') + 'differ from the key manifest that signs there'); process.exit(1); }
+      }
+      link = new Map(link);
+      for (const row of r.rows) if (row.ecdsa) link.set('0x' + row.ecdsa.addr.toString('hex'), '0x' + row.id.toString('hex'));
+      V3_EPOCHS.push({ bindHeight: r.bindHeight, link });
+      console.log('  v3 epoch   ' + String(r.bindHeight).padEnd(10) + ' ' + String(s.file).padEnd(26) + ' rows ' + r.count + '/' + r.count +
+        '   registry hash 0x' + r.hash.toString('hex').slice(0, 16) + '..   every possession proof, ecdsa link and the Merkle hash verified; keys = the key manifest of that height');
+      previous = r;
+    }
+    if (!Number.isFinite(IDENTITY_BLOCK)) IDENTITY_BLOCK = V3_EPOCHS[0].bindHeight;
+    console.log('identity: from block ' + IDENTITY_BLOCK + ' the validator set holds post-quantum ids (' + V3_EPOCHS.length + ' v3 epoch(s))');
+  }
 }
-const memberOf = (addr, h) => (V3_LINK && h >= IDENTITY_BLOCK ? (V3_LINK.get(addr) ?? addr) : addr);
+const memberOf = (addr, h) => {
+  if (h < IDENTITY_BLOCK || !V3_EPOCHS.length) return addr;
+  const e = [...V3_EPOCHS].reverse().find(x => x.bindHeight <= h) || V3_EPOCHS[0];
+  return e.link.get(addr) ?? addr;
+};
 
 const validatorsCache = new Map();
 async function validatorsAt(h) {
