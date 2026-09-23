@@ -14,6 +14,7 @@
  */
 package org.hyperledger.besu.consensus.qbft.headervalidationrules;
 
+import org.hyperledger.besu.consensus.common.bft.AerePqIdentity;
 import org.hyperledger.besu.consensus.common.bft.BftContext;
 import org.hyperledger.besu.consensus.common.bft.BftExtraData;
 import org.hyperledger.besu.consensus.common.bft.FalconSeal;
@@ -423,8 +424,21 @@ public class PqAnchorSealsRule implements AttachedBlockHeaderValidationRule {
       return false;
     }
     final HybridSealSupport hybrid = HybridSealSupport.instance();
+    // Two sets, and they differ only with per-scheme intervals (AIP-22 stage 2). NAMED: every scheme
+    // the step at the parent height names; a seal of any other scheme is refused as today. REQUIRED:
+    // the named schemes whose grid THIS anchor height sits on, counted from the chain's anchor
+    // activation height; each must reach K. A seal of a named-but-not-required scheme is a surplus:
+    // verified and counted like any surplus seal, never ignored, never a reason to refuse.
+    final Set<String> namedSchemes = new HashSet<>();
     final Set<String> requiredSchemes = new HashSet<>();
-    hybrid.schedule().ifPresent(sch -> requiredSchemes.addAll(sch.schemesAt(parent.getNumber())));
+    hybrid
+        .schedule()
+        .ifPresent(
+            sch -> {
+              namedSchemes.addAll(sch.schemesAt(parent.getNumber()));
+              requiredSchemes.addAll(sch.schemesRequiredForAnchor(number, config.anchorBlock()));
+            });
+    namedSchemes.remove(SealSchemes.FALCON_512.id());
     requiredSchemes.remove(SealSchemes.FALCON_512.id());
     final Map<String, Integer> counted = new HashMap<>();
     for (final SchemeSeal s : seals) {
@@ -432,14 +446,14 @@ public class PqAnchorSealsRule implements AttachedBlockHeaderValidationRule {
         continue;
       }
       final Optional<SealScheme> scheme = SealSchemes.byWireId(s.getSchemeWireId());
-      if (scheme.isEmpty() || !requiredSchemes.contains(scheme.get().id())) {
+      if (scheme.isEmpty() || !namedSchemes.contains(scheme.get().id())) {
         LOG.warn(
             "AERE PQ ANCHOR (R2): block {} REJECTED - the v2 certificate carries a seal of scheme 0x{},"
                 + " which the scheme schedule does not name at the parent height {} (named: {}).",
             number,
             Integer.toHexString(s.getSchemeWireId() & 0xff),
             parent.getNumber(),
-            requiredSchemes);
+            namedSchemes);
         return false;
       }
       if (!falconIndices.contains(s.getValidatorIndex())) {
@@ -452,7 +466,10 @@ public class PqAnchorSealsRule implements AttachedBlockHeaderValidationRule {
         return false;
       }
       final Optional<HybridSignerRegistry> registry = hybrid.registry();
-      if (registry.isEmpty()) {
+      // AERE AIP-22 stage 3b: from H_k the key comes from the v3 epoch in force at the PARENT (the height the
+      // Falcon key of the same certificate is taken at); the hybrid registry is then not the key set any more
+      final boolean v3Keys = AerePqIdentity.keysFromV3(parent.getNumber());
+      if (registry.isEmpty() && !v3Keys) {
         LOG.warn(
             "AERE PQ ANCHOR (R2): block {} REJECTED - the certificate carries {} seals and this node"
                 + " has NO hybrid registry loaded, so it cannot verify them. A node that cannot"
@@ -461,7 +478,10 @@ public class PqAnchorSealsRule implements AttachedBlockHeaderValidationRule {
             scheme.get().id());
         return false;
       }
-      final Optional<byte[]> pk = registry.get().publicKey(s.getValidatorIndex(), scheme.get().id());
+      final Optional<byte[]> pk =
+          v3Keys
+              ? AerePqIdentity.v3KeyAt(parent.getNumber(), s.getValidatorIndex(), scheme.get().id())
+              : registry.get().publicKey(s.getValidatorIndex(), scheme.get().id());
       if (pk.isEmpty()) {
         LOG.warn(
             "AERE PQ ANCHOR (R2): block {} REJECTED - the hybrid registry holds no {} key for index {}.",

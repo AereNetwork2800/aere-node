@@ -18,6 +18,7 @@
  */
 package org.hyperledger.besu.consensus.qbft.core.validation;
 
+import org.hyperledger.besu.consensus.common.bft.AerePqIdentity;
 import org.hyperledger.besu.consensus.common.bft.FalconSeal;
 import org.hyperledger.besu.consensus.common.bft.HybridSealSupport;
 import org.hyperledger.besu.consensus.common.bft.HybridSignerRegistry;
@@ -113,6 +114,8 @@ public final class PqCommitEnforcement {
   private final PqSchemeSchedule schemeSchedule;
   private final HybridSignerRegistry hybridRegistry;
   private final LongPredicate extrasRequiredAt;
+  // AIP-22 stage 2: the origin of the anchor grids, read lazily so tests need no live config
+  private final java.util.function.LongSupplier anchorBlock;
 
   /**
    * @param armedFromBlock first block height (inclusive) at which enforcement applies; use
@@ -179,11 +182,34 @@ public final class PqCommitEnforcement {
       final PqSchemeSchedule schemeSchedule,
       final HybridSignerRegistry hybridRegistry,
       final LongPredicate extrasRequiredAt) {
+    this(
+        armedFromBlock,
+        registry,
+        schemeSchedule,
+        hybridRegistry,
+        extrasRequiredAt,
+        () -> PqAnchorProducer.config().anchorBlock());
+  }
+
+  /**
+   * Full constructor with an explicit anchor-grid origin (AIP-22 stage 2), for proofs that run
+   * a per-scheme interval schedule without the process-wide anchor configuration.
+   *
+   * @param anchorBlock supplies the chain's anchor activation height, origin of every grid
+   */
+  public PqCommitEnforcement(
+      final long armedFromBlock,
+      final PqSignerRegistry registry,
+      final PqSchemeSchedule schemeSchedule,
+      final HybridSignerRegistry hybridRegistry,
+      final LongPredicate extrasRequiredAt,
+      final java.util.function.LongSupplier anchorBlock) {
     this.armedFromBlock = armedFromBlock;
     this.registry = registry;
     this.schemeSchedule = schemeSchedule;
     this.hybridRegistry = hybridRegistry;
     this.extrasRequiredAt = extrasRequiredAt;
+    this.anchorBlock = anchorBlock;
     if ((schemeSchedule == null) != (hybridRegistry == null)) {
       // Half a hybrid configuration is the shape that starts a node believing it enforces
       // something it does not. Refuse at construction, the same stance as every other AERE gate.
@@ -243,6 +269,9 @@ public final class PqCommitEnforcement {
 
   /**
    * Every scheme the schedule names at this height, other than Falcon, must be present and valid.
+   * The height is an anchor PARENT (that is the only place extras are demanded), so the schemes
+   * are those the anchor at {@code height + 1} requires: with per-scheme intervals (AIP-22 stage
+   * 2) a commit at the parent of a Falcon-only anchor counts without an SLH-DSA seal.
    */
   private Optional<String> hybridRefusal(
       final long height,
@@ -250,7 +279,8 @@ public final class PqCommitEnforcement {
       final Hash commitDigest,
       final FalconSeal falconSeal,
       final List<SchemeSeal> extraSeals) {
-    final Set<String> required = schemeSchedule.schemesAt(height);
+    final Set<String> required =
+        schemeSchedule.schemesRequiredForAnchor(height + 1L, anchorBlock.getAsLong());
     for (final String schemeId : required) {
       if (SealSchemes.FALCON_512.id().equals(schemeId)) {
         continue; // already decided by the Falcon path above
@@ -284,7 +314,7 @@ public final class PqCommitEnforcement {
       }
       final Optional<byte[]> bound = hybridRegistry.address(found.getValidatorIndex());
       if (bound.isEmpty()
-          || !Address.wrap(Bytes.wrap(bound.get())).equals(author)) {
+          || !AerePqIdentity.author(Address.wrap(Bytes.wrap(bound.get())), height).equals(author)) {
         return Optional.of(
             "AERE HIBRID: index " + found.getValidatorIndex()
                 + " is not bound to the commit author " + author + " in the hybrid registry");

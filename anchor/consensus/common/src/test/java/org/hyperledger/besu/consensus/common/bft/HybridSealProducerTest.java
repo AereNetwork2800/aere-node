@@ -92,6 +92,35 @@ class HybridSealProducerTest {
     assertThat(seals.get(0).getValidatorIndex()).isEqualTo(INDEX);
   }
 
+  // ------------------------------------------- intervale per schema (AIP-22 treapta 2)
+
+  /**
+   * With SLH-DSA on the 128 grid and the anchor grids counted from H0 = 64, the producer signs the
+   * SLH-DSA seal only at the parent of an anchor on that grid; at the parent of a Falcon-only
+   * anchor (32 grid) it emits nothing, although the key is there and the gate is open. The two
+   * heights differ in nothing but the grid, which is the only thing this proof is about.
+   */
+  @Test
+  void theSlhDsaSealIsProducedOnlyAtParentsOfAnchorsOnItsOwnGrid() {
+    final long h0 = 64L;
+    final PqSchemeSchedule cuIntervale =
+        PqSchemeSchedule.parse(
+            "0:" + SealSchemes.FALCON_512.id() + "/32+" + SealSchemes.SLH_DSA_128S.id() + "/128");
+    final HybridSealProducer p =
+        new HybridSealProducer(
+            H_ATASARE, cuIntervale, INDEX, Map.of(SealSchemes.SLH_DSA_128S.id(), slh.privateKey()), h0);
+    final long ancoraHibrida = h0 + 128L * 10; // 1344: pe grila 128
+    final long ancoraDoarFalcon = ancoraHibrida + 32L; // 1376: pe grila 32, nu pe 128
+    assertThat(p.sealsFor(ancoraHibrida - 1, MESSAGE)).hasSize(1);
+    assertThat(p.sealsFor(ancoraDoarFalcon - 1, MESSAGE)).isEmpty();
+    // the negative control of the grid origin: the same heights read against another origin flip
+    final HybridSealProducer altaOrigine =
+        new HybridSealProducer(
+            H_ATASARE, cuIntervale, INDEX, Map.of(SealSchemes.SLH_DSA_128S.id(), slh.privateKey()), h0 + 32);
+    assertThat(altaOrigine.sealsFor(ancoraHibrida - 1, MESSAGE)).isEmpty();
+    assertThat(altaOrigine.sealsFor(ancoraDoarFalcon - 1, MESSAGE)).hasSize(1);
+  }
+
   // ---------------------------------------------------------------- jumatatea de certificat
 
   @Test

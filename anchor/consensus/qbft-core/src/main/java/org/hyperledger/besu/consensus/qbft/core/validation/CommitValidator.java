@@ -22,6 +22,7 @@
  */
 package org.hyperledger.besu.consensus.qbft.core.validation;
 
+import org.hyperledger.besu.consensus.common.bft.AerePqIdentity;
 import org.hyperledger.besu.consensus.common.bft.ConsensusRoundIdentifier;
 import org.hyperledger.besu.consensus.common.bft.payload.SignedData;
 import org.hyperledger.besu.consensus.qbft.core.messagewrappers.Commit;
@@ -207,7 +208,9 @@ public class CommitValidator {
     }
 
     final Address commitSealCreator =
-        Util.signatureToAddress(payload.getCommitSeal(), expectedCommitDigest);
+        AerePqIdentity.author(
+            Util.signatureToAddress(payload.getCommitSeal(), expectedCommitDigest),
+            targetRound.getSequenceNumber());
 
     if (!commitSealCreator.equals(signedPayload.getAuthor())) {
       LOG.info(

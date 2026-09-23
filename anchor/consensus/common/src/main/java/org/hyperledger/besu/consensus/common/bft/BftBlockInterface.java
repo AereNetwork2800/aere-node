@@ -156,7 +156,7 @@ public class BftBlockInterface implements BlockInterface {
                 bftExtraDataCodec));
 
     return bftExtraData.getSeals().stream()
-        .map(p -> Util.signatureToAddress(p, committerHash))
+        .map(p -> AerePqIdentity.author(Util.signatureToAddress(p, committerHash), header.getNumber()))
         .collect(Collectors.toList());
   }
 }

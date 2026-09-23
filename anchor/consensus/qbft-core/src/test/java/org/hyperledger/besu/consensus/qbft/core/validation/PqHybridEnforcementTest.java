@@ -190,6 +190,45 @@ public class PqHybridEnforcementTest {
         .isEmpty();
   }
 
+  // ============================================ intervale per schema (AIP-22 treapta 2)
+
+  /**
+   * With SLH-DSA on the 128 grid (Falcon on the 32 grid), counted from an activation height of 64,
+   * a commit at the parent of a Falcon-only anchor counts with the Falcon seal alone, and a commit
+   * at the parent of a hybrid anchor does not. The two heights differ in nothing but the grid; the
+   * grid origin is the negative control (read against another origin, the two heights swap).
+   */
+  @Test
+  public void withPerSchemeIntervalsTheSlhSealIsDemandedOnlyAtParentsOfAnchorsOnItsGrid() {
+    final PqSchemeSchedule cuIntervale =
+        PqSchemeSchedule.parse(
+            H_ARMARE + ":" + SealSchemes.FALCON_512.id() + "/32+" + SealSchemes.SLH_DSA_128S.id() + "/128");
+    final long origine = 64L;
+    long ancoraHibrida = origine;
+    while (ancoraHibrida <= H_HIBRID) {
+      ancoraHibrida += 128L;
+    }
+    final long ancoraDoarFalcon = ancoraHibrida + 32L;
+    final PqCommitEnforcement e =
+        new PqCommitEnforcement(H_ARMARE, registruFalcon(), cuIntervale, registry, h -> true, () -> origine);
+    assertThat(e.refusal(ancoraDoarFalcon - 1, VALIDATOR_0, DIGEST, Optional.of(sigiliuFalcon(0)), List.of()))
+        .isEmpty();
+    final Optional<String> refusal =
+        e.refusal(ancoraHibrida - 1, VALIDATOR_0, DIGEST, Optional.of(sigiliuFalcon(0)), List.of());
+    assertThat(refusal).isPresent();
+    assertThat(refusal.get()).contains("carries no").contains(SealSchemes.SLH_DSA_128S.id());
+    assertThat(
+            e.refusal(
+                ancoraHibrida - 1, VALIDATOR_0, DIGEST, Optional.of(sigiliuFalcon(0)), List.of(sigiliuSlh(0, DIGEST))))
+        .isEmpty();
+    final PqCommitEnforcement altaOrigine =
+        new PqCommitEnforcement(H_ARMARE, registruFalcon(), cuIntervale, registry, h -> true, () -> origine + 32L);
+    assertThat(altaOrigine.refusal(ancoraHibrida - 1, VALIDATOR_0, DIGEST, Optional.of(sigiliuFalcon(0)), List.of()))
+        .isEmpty();
+    assertThat(altaOrigine.refusal(ancoraDoarFalcon - 1, VALIDATOR_0, DIGEST, Optional.of(sigiliuFalcon(0)), List.of()))
+        .isPresent();
+  }
+
   // ============================================================ controalele negative
 
   @Test

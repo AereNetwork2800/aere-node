@@ -116,6 +116,58 @@ class PqSchemeScheduleTest {
     assertThat(orar.firstUnsatisfied(reg, 4)).isPresent();
   }
 
+  // ------------------------------------------------- intervale per schema (AIP-22 treapta 2)
+
+  private static final String SLHDSA_CANONIC = "slh-dsa-sha2-128s";
+
+  @Test
+  void perSchemeIntervalsParseAndOnlyBiteOnTheirOwnGrid() {
+    // Falcon la fiecare al 32-lea bloc, SLH-DSA doar la fiecare al 128-lea, grilele numarate de la H0=64
+    final PqSchemeSchedule orar =
+        PqSchemeSchedule.parse("1000:" + FALCON + "/32+" + SLHDSA_CANONIC + "/128");
+    assertThat(orar.hasIntervals()).isTrue();
+    // schemesAt ramane setul intreg: cheile si armabilitatea privesc toate schemele
+    assertThat(orar.schemesAt(1000)).containsExactlyInAnyOrder(FALCON, SLHDSA_CANONIC);
+    // 64 + 32k dar nu 64 + 128k: doar Falcon
+    assertThat(orar.schemesRequiredForAnchor(1056, 64)).containsExactly(FALCON); // 1056-64 = 992 = 31*32
+    assertThat(orar.schemesRequiredForAnchor(1120, 64)).containsExactly(FALCON); // 1056 = 33*32, nu multiplu de 128
+    // 64 + 128k: amandoua
+    assertThat(orar.schemesRequiredForAnchor(1216, 64)).containsExactlyInAnyOrder(FALCON, SLHDSA_CANONIC); // 1152 = 9*128
+    // sub prima treapta (parintele 999 e sub 1000): nimic
+    assertThat(orar.schemesRequiredForAnchor(1000, 64)).isEmpty();
+    // pe granita: treapta se citeste la PARINTE (1000), ancora e 1001... care nu e pe grila 32 de la 64
+    assertThat(orar.schemesRequiredForAnchor(1001, 64)).isEmpty();
+  }
+
+  @Test
+  void withoutIntervalsEveryNamedSchemeIsRequiredAtEveryAnchorExactlyAsBefore() {
+    final PqSchemeSchedule orar = PqSchemeSchedule.parse("100:" + FALCON + "+" + SLHDSA);
+    assertThat(orar.hasIntervals()).isFalse();
+    for (final long h : new long[] {101, 133, 200, 999_999}) {
+      assertThat(orar.schemesRequiredForAnchor(h, 64)).isEqualTo(orar.schemesAt(h - 1));
+    }
+    // and a scheme WITHOUT an interval next to one WITH: the first at every anchor, the second on its grid
+    final PqSchemeSchedule mixt = PqSchemeSchedule.parse("100:" + FALCON + "+" + SLHDSA_CANONIC + "/128");
+    assertThat(mixt.schemesRequiredForAnchor(96 + 32, 96)).containsExactly(FALCON);
+    assertThat(mixt.schemesRequiredForAnchor(96 + 128, 96)).containsExactlyInAnyOrder(FALCON, SLHDSA_CANONIC);
+  }
+
+  @Test
+  void intervalsThatCannotLandOnAnchorsRefuseTheWholeSchedule() {
+    assertThatThrownBy(() -> PqSchemeSchedule.parse("100:" + FALCON + "/0"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("positive multiple");
+    assertThatThrownBy(() -> PqSchemeSchedule.parse("100:" + FALCON + "/48"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("48");
+    assertThatThrownBy(() -> PqSchemeSchedule.parse("100:" + FALCON + "/abc"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("not a number");
+    assertThatThrownBy(() -> PqSchemeSchedule.parse("100:" + FALCON + "/32+" + FALCON + "/64"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("repeats");
+  }
+
   @Test
   void beforeTheFirstStepMeansLegacyNotSomeDefaultScheme() {
     final PqSchemeSchedule orar = PqSchemeSchedule.parse("500:falcon-512");

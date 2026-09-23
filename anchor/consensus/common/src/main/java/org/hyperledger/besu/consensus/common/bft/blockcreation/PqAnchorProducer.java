@@ -16,6 +16,7 @@ package org.hyperledger.besu.consensus.common.bft.blockcreation;
 
 import org.apache.tuweni.bytes.Bytes;
 import org.hyperledger.besu.datatypes.Hash;
+import org.hyperledger.besu.consensus.common.bft.AerePqIdentity;
 import org.hyperledger.besu.consensus.common.bft.BftContext;
 import org.hyperledger.besu.consensus.common.bft.BftExtraData;
 import org.hyperledger.besu.consensus.common.bft.FalconSeal;
@@ -380,8 +381,14 @@ public final class PqAnchorProducer {
       falconIndices.add(f.getValidatorIndex());
     }
     final HybridSealSupport hybrid = HybridSealSupport.instance();
+    // AIP-22 stage 2: only the schemes THIS anchor height demands (per-scheme grids counted from
+    // the activation height); at a Falcon-only anchor no SLH-DSA seal is gathered or written, which
+    // is the whole disk saving of the two-grid design
     final Set<String> schemes =
-        hybrid.schedule().map(sch -> sch.schemesAt(parentNumber)).orElse(Set.of());
+        hybrid
+            .schedule()
+            .map(sch -> sch.schemesRequiredForAnchor(blockNumber, cfg.anchorBlock()))
+            .orElse(Set.of());
     final List<SchemeSeal> heard =
         PqSealCache.instance().extrasFor(parentNumber, parentHeader.getHash());
     for (final String schemeId : schemes) {
@@ -397,7 +404,9 @@ public final class PqAnchorProducer {
             "the scheme schedule names '" + schemeId + "', which this binary does not implement");
       }
       final Optional<HybridSignerRegistry> registry = hybrid.registry();
-      if (registry.isEmpty()) {
+      // AERE AIP-22 stage 3b: from H_k the keys come from the v3 epoch in force at the parent
+      final boolean v3Keys = AerePqIdentity.keysFromV3(parentNumber);
+      if (registry.isEmpty() && !v3Keys) {
         throw new PqAnchorNotReadyException(
             parentNumber,
             0,
@@ -414,7 +423,10 @@ public final class PqAnchorProducer {
           rejected++;
           continue;
         }
-        final Optional<byte[]> pk = registry.get().publicKey(s.getValidatorIndex(), schemeId);
+        final Optional<byte[]> pk =
+            v3Keys
+                ? AerePqIdentity.v3KeyAt(parentNumber, s.getValidatorIndex(), schemeId)
+                : registry.get().publicKey(s.getValidatorIndex(), schemeId);
         if (pk.isEmpty()
             || !scheme.get().verifyRaw(pk.get(), message.toArray(), s.getSignature().toArray())) {
           rejected++;

@@ -30,6 +30,7 @@ import org.hyperledger.besu.config.QbftFork;
 import org.hyperledger.besu.consensus.common.BftValidatorOverrides;
 import org.hyperledger.besu.consensus.common.EpochManager;
 import org.hyperledger.besu.consensus.common.ForksSchedule;
+import org.hyperledger.besu.consensus.common.bft.AerePqIdentity;
 import org.hyperledger.besu.consensus.common.bft.BftBlockInterface;
 import org.hyperledger.besu.consensus.common.bft.BftContext;
 import org.hyperledger.besu.consensus.common.bft.BftEventQueue;
@@ -433,6 +434,36 @@ public class QbftBesuControllerBuilder extends BesuControllerBuilder {
     // about what is actually configured on this node.
     final PqAnchorConfig aereAnchorConfig = PqAnchorConfig.fromSystemConfiguration();
 
+    // AERE AIP-22 stage 3: the post-quantum identity switch, read ONCE here beside the anchor
+    // configuration; the schemes every v3 row must carry are the ones the scheme schedule names at
+    // H_id. Inert when aere.pq.identityBlock is unset.
+    AerePqIdentity.installFromSystemProperties(
+        aereAnchorConfig.chainId(),
+        hId ->
+            HybridSealSupport.instance()
+                .schedule()
+                .map(s -> (java.util.List<String>) new java.util.ArrayList<>(s.schemesAt(hId)))
+                .orElse(java.util.List.of("falcon-512")));
+    // AERE AIP-22 stage 3b: at H_k the SOURCE of the keys that seal moves to the v3 epochs; the continuity
+    // guard proves, before the node joins anything, that no key moves with it (every key of the epoch at
+    // H_k equals the key the existing registries give at H_k - 1). Inert when H_k is not configured.
+    AerePqIdentity.verifyKeyContinuity(
+        (index, scheme) -> {
+          final long before =
+              AerePqIdentity.installed()
+                  .map(c -> c.keysFrom() - 1L)
+                  .orElseThrow(() -> new IllegalStateException("identity not installed"));
+          return "falcon-512".equals(scheme)
+              ? FalconSealSupport.instance().publicKeyBytesAtHistoric(before, index)
+              : HybridSealSupport.instance().registry().flatMap(r -> r.publicKey(index, scheme));
+        });
+    // AERE AIP-22 stage 3b-ii: in every v3 epoch from H_k where this node is a registered validator it must
+    // hold its row's keys, or it would go mute at that epoch; refuse to start instead. Inert without H_k.
+    FalconSealSupport.instance()
+        .verifyLocalKeysCoverV3EpochsOrAbort(Util.publicKeyToAddress(nodeKey.getPublicKey()));
+    HybridSealSupport.instance()
+        .verifyLocalKeysCoverV3EpochsOrAbort(Util.publicKeyToAddress(nodeKey.getPublicKey()));
+
     PqAnchorSyncModeGuard.verifySyncModeOrAbort(
         syncConfig == null || syncConfig.getSyncMode() == null
             ? null
@@ -485,6 +516,30 @@ public class QbftBesuControllerBuilder extends BesuControllerBuilder {
         LOG.warn(
             "AERE PERSISTENTA-SIGILII: restoring the chain head seals could not be done ({}); the "
                 + "node starts with an empty cache, exactly as before this repair.",
+            e.toString());
+      }
+      // AIP-21, SECOND HALF (2026-09-18): the finality WINDOW survives the restart too. Same
+      // security argument as above, one step further: a journal frame counts only if its hash is
+      // the canonical hash THIS chain holds at that height, and each seal only if it verifies now
+      // against the registry epoch bound there. A forged journal buys an empty window.
+      try {
+        final BlockHeader aereCapFereastra = blockchain.getChainHeadHeader();
+        final int aereFereastraRestaurata =
+            PqSealCache.instance()
+                .restoreWindowFromDisk(
+                    aereCapFereastra.getNumber(),
+                    aereInaltime ->
+                        blockchain.getBlockHeader(aereInaltime).map(BlockHeader::getHash),
+                    PqSignerRegistry.falconSealSupport());
+        LOG.info(
+            "AERE FEREASTRA-SIGILII (AIP-21): {} VERIFIED seal(s) restored into the finality window "
+                + "below chain head {}; aere_getPqFinality answers for those blocks again.",
+            aereFereastraRestaurata,
+            aereCapFereastra.getNumber());
+      } catch (final Exception e) {
+        LOG.warn(
+            "AERE FEREASTRA-SIGILII (AIP-21): the finality window could not be restored ({}); the "
+                + "node answers 'unavailable' for blocks heard before this restart, as before.",
             e.toString());
       }
     }

@@ -197,6 +197,40 @@ public class PqAnchorV2RulesTest {
 
   // --------------------------------------------------------------------------------------- R2
 
+  /**
+   * AIP-22 stage 2, per-scheme intervals: Falcon on the 32 grid and SLH-DSA on the 128 grid, both
+   * counted from H. At an anchor on the 128 grid the certificate must reach K SLH-DSA seals; at an
+   * anchor on the 32 grid only, K Falcon seals suffice, and SLH-DSA seals carried there anyway are a
+   * surplus that is VERIFIED (a tampered one still refuses), not ignored and not refused.
+   */
+  @Test
+  public void r2WithPerSchemeIntervalsDemandsSlhDsaOnlyOnItsGridAndVerifiesSurplus() throws Exception {
+    armHybrid("0:falcon-512/32+" + SLH + "/128");
+    long hybridAnchor = H;
+    while (hybridAnchor <= V2) {
+      hybridAnchor += 128L;
+    }
+    final long falconOnlyAnchor = hybridAnchor + 32L;
+    final BlockHeader p1 = parentHeader(hybridAnchor - 1L);
+    assertThat(r2.validate(honestV2(hybridAnchor, p1, certificate(p1, K, 0)), p1, context())).isFalse();
+    assertThat(r2.validate(honestV2(hybridAnchor, p1, certificate(p1, K, K)), p1, context())).isTrue();
+    final BlockHeader p2 = parentHeader(falconOnlyAnchor - 1L);
+    assertThat(r2.validate(honestV2(falconOnlyAnchor, p2, certificate(p2, K, 0)), p2, context())).isTrue();
+    assertThat(r2.validate(honestV2(falconOnlyAnchor, p2, certificate(p2, K, K)), p2, context())).isTrue();
+    final List<SchemeSeal> surplus = new ArrayList<>(certificate(p2, K, K));
+    for (int i = 0; i < surplus.size(); i++) {
+      final SchemeSeal s = surplus.get(i);
+      if (s.getSchemeWireId() == SealSchemes.SLH_DSA_128S.wireId()) {
+        final byte[] b = s.getSignature().toArray();
+        b[b.length / 2] ^= 1;
+        surplus.set(i, new SchemeSeal(s.getSchemeWireId(), s.getValidatorIndex(), Bytes.wrap(b)));
+        break;
+      }
+    }
+    surplus.sort(PqAnchorV2.CANONICAL);
+    assertThat(r2.validate(honestV2(falconOnlyAnchor, p2, surplus), p2, context())).isFalse();
+  }
+
   @Test
   public void r2AcceptsTheHonestV2HeaderWithKSealsPerScheme() {
     final BlockHeader parent = parentHeader(V2 + 4L);

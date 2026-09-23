@@ -151,6 +151,27 @@ public final class FalconSealSupport {
   private final boolean signingEnabled;
   private final int localIndex;
   private final FalconPrivateKeyParameters localPrivateKey;
+
+  /**
+   * AERE AIP-22 stage 3b-ii: this node's NEXT Falcon keys ({@code aere.falcon.keys.next} /
+   * {@code AERE_FALCON_KEYS_NEXT}, comma list of key files in the same format as {@code
+   * aere.falcon.key}), for the v3 epochs that rotate its key. From H_k the key and the index this node
+   * signs with at a height are the ones of the v3 row that carries one of its keys (see {@link
+   * #localAt}); the file's "index" property then means nothing, because indices move between epochs.
+   */
+  private final java.util.List<FalconPrivateKeyParameters> nextPrivateKeys;
+
+  /** The local key and index resolved per v3 epoch (bindHeight), from H_k. */
+  private final Map<Long, java.util.Optional<LocalKey>> localByEpoch = new ConcurrentHashMap<>();
+
+  /**
+   * A local signing key with the registry index it signs as.
+   *
+   * @param key the private key
+   * @param index the registry index at the height it was resolved for
+   */
+  private record LocalKey(FalconPrivateKeyParameters key, int index) {}
+
   private final Map<Integer, FalconPublicKeyParameters> registry;
 
   /**
@@ -590,6 +611,36 @@ public final class FalconSealSupport {
       }
     }
 
+    // AERE AIP-22 stage 3b-ii: the next keys, same file format; a file that does not load refuses
+    // startup, because a validator that silently lacks its rotated key goes mute at the rotation epoch
+    final java.util.List<FalconPrivateKeyParameters> next = new java.util.ArrayList<>();
+    final String nextPaths = resolve("aere.falcon.keys.next", "AERE_FALCON_KEYS_NEXT");
+    if (nextPaths != null) {
+      for (final String np : com.google.common.base.Splitter.on(',').omitEmptyStrings().trimResults().split(nextPaths)) {
+        if (np.isBlank()) {
+          continue;
+        }
+        try (InputStream in = new FileInputStream(np.trim())) {
+          final Properties p = new Properties();
+          p.load(in);
+          next.add(
+              new FalconPrivateKeyParameters(
+                  FalconParameters.falcon_512,
+                  Bytes.fromHexStringLenient(p.getProperty("f").trim()).toArray(),
+                  Bytes.fromHexStringLenient(p.getProperty("g").trim()).toArray(),
+                  Bytes.fromHexStringLenient(p.getProperty("F").trim()).toArray(),
+                  Bytes.fromHexStringLenient(p.getProperty("pk").trim()).toArray()));
+          LOG.info("AERE PQC: loaded a NEXT Falcon signing key from {} (AIP-22 stage 3b-ii)", np.trim());
+        } catch (final Exception e) {
+          throw new IllegalStateException(
+              "AERE-PQC-KEY-NEXT-01: cannot load the next Falcon key from '"
+                  + np.trim()
+                  + "': "
+                  + e.getMessage());
+        }
+      }
+    }
+    this.nextPrivateKeys = java.util.List.copyOf(next);
     this.registry = reg;
     this.indexToAddress = regAddr;
     this.localIndex = idx;
@@ -2525,6 +2576,89 @@ public final class FalconSealSupport {
   }
 
   /**
+   * AERE AIP-22 stage 3b-ii. The key this node signs with at a height, and the index it signs as.
+   * Below H_k (and disarmed): the key of aere.falcon.key and its file index, exactly as before. From
+   * H_k: the v3 row of the epoch in force whose Falcon key is the public key of one of this node's
+   * keys (the base key or a next key); indices move between epochs, so the index is that row's. No
+   * row carries any of this node's keys: null, so nothing is signed (the startup guard {@link
+   * #verifyLocalKeysCoverV3EpochsOrAbort} refuses a validator that would end up there).
+   */
+  private LocalKey localAt(final long height) {
+    if (!AerePqIdentity.keysFromV3(height)) {
+      return localPrivateKey == null ? null : new LocalKey(localPrivateKey, localIndex);
+    }
+    final long bind =
+        AerePqIdentity.epochAt(height).map(PqRegistryV3.Registry::bindHeight).orElse(-1L);
+    return localByEpoch
+        .computeIfAbsent(
+            bind,
+            b -> {
+              final java.util.List<FalconPrivateKeyParameters> mine = new java.util.ArrayList<>();
+              if (localPrivateKey != null) {
+                mine.add(localPrivateKey);
+              }
+              mine.addAll(nextPrivateKeys);
+              for (final FalconPrivateKeyParameters k : mine) {
+                final java.util.Optional<Integer> i =
+                    AerePqIdentity.v3IndexOfKey(height, "falcon-512", k.getPublicKey());
+                if (i.isPresent()) {
+                  return java.util.Optional.of(new LocalKey(k, i.get()));
+                }
+              }
+              return java.util.Optional.empty();
+            })
+        .orElse(null);
+  }
+
+  /**
+   * AERE AIP-22 stage 3b-ii. The registry index this node signs as at a height (the index of every
+   * other scheme's seal of this node too: an SLH-DSA seal must sit at the index of its Falcon seal).
+   *
+   * @param height the height
+   * @return the index, or -1 when this node holds no key of that height
+   */
+  public int localIndexAt(final long height) {
+    final LocalKey lk = localAt(height);
+    return lk == null ? -1 : lk.index();
+  }
+
+  /**
+   * AERE AIP-22 stage 3b-ii, THE STARTUP GUARD of the local keys: in every v3 epoch from H_k in which
+   * this node's identity is registered, this node must hold the Falcon key of its row, otherwise it
+   * refuses to start. A validator whose rotated key is missing would sign nothing from the rotation
+   * epoch on: mute, while every gate that asks "is it configured?" stays green (D-307).
+   *
+   * @param thisNodeAddress this node's own validator (ECDSA) address
+   */
+  public void verifyLocalKeysCoverV3EpochsOrAbort(final Address thisNodeAddress) {
+    final java.util.Optional<AerePqIdentity.Config> c = AerePqIdentity.installed();
+    if (c.isEmpty() || c.get().keysFrom() == AerePqIdentity.NEVER || thisNodeAddress == null) {
+      return;
+    }
+    for (final PqRegistryV3.Registry e : c.get().epochs().tailMap(c.get().keysFrom(), true).values()) {
+      final Address me = AerePqIdentity.author(thisNodeAddress, e.bindHeight());
+      if (e.rowOf(me.getBytes().toArrayUnsafe()).isEmpty()) {
+        continue; // this node is not a registered validator in this epoch: nothing to sign
+      }
+      if (localAt(e.bindHeight()) == null) {
+        throw new IllegalStateException(
+            "AERE-PQC-KEY-NEXT-02: REFUSING TO START. This node ("
+                + thisNodeAddress
+                + ", id "
+                + me
+                + ") is registered in the v3 epoch bound at "
+                + e.bindHeight()
+                + " but holds no Falcon key of its row there (aere.falcon.key / aere.falcon.keys.next);"
+                + " from that height it would sign nothing.");
+      }
+      LOG.info(
+          "AERE PQC: local Falcon key covers the v3 epoch bound at {} (index {}).",
+          e.bindHeight(),
+          localAt(e.bindHeight()).index());
+    }
+  }
+
+  /**
    * This node's validator index in the Falcon registry.
    *
    * @return the local validator index, or -1 if signing is disabled
@@ -3460,13 +3594,17 @@ public final class FalconSealSupport {
     // AERE AGILITY step 4 (2026-08-24): signing goes through the scheme layer. The same
     // FalconSigner underneath, but the path is now the one the hybrid will use too; the 751
     // baseline tests prove the equivalence.
+    final LocalKey lk = localAt(blockNumber); // AERE AIP-22 stage 3b-ii
+    if (lk == null) {
+      return Optional.empty();
+    }
     final java.util.Optional<byte[]> sig =
-        ((FalconSealScheme) SealSchemes.FALCON_512).signWithParams(localPrivateKey, commitHash.toArray());
+        ((FalconSealScheme) SealSchemes.FALCON_512).signWithParams(lk.key(), commitHash.toArray());
     if (sig.isEmpty()) {
       LOG.warn("AERE PQC: Falcon signing failed (ECDSA seal unaffected)");
       return Optional.empty();
     }
-    return Optional.of(new FalconSeal(localIndex, Bytes.wrap(sig.get())));
+    return Optional.of(new FalconSeal(lk.index(), Bytes.wrap(sig.get())));
   }
 
   /**
@@ -3548,8 +3686,12 @@ public final class FalconSealSupport {
     if (blockNumber < prepareAttachBlock()) {
       return Optional.empty();
     }
+    final LocalKey lk = localAt(blockNumber); // AERE AIP-22 stage 3b-ii
+    if (lk == null) {
+      return Optional.empty();
+    }
     final java.util.Optional<byte[]> sig =
-        ((FalconSealScheme) SealSchemes.FALCON_512).signWithParams(localPrivateKey, message.toArray());
+        ((FalconSealScheme) SealSchemes.FALCON_512).signWithParams(lk.key(), message.toArray());
     if (sig.isEmpty()) {
       LOG.warn("AERE PQ PREPARE: Falcon signing failed (ECDSA path unaffected)");
       return Optional.empty();
@@ -3570,7 +3712,7 @@ public final class FalconSealSupport {
     } else if (n % 500L == 0L) {
       LOG.info("AERE PQ PREPARE: {} seals emitted on PREPAREs since startup.", n);
     }
-    return Optional.of(new FalconSeal(localIndex, Bytes.wrap(sig.get())));
+    return Optional.of(new FalconSeal(lk.index(), Bytes.wrap(sig.get())));
   }
 
   /**
@@ -3653,8 +3795,12 @@ public final class FalconSealSupport {
     if (blockNumber < proposalAttachBlock()) {
       return Optional.empty();
     }
+    final LocalKey lk = localAt(blockNumber); // AERE AIP-22 stage 3b-ii
+    if (lk == null) {
+      return Optional.empty();
+    }
     final java.util.Optional<byte[]> sig =
-        ((FalconSealScheme) SealSchemes.FALCON_512).signWithParams(localPrivateKey, message.toArray());
+        ((FalconSealScheme) SealSchemes.FALCON_512).signWithParams(lk.key(), message.toArray());
     if (sig.isEmpty()) {
       LOG.warn("AERE PQ PROPOSAL: Falcon signing failed (ECDSA path unaffected)");
       return Optional.empty();
@@ -3672,7 +3818,7 @@ public final class FalconSealSupport {
     } else if (n % 500L == 0L) {
       LOG.info("AERE PQ PROPOSAL: {} seals emitted on PROPOSALs since startup.", n);
     }
-    return Optional.of(new FalconSeal(localIndex, Bytes.wrap(sig.get())));
+    return Optional.of(new FalconSeal(lk.index(), Bytes.wrap(sig.get())));
   }
 
   /**
@@ -3752,8 +3898,12 @@ public final class FalconSealSupport {
     if (blockNumber < roundChangeAttachBlock()) {
       return Optional.empty();
     }
+    final LocalKey lk = localAt(blockNumber); // AERE AIP-22 stage 3b-ii
+    if (lk == null) {
+      return Optional.empty();
+    }
     final java.util.Optional<byte[]> sig =
-        ((FalconSealScheme) SealSchemes.FALCON_512).signWithParams(localPrivateKey, message.toArray());
+        ((FalconSealScheme) SealSchemes.FALCON_512).signWithParams(lk.key(), message.toArray());
     if (sig.isEmpty()) {
       LOG.warn("AERE PQ ROUNDCHANGE: Falcon signing failed (ECDSA path unaffected)");
       return Optional.empty();
@@ -3771,7 +3921,7 @@ public final class FalconSealSupport {
     } else if (n % 100L == 0L) {
       LOG.info("AERE PQ ROUNDCHANGE: {} seals emitted on ROUND-CHANGEs since startup.", n);
     }
-    return Optional.of(new FalconSeal(localIndex, Bytes.wrap(sig.get())));
+    return Optional.of(new FalconSeal(lk.index(), Bytes.wrap(sig.get())));
   }
 
   /**
@@ -3813,6 +3963,15 @@ public final class FalconSealSupport {
    */
   private FalconPublicKeyParameters keyAt(
       final long blockNumber, final int validatorIndex, final boolean historic) {
+    // AERE AIP-22 stage 3b: from H_k the key of an index is the one of the v3 epoch in force at this
+    // SAME height (the caller's convention is kept: the parent of an anchor for its certificate). No
+    // row or no key there means no key: never a fall-back to the registries below, which above H_k
+    // are no longer the key set the chain requires. Below H_k (and disarmed) nothing changes.
+    if (AerePqIdentity.keysFromV3(blockNumber)) {
+      return AerePqIdentity.v3KeyAt(blockNumber, validatorIndex, "falcon-512")
+          .map(pk -> new FalconPublicKeyParameters(FalconParameters.falcon_512, pk))
+          .orElse(null);
+    }
     final PqRegistryHash.Schedule schedule = this.registryBindingSchedule;
     final PqRegistryHash.RegistrySet set = this.registryBindingSet;
     if (schedule == null || set == null) {
@@ -3866,6 +4025,20 @@ public final class FalconSealSupport {
       }
     }
     return null;
+  }
+
+  /**
+   * AERE AIP-22 stage 3b. The Falcon-512 public key (the 896-byte h, as the registries carry it) that
+   * the chain's registries give an index at a height, through the same history door as a received
+   * header. Used by the continuity guard at H_k - 1, where the v3 epochs do not yet supply keys.
+   *
+   * @param blockNumber the height
+   * @param validatorIndex the registry index
+   * @return the key, or empty when the registries give none there
+   */
+  public Optional<byte[]> publicKeyBytesAtHistoric(final long blockNumber, final int validatorIndex) {
+    final FalconPublicKeyParameters k = keyAt(blockNumber, validatorIndex, true);
+    return k == null ? Optional.empty() : Optional.of(k.getH().clone());
   }
 
   /**
@@ -4000,7 +4173,11 @@ public final class FalconSealSupport {
    * @return the bound address, or null when nothing binds that index at that height
    */
   public Address addressForIndexAtHistoric(final long blockNumber, final int validatorIndex) {
-    return addressAt(blockNumber, validatorIndex, true);
+    // AERE AIP-22 stage 3b: from H_k the index names the v3 row directly (its id), like its key
+    if (AerePqIdentity.keysFromV3(blockNumber)) {
+      return AerePqIdentity.v3IdAt(blockNumber, validatorIndex).orElse(null);
+    }
+    return identityOf(addressAt(blockNumber, validatorIndex, true), blockNumber);
   }
 
   /**
@@ -4011,7 +4188,16 @@ public final class FalconSealSupport {
    * @return the bound address, or null
    */
   public Address addressForIndexAtOwnHead(final long blockNumber, final int validatorIndex) {
-    return addressAt(blockNumber, validatorIndex, false);
+    // AERE AIP-22 stage 3b: from H_k the index names the v3 row directly (its id), like its key
+    if (AerePqIdentity.keysFromV3(blockNumber)) {
+      return AerePqIdentity.v3IdAt(blockNumber, validatorIndex).orElse(null);
+    }
+    return identityOf(addressAt(blockNumber, validatorIndex, false), blockNumber);
+  }
+
+  /** AERE AIP-22 stage 3: the registry's classical address for an index, as the identity of the height. */
+  private static Address identityOf(final Address registryAddress, final long blockNumber) {
+    return registryAddress == null ? null : AerePqIdentity.author(registryAddress, blockNumber);
   }
 
   /**

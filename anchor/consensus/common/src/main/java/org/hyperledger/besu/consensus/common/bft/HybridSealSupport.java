@@ -164,6 +164,26 @@ public final class HybridSealSupport {
       throw new IllegalStateException(
           "AERE-PQC-HYBRID-CONF-04: unparseable " + PROPERTY_SCHEDULE + ": " + e.getMessage());
     }
+    // AIP-22 stage 2: a per-scheme interval must be a multiple of the anchor interval this node
+    // runs, otherwise the scheme would be demanded at heights that are not anchors at all, and
+    // the two grids are only known together here. Refuse at startup, never run half-armed.
+    final PqAnchorConfig anchorConfig =
+        org.hyperledger.besu.consensus.common.bft.blockcreation.PqAnchorProducer.config();
+    if (schedule.hasIntervals() && anchorConfig.anchorInterval().isPresent()) {
+      final int base = anchorConfig.anchorInterval().getAsInt();
+      for (final PqSchemeSchedule.Step step : schedule.steps()) {
+        for (final Map.Entry<String, Integer> e : step.intervals().entrySet()) {
+          if (e.getValue() % base != 0) {
+            throw new IllegalStateException(
+                "AERE-PQC-HYBRID-CONF-06: " + PROPERTY_SCHEDULE + " gives scheme '" + e.getKey()
+                    + "' the interval " + e.getValue() + " at " + step.fromBlock()
+                    + ", which is not a multiple of this node's anchor interval " + base
+                    + " (" + PqAnchorConfig.PROPERTY_ANCHOR_INTERVAL + "); the scheme would be"
+                    + " demanded at heights that carry no certificate. Refusing to start.");
+          }
+        }
+      }
+    }
     final HybridSignerRegistry registry;
     try {
       final Properties p = new Properties();
@@ -253,6 +273,35 @@ public final class HybridSealSupport {
           index);
     }
 
+    // AERE AIP-22 stage 3b-ii: this node's NEXT keys per scheme (aere.pq.hybrid.key.<scheme>.next, comma list, same file
+    // format). They belong to later v3 epochs, so no registry probe here: the startup guard checks each against its v3 row.
+    final Map<String, java.util.List<SealScheme.PrivateHandle>> next = new HashMap<>();
+    for (final SealScheme scheme : SealSchemes.all()) {
+      if (scheme.id().equals(SealSchemes.FALCON_512.id())) {
+        continue;
+      }
+      final String paths = reader.property(PROPERTY_KEY_PREFIX + scheme.id() + ".next");
+      if (paths == null) {
+        continue;
+      }
+      for (final String np : com.google.common.base.Splitter.on(',').omitEmptyStrings().trimResults().split(paths)) {
+        if (np.isBlank()) {
+          continue;
+        }
+        try {
+          final Properties kp = new Properties();
+          kp.load(new java.io.StringReader(new String(reader.file(np.trim()), StandardCharsets.UTF_8)));
+          final byte[] sk = Bytes.fromHexStringLenient(kp.getProperty("sk", "").trim()).toArray();
+          next.computeIfAbsent(scheme.id(), x -> new java.util.ArrayList<>())
+              .add(scheme.parsePrivateKey(sk).orElseThrow(() -> new IllegalStateException("bytes do not parse as a private key")));
+          LOG.info("AERE HIBRID: loaded a NEXT {} signing key from {} (AIP-22 stage 3b-ii)", scheme.id(), np.trim());
+        } catch (final IOException | RuntimeException e) {
+          throw new IllegalStateException(
+              "AERE-PQC-KEY-NEXT-01: cannot load the next " + scheme.id() + " key from '" + np.trim() + "': " + e.getMessage());
+        }
+      }
+    }
+
     if (attachFrom != HybridSealProducer.NEVER && keys.isEmpty()) {
       throw new IllegalStateException(
           "AERE-PQC-HYBRID-CONF-04: emission is armed from " + attachFrom + " but this node"
@@ -263,7 +312,14 @@ public final class HybridSealSupport {
     final HybridSealProducer producer =
         keys.isEmpty()
             ? HybridSealProducer.disarmed()
-            : new HybridSealProducer(attachFrom, schedule, boundIndex, keys);
+            : new HybridSealProducer(
+                attachFrom,
+                schedule,
+                boundIndex,
+                keys,
+                anchorConfig.anchorBlock(),
+                next,
+                h -> FalconSealSupport.instance().localIndexAt(h));
     return new HybridSealSupport(schedule, registry, producer);
   }
 
@@ -291,5 +347,37 @@ public final class HybridSealSupport {
    * @return the producer */
   public HybridSealProducer producer() {
     return producer;
+  }
+
+  /**
+   * AERE AIP-22 stage 3b-ii, THE STARTUP GUARD of the local hybrid keys: in every v3 epoch from H_k where this node's identity is
+   * registered, it must hold, for every non-Falcon scheme the schedule names at that epoch, the key of its row. Otherwise it would
+   * produce no hybrid seal from that epoch on while every configuration gate stays green; refuse to start instead.
+   *
+   * @param thisNodeAddress this node's own validator (ECDSA) address
+   */
+  public void verifyLocalKeysCoverV3EpochsOrAbort(final org.hyperledger.besu.datatypes.Address thisNodeAddress) {
+    final Optional<AerePqIdentity.Config> c = AerePqIdentity.installed();
+    if (schedule == null || c.isEmpty() || c.get().keysFrom() == AerePqIdentity.NEVER || thisNodeAddress == null) {
+      return;
+    }
+    for (final PqRegistryV3.Registry e : c.get().epochs().tailMap(c.get().keysFrom(), true).values()) {
+      final org.hyperledger.besu.datatypes.Address me = AerePqIdentity.author(thisNodeAddress, e.bindHeight());
+      if (e.rowOf(me.getBytes().toArrayUnsafe()).isEmpty()) {
+        continue;
+      }
+      for (final String schemeId : schedule.schemesAt(e.bindHeight())) {
+        if (schemeId.equals(SealSchemes.FALCON_512.id())) {
+          continue;
+        }
+        final Optional<SealScheme> scheme = SealSchemes.byId(schemeId);
+        if (scheme.isEmpty() || producer.v3KeyAt(scheme.get(), e.bindHeight()).isEmpty()) {
+          throw new IllegalStateException(
+              "AERE-PQC-KEY-NEXT-02: REFUSING TO START. This node (id " + me + ") is registered in the v3 epoch bound at "
+                  + e.bindHeight() + " but holds no " + schemeId + " key of its row there (aere.pq.hybrid.key." + schemeId
+                  + "[.next]); from that height it would produce no hybrid seal.");
+        }
+      }
+    }
   }
 }

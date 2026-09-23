@@ -23,6 +23,7 @@ package org.hyperledger.besu.consensus.common.bft.blockcreation;
 import static com.google.common.base.Preconditions.checkState;
 
 import org.hyperledger.besu.config.BftConfigOptions;
+import org.hyperledger.besu.consensus.common.bft.AerePqIdentity;
 import org.hyperledger.besu.consensus.common.ConsensusHelpers;
 import org.hyperledger.besu.consensus.common.ForksSchedule;
 import org.hyperledger.besu.consensus.common.bft.BftContext;
@@ -119,7 +120,8 @@ public class BftBlockCreatorFactory<T extends BftConfigOptions> {
     return new BftBlockCreator(
         miningConfiguration,
         forksSchedule,
-        localAddress,
+        AerePqIdentity.local(
+            localAddress, protocolContext.getBlockchain().getChainHeadBlockNumber() + 1L),
         ph -> createExtraData(round, ph),
         transactionPool,
         protocolContext,
@@ -186,7 +188,10 @@ public class BftBlockCreatorFactory<T extends BftConfigOptions> {
         validatorProvider.getVoteProviderAfterBlock(parentHeader);
     checkState(voteProviderAfterBlock.isPresent(), "Bft requires a vote provider");
     final Optional<ValidatorVote> proposal =
-        voteProviderAfterBlock.get().getVoteAfterBlock(parentHeader, localAddress);
+        voteProviderAfterBlock
+            .get()
+            .getVoteAfterBlock(
+                parentHeader, AerePqIdentity.local(localAddress, parentHeader.getNumber() + 1L));
 
     final List<Address> validators =
         new ArrayList<>(validatorProvider.getValidatorsAfterBlock(parentHeader));
