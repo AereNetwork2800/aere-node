@@ -489,7 +489,7 @@ for (let i = 0; i < COUNT; i++) {
     && unknownScheme.length === 0 && unknownIndex.length === 0
     && notValidator.length === 0 && noKey.length === 0 && unbound.length === 0;
   const summary = Object.entries(perScheme).map(([nm, c]) => c + ' ' + nm).join(' + ');
-  if (good) { ok++; console.log(h + '  OK: bound under block hash' + (isV2 ? ' (v2, scheme-tagged)' : '') + ', ' + n + ' seals (' + summary + '), all valid and from validators of this height (manifest ' + man.bindHeight + ')'); }
+  if (good) { ok++; console.log(h + '  OK: bound under block hash' + (isV2 ? ' (v2, scheme-tagged)' : '') + ', ' + n + ' seals (' + summary + '), all valid and from validators of this height (' + (h - 1 >= KEYS_FROM && v3EpochAt(h - 1) ? 'keys of the registry v3 epoch ' + v3EpochAt(h - 1).bindHeight : 'manifest ' + man.bindHeight) + ')'); }
   else if (envBlocked) {
     unmeasured++;
     console.log(h + '  NOT VERIFIED HERE: bound under block hash, ' + falconValid + ' valid falcon-512 seals, but this'
