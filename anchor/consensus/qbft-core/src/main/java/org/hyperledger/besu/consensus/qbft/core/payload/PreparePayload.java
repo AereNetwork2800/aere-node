@@ -22,6 +22,8 @@ package org.hyperledger.besu.consensus.qbft.core.payload;
 
 import org.hyperledger.besu.consensus.common.bft.ConsensusRoundIdentifier;
 import org.hyperledger.besu.consensus.common.bft.FalconSeal;
+import org.hyperledger.besu.consensus.common.bft.PqAnchor;
+import org.hyperledger.besu.consensus.common.bft.PqSealed;
 import org.hyperledger.besu.consensus.common.bft.payload.Payload;
 import org.hyperledger.besu.consensus.qbft.core.messagedata.QbftV1;
 import org.hyperledger.besu.datatypes.Hash;
@@ -34,6 +36,7 @@ import java.util.Optional;
 import java.util.StringJoiner;
 
 import org.apache.tuweni.bytes.Bytes;
+import org.apache.tuweni.bytes.Bytes32;
 
 /**
  * The Prepare payload.
@@ -54,7 +57,7 @@ import org.apache.tuweni.bytes.Bytes;
  * bytes as a commit seal, a PREPARE seal given honestly could be pasted onto a forged COMMIT and
  * the enforcement there would accept it.
  */
-public class PreparePayload extends QbftPayload {
+public class PreparePayload extends QbftPayload implements PqSealed {
   private static final int TYPE = QbftV1.PREPARE;
   private final ConsensusRoundIdentifier roundIdentifier;
   private final Hash digest;
@@ -171,8 +174,20 @@ public class PreparePayload extends QbftPayload {
    *
    * @return the seal, or empty
    */
+  @Override
   public Optional<FalconSeal> getFalconSeal() {
     return falconSeal;
+  }
+
+  /** AIP-22 stage 4: the PREPARE seal's message, as PqPrepareEnforcement builds it. */
+  @Override
+  public Optional<Bytes32> pqSealMessage(final long chainId) {
+    return Optional.of(
+        PqAnchor.prepareMessage(
+            chainId,
+            roundIdentifier.getSequenceNumber(),
+            roundIdentifier.getRoundNumber(),
+            digest.getBytes()));
   }
 
   @Override

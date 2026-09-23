@@ -22,6 +22,8 @@ package org.hyperledger.besu.consensus.qbft.core.payload;
 
 import org.hyperledger.besu.consensus.common.bft.ConsensusRoundIdentifier;
 import org.hyperledger.besu.consensus.common.bft.FalconSeal;
+import org.hyperledger.besu.consensus.common.bft.PqAnchor;
+import org.hyperledger.besu.consensus.common.bft.PqSealed;
 import org.hyperledger.besu.consensus.qbft.core.messagedata.QbftV1;
 import org.hyperledger.besu.ethereum.rlp.RLPException;
 import org.hyperledger.besu.ethereum.rlp.RLPInput;
@@ -31,6 +33,7 @@ import java.util.Objects;
 import java.util.Optional;
 
 import com.google.common.base.MoreObjects;
+import org.apache.tuweni.bytes.Bytes32;
 
 /**
  * The Round change payload.
@@ -61,7 +64,7 @@ import com.google.common.base.MoreObjects;
  * it must be the last element; otherwise the message is refused. Messages of the upstream shape
  * (three elements) are read exactly as upstream reads them.
  */
-public class RoundChangePayload extends QbftPayload {
+public class RoundChangePayload extends QbftPayload implements PqSealed {
   private static final int TYPE = QbftV1.ROUND_CHANGE;
   private final ConsensusRoundIdentifier roundChangeIdentifier;
   private final Optional<PreparedRoundMetadata> preparedRoundMetadata;
@@ -115,8 +118,25 @@ public class RoundChangePayload extends QbftPayload {
    *
    * @return the seal, or empty
    */
+  @Override
   public Optional<FalconSeal> getFalconSeal() {
     return falconSeal;
+  }
+
+  /** AIP-22 stage 4: the ROUND-CHANGE seal's message, prepared or not, as PqRoundChangeEnforcement builds it. */
+  @Override
+  public Optional<Bytes32> pqSealMessage(final long chainId) {
+    final long height = roundChangeIdentifier.getSequenceNumber();
+    final int targetRound = roundChangeIdentifier.getRoundNumber();
+    return Optional.of(
+        preparedRoundMetadata.isPresent()
+            ? PqAnchor.roundChangeMessage(
+                chainId,
+                height,
+                targetRound,
+                preparedRoundMetadata.get().getPreparedRound(),
+                preparedRoundMetadata.get().getPreparedBlockHash().getBytes())
+            : PqAnchor.roundChangeMessage(chainId, height, targetRound));
   }
 
   @Override

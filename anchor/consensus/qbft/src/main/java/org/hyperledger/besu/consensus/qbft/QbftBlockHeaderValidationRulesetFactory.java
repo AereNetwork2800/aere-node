@@ -33,6 +33,7 @@ import org.hyperledger.besu.consensus.qbft.headervalidationrules.FalconSealValid
 import org.hyperledger.besu.consensus.qbft.headervalidationrules.PqAnchorDigestAttachedRule;
 import org.hyperledger.besu.consensus.qbft.headervalidationrules.PqAnchorDigestRule;
 import org.hyperledger.besu.consensus.qbft.headervalidationrules.PqAnchorSealsRule;
+import org.hyperledger.besu.consensus.qbft.headervalidationrules.PqCheckpointRule;
 import org.hyperledger.besu.consensus.qbft.headervalidationrules.PqEmergencyShoutRule;
 import org.hyperledger.besu.consensus.qbft.headervalidationrules.PqRegistryBindingRule;
 import org.hyperledger.besu.consensus.qbft.headervalidationrules.QbftValidatorsValidationRule;
@@ -188,7 +189,11 @@ public class QbftBlockHeaderValidationRulesetFactory {
             // that once, against the head that existed at startup; a rotation entry in
             // the schedule can pass underneath a running node and never be noticed.
             // Inert when no schedule is configured, which is chain 2800 today.
-            .addRule(new PqRegistryBindingRule());
+            .addRule(new PqRegistryBindingRule())
+            // AERE AIP-22 stage 4: the checkpoint (aere.pq.checkpoint=<height>:<hash>); a header at a
+            // checkpoint height with another hash is refused. Attached, so it runs at import. Inert
+            // when unset, which is every chain today; a malformed value refuses at load.
+            .addRule(PqCheckpointRule.fromSystemConfiguration());
 
     // Currently the minimum acceptable time between blocks is 1 second. The timestamp of an
     // Ethereum header is stored as seconds since Unix epoch so blocks being produced more

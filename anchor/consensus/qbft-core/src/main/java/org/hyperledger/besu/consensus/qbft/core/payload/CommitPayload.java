@@ -22,6 +22,7 @@ package org.hyperledger.besu.consensus.qbft.core.payload;
 
 import org.hyperledger.besu.consensus.common.bft.ConsensusRoundIdentifier;
 import org.hyperledger.besu.consensus.common.bft.FalconSeal;
+import org.hyperledger.besu.consensus.common.bft.PqSealed;
 import org.hyperledger.besu.consensus.common.bft.PqAnchorV2;
 import org.hyperledger.besu.consensus.common.bft.SchemeSeal;
 import org.hyperledger.besu.consensus.common.bft.SealSchemes;
@@ -29,7 +30,9 @@ import org.hyperledger.besu.consensus.common.bft.payload.Payload;
 import org.hyperledger.besu.consensus.qbft.core.messagedata.QbftV1;
 import org.hyperledger.besu.crypto.SECPSignature;
 import org.hyperledger.besu.crypto.SignatureAlgorithmFactory;
+import org.hyperledger.besu.datatypes.Address;
 import org.hyperledger.besu.datatypes.Hash;
+import org.hyperledger.besu.ethereum.core.Util;
 import org.hyperledger.besu.ethereum.rlp.RLPException;
 import org.hyperledger.besu.ethereum.rlp.RLPInput;
 import org.hyperledger.besu.ethereum.rlp.RLPOutput;
@@ -54,7 +57,7 @@ import org.apache.tuweni.bytes.Bytes;
  * <p>AERE FIX-MALEABILITATE: this payload has exactly ONE valid encoding for a given value. See
  * {@link #readFrom(RLPInput)}.
  */
-public class CommitPayload extends QbftPayload {
+public class CommitPayload extends QbftPayload implements PqSealed {
   private static final int TYPE = QbftV1.COMMIT;
   private final ConsensusRoundIdentifier roundIdentifier;
   private final Hash digest;
@@ -323,8 +326,19 @@ public class CommitPayload extends QbftPayload {
    *
    * @return the Falcon seal if this commit carried one, otherwise empty
    */
+  @Override
   public Optional<FalconSeal> getFalconSeal() {
     return falconSeal;
+  }
+
+  /** AIP-22 stage 4: the commit seal's signer, recovered as CommitValidator recovers it (empty when it does not recover). */
+  @Override
+  public Optional<Address> commitSealSigner() {
+    try {
+      return Optional.ofNullable(Util.signatureToAddress(commitSeal, digest));
+    } catch (final RuntimeException e) {
+      return Optional.empty();
+    }
   }
 
   /**

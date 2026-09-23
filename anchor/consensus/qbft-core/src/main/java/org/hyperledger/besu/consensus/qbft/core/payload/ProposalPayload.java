@@ -22,6 +22,8 @@ package org.hyperledger.besu.consensus.qbft.core.payload;
 
 import org.hyperledger.besu.consensus.common.bft.ConsensusRoundIdentifier;
 import org.hyperledger.besu.consensus.common.bft.FalconSeal;
+import org.hyperledger.besu.consensus.common.bft.PqAnchor;
+import org.hyperledger.besu.consensus.common.bft.PqSealed;
 import org.hyperledger.besu.consensus.qbft.core.messagedata.QbftV1;
 import org.hyperledger.besu.consensus.qbft.core.types.QbftBlock;
 import org.hyperledger.besu.consensus.qbft.core.types.QbftBlockCodec;
@@ -35,6 +37,7 @@ import java.util.Objects;
 import java.util.Optional;
 
 import com.google.common.base.MoreObjects;
+import org.apache.tuweni.bytes.Bytes32;
 
 /**
  * The Proposal payload.
@@ -63,7 +66,7 @@ import com.google.common.base.MoreObjects;
  * and it must be the last element; otherwise the message is refused. Messages of the upstream
  * shapes (three or four elements) are read exactly as upstream reads them.
  */
-public class ProposalPayload extends QbftPayload {
+public class ProposalPayload extends QbftPayload implements PqSealed {
 
   private static final int TYPE = QbftV1.PROPOSAL;
   private final ConsensusRoundIdentifier roundIdentifier;
@@ -202,8 +205,20 @@ public class ProposalPayload extends QbftPayload {
    *
    * @return the seal, or empty
    */
+  @Override
   public Optional<FalconSeal> getFalconSeal() {
     return falconSeal;
+  }
+
+  /** AIP-22 stage 4: the PROPOSAL seal's message over the proposed block's hash, as PqProposalEnforcement builds it. */
+  @Override
+  public Optional<Bytes32> pqSealMessage(final long chainId) {
+    return Optional.of(
+        PqAnchor.proposalMessage(
+            chainId,
+            roundIdentifier.getSequenceNumber(),
+            roundIdentifier.getRoundNumber(),
+            proposedBlock.getHash().getBytes()));
   }
 
   @Override

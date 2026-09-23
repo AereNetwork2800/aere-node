@@ -30,6 +30,7 @@ import org.hyperledger.besu.config.QbftFork;
 import org.hyperledger.besu.consensus.common.BftValidatorOverrides;
 import org.hyperledger.besu.consensus.common.EpochManager;
 import org.hyperledger.besu.consensus.common.ForksSchedule;
+import org.hyperledger.besu.consensus.common.bft.AerePqFinality;
 import org.hyperledger.besu.consensus.common.bft.AerePqIdentity;
 import org.hyperledger.besu.consensus.common.bft.BftBlockInterface;
 import org.hyperledger.besu.consensus.common.bft.BftContext;
@@ -89,6 +90,7 @@ import org.hyperledger.besu.consensus.qbft.core.types.QbftMinedBlockObserver;
 import org.hyperledger.besu.consensus.qbft.core.types.QbftProtocolSchedule;
 import org.hyperledger.besu.consensus.qbft.core.types.QbftValidatorProvider;
 import org.hyperledger.besu.consensus.qbft.core.validation.MessageValidatorFactory;
+import org.hyperledger.besu.consensus.qbft.core.validation.PqFinalityLayersGuard;
 import org.hyperledger.besu.consensus.qbft.jsonrpc.QbftJsonRpcMethods;
 import org.hyperledger.besu.consensus.qbft.network.QbftGossiperImpl;
 import org.hyperledger.besu.consensus.qbft.protocol.Istanbul100SubProtocol;
@@ -463,6 +465,28 @@ public class QbftBesuControllerBuilder extends BesuControllerBuilder {
         .verifyLocalKeysCoverV3EpochsOrAbort(Util.publicKeyToAddress(nodeKey.getPublicKey()));
     HybridSealSupport.instance()
         .verifyLocalKeysCoverV3EpochsOrAbort(Util.publicKeyToAddress(nodeKey.getPublicKey()));
+    // AERE AIP-22 stage 4: H_fin (aere.pq.finalityBlock), from which a message's author is the id of its post-quantum seal's
+    // index once that seal verifies, and the envelope's ECDSA is not read; refuses unless the keys are read from the v3 epochs
+    // at or below it (AERE-PQC-FIN-01). Inert when unset, which is every chain today.
+    AerePqFinality.installFromSystemProperties(aereAnchorConfig.chainId());
+    // ...and the four seal layers must be armed at or below it (AERE-PQC-FIN-02): the commit layer is the one that judges a
+    // COMMIT's seal (its author is bound to the commit seal's signer), and the layers stay the second judge of the rest.
+    PqFinalityLayersGuard.verifyOrAbort(AerePqFinality.finalityBlock());
+    // ...and a node that seals must seal all four messages from H_fin, or it would be mute there (AERE-PQC-FIN-03)
+    PqFinalityLayersGuard.verifyEmissionOrAbort(
+        AerePqFinality.finalityBlock(),
+        FalconSealSupport.instance().signingEnabled(),
+        FalconSealSupport.instance().attachBlock(),
+        FalconSealSupport.proposalAttachBlock(),
+        FalconSealSupport.prepareAttachBlock(),
+        FalconSealSupport.roundChangeAttachBlock());
+    if (AerePqFinality.finalityBlock() != AerePqIdentity.NEVER) {
+      LOG.info(
+          "AERE PQ FINALITY: H_fin armed at {}; from it a message's author is the id of its VERIFIED post-quantum seal and the"
+              + " envelope's ECDSA is not read (four seal layers armed at or below it, this node seals: {})",
+          AerePqFinality.finalityBlock(),
+          FalconSealSupport.instance().signingEnabled());
+    }
 
     PqAnchorSyncModeGuard.verifySyncModeOrAbort(
         syncConfig == null || syncConfig.getSyncMode() == null
