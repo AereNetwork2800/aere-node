@@ -405,7 +405,7 @@ that it has nothing to report.
 (Aere repository): all nine Besu-derived validators answer `post-quantum` for head minus 16 with
 `falconSealsVerified` 10 of 10 heard and `quorum` 7; the Nethermind-derived validator answers the
 same verdict, hash and quorum for the same block; the two public readers answer `unavailable`.
-Specification and the two-client conformance record: `aips/AIP-21.md`, `aips/aip21-conformitate/`
+Specification and the two-client conformance record: `aere-research/aips/AIP-21.md`, `aips/aip21-conformitate/`
 in the Aere repository.
 
 ---
@@ -869,7 +869,7 @@ endpoints since the floor went live.
   id prevents replay). Algorithm ids: 1 = ML-DSA-44, 2 = ML-DSA-65, 3 = ML-DSA-87 (source:
   `patches/0006-aere-pq-transactions.patch`, `AerePqAlgorithm`; the exact RLP layout, the signing
   pre-image and the 14 conformance vectors are in the same patch under
-  `ethereum/core/src/test/resources/aere/pqtx/`, and in `aips/AIP-20.md` in the Aere repository).
+  `ethereum/core/src/test/resources/aere/pqtx/`, and in `aere-research/aips/AIP-20.md` in the Aere repository).
 - The activation is per node, by the system property `aere.pqtx.forkBlock` (absent means never):
   `run-node.sh` sets `-Daere.pqtx.forkBlock=19900000` for chain 2800. Below the height the type is
   refused at the transaction pool ("not enabled until H"); a build without patch 0006 does not know
