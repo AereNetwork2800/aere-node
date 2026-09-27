@@ -1,0 +1,16 @@
+{
+ "v": 1,
+ "kind": "aere-proof-of-data-attestation",
+ "statement": {
+  "v": 1,
+  "kind": "aere-proof-of-data",
+  "name": "aere-research/aips/aip22-conformance/VECTORS.json",
+  "sha256": "0xacf4c765585037c49c2b990eb02a659e9545b98d4094fb87ad5976540fc4899f",
+  "bytes": 2090589,
+  "source": "https://git.aere.network/aere-network/aere-research/raw/branch/main/aips/aip22-conformance/VECTORS.json",
+  "createdAt": "2026-09-27T03:15:00Z"
+ },
+ "statementHash": "0x63d55d23e50df62dfec0e8d861eefd126f5484d77de1a80fc92f5fb1636420a4",
+ "signature": null,
+ "notarization": null
+}

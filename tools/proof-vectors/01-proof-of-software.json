@@ -1,0 +1,45 @@
+{
+ "v": 1,
+ "kind": "aere-proof-of-software-attestation",
+ "statement": {
+  "v": 1,
+  "kind": "aere-proof-of-software",
+  "tool": "aere-proof-of-software/1.1.0",
+  "subject": {
+   "name": "@aere/cloud",
+   "version": "1.2.1"
+  },
+  "artifacts": [
+   {
+    "name": "aere-cloud-1.2.1.tgz",
+    "sha256": "0x2c2c2cde3f332b9dfe38ee2fe1338d89308e256a514b4b2078a40548936ac000",
+    "bytes": 5453
+   }
+  ],
+  "sbom": {
+   "name": "aere-cloud-1.2.1.sbom.cdx.json",
+   "sha256": "0x7c5c9ab7f7b0b405ca1e6e89b01b6acec0bc2bc141a07c6cb12bde9f5b154463",
+   "bytes": 1352
+  },
+  "source": {
+   "commit": "45028076fc3c6a874cd972aeba177a65c7c73b75",
+   "remote": "https://git.aere.network/aere-network/aerenew.git",
+   "dirty": true,
+   "path": "sdk",
+   "tree": "827ff46ed12ce62b625ced8a629a28a378afba55",
+   "pathDirty": false
+  },
+  "build": {
+   "kind": "npm-pack",
+   "npm": "11.11.0"
+  },
+  "builder": {
+   "platform": "win32/x64",
+   "node": "v24.14.1"
+  },
+  "createdAt": "2026-09-18T08:46:06.510Z"
+ },
+ "statementHash": "0x4c7ffa2c737166cfcbe96f637fe4b48ed921a153e7c6bca22e38459588e951c6",
+ "signature": null,
+ "notarization": null
+}
