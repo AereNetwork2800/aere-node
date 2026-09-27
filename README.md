@@ -16,7 +16,7 @@ consensus post-quantum, and nothing in the precompile patches touches consensus.
 
 Consensus on chain 2800 is **hybrid post-quantum in a precise and limited sense**, by a separate
 mechanism: the QBFT header anchor in `anchor/` and `patches/0003`. Since 2026-08-14 every
-32nd block (an anchor block) must carry, under its block hash, a certificate of valid post-quantum
+32nd block (an anchor block; every 128th from block 17,225,968, see below) must carry, under its block hash, a certificate of valid post-quantum
 validator seals, and a node does not finalize an anchor block without it: at least three Falcon-512
 seals at first (f+1 of nine), **six of nine, a full 2f+1 quorum, since block 14,961,456** (August 21,
 2026), and since block 17,047,600 (2026-09-04) a **hybrid** certificate of Falcon-512 AND

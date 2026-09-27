@@ -38,8 +38,10 @@ findings we chose not to fix and why.
 ## Verify the chain yourself, without trusting us
 
 The post-quantum anchor is designed so you do not have to take our word for it: from block
-13,014,000, every 32nd block carries a Falcon-512 certificate, and the block hash covers it. From
-block 14,961,456 that certificate requires at least six valid seals out of nine. The verifier is
+13,014,000 every 32nd block, and from block 17,225,968 every 128th, carries a post-quantum certificate
+(Falcon-512, and from block 17,047,600 also SLH-DSA-SHA2-128s), and the block hash covers it. From
+block 14,961,456 that certificate requires at least six valid seals of each scheme (six of nine
+validators then, six of ten since 2026-09-11). The verifier is
 public, the signatures are in the headers, and the check runs against any node — ours or your own.
 
 ## Reporting a vulnerability

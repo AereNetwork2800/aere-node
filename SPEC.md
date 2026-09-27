@@ -431,7 +431,8 @@ schedule: 0 from 13,014,000 (warm-up), 3 from 13,034,000 (f+1 of the nine valida
 2026-08-14), and **6 from block 14,961,456** (of nine then, a full 2f+1 quorum at that size and below the ten-validator quorum of seven since 2026-09-11, the same count QBFT itself
 requires) (source: `anchor/README.md`, "Scope boundary"; `RUN-A-NODE.md`, the anchor section).
 
-The defensible sentence, and the only form this document endorses: *every 32nd block does not
+The defensible sentence, and the only form this document endorses: *every anchor block (every
+128th block from 17,225,968, every 32nd before it) does not
 finalize without a certificate of at least six valid Falcon-512 validator seals (of ten validators since 2026-09-11) under its
 hash (three, before block 14,961,456; see the schedule and the historical windows)*. Blocks between
 anchors carry no Falcon seals in the header and their header is finalized by the ECDSA committed
@@ -452,8 +453,9 @@ against the four known mitigation families and states what it does NOT claim, in
 safety).
 
 Security property bought by the interval: an adversary holding every classical validator key and no
-Falcon key can rewrite at most the tail since the last anchor, so fork depth <= 32 blocks (about
-16 seconds); rewriting anything below an anchor changes that anchor's parent hash, forces the
+Falcon key can rewrite at most the tail since the last anchor, so fork depth <= 128 blocks since
+block 17,225,968 (about 75 seconds at the measured rhythm; <= 32 blocks, about 16 seconds, before
+it); rewriting anything below an anchor changes that anchor's parent hash, forces the
 anchor to be reproduced, and reproducing it requires Falcon signatures the adversary does not have.
 History below H remains protected by ECDSA alone, permanently (source:
 `anchor/consensus/common/.../PqAnchorConfig.java`, interval javadoc; `anchor/README.md`).

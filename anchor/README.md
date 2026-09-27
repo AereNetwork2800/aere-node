@@ -11,11 +11,11 @@ demonstrable from these files is marked as not demonstrable from these files.
 ## Scope boundary, stated first and not in a footnote
 
 **Consensus on Aere Network chain 2800 is classical secp256k1 ECDSA QBFT with a post-quantum
-checkpoint enforced every 32 blocks.** This code is what adds the checkpoint, in two steps that
+checkpoint enforced every 128 blocks (every 32 until block 17,225,968).** This code is what adds the checkpoint, in two steps that
 should not be confused:
 
 1. **The binding.** From block 13,014,000 the block hash of every anchored header (every 32nd
-   block) commits to a Falcon-512 certificate signed by the validators. That is a binding, not a
+   block, every 128th from block 17,225,968) commits to a Falcon-512 certificate signed by the validators. That is a binding, not a
    replacement: a rewrite of anchored history must also forge the post-quantum signatures.
 2. **The enforced minimum.** Since 2026-08-14 a node does not finalize an anchor block unless
    its certificate holds at least three valid Falcon-512 seals (f+1 of nine, the guarantee that at
@@ -27,7 +27,8 @@ should not be confused:
    `aere.pq.anchorMinSeals=13014000:0,13034000:3,14961456:6`, uniform on all ten validators; the
    startup guard refuses any threshold above N - f = 7, the highest count reachable with the fault
    budget down. Blocks between anchors carry no Falcon seals and are finalized by ECDSA alone, so
-   the post-quantum guarantee is a checkpoint about every 16 seconds, not a per-block quorum.
+   the post-quantum guarantee is a checkpoint about every 75 seconds (128 blocks; about every 16
+   seconds at 32 blocks, before block 17,225,968), not a per-block quorum.
 3. **The hybrid certificate.** Since block 17,047,600 (2026-09-04) the certificate is the v2, scheme-tagged
    form `RLP[2, [[scheme, index, signature], ...]]` and carries Falcon-512 (lattice) AND SLH-DSA-SHA2-128s
    (hash-based) seals; the enforced minimum applies to EACH scheme on its own, at least six of nine valid

@@ -35,8 +35,10 @@ pointer is <https://aere.network/.well-known/security.txt>.
   have to agree to halt this chain is one. No amount of cryptography changes that number, and a
   report pointing at the consequences of that fact is in scope and welcome.
 - **The post-quantum guarantee is at anchor heights**, not on every block: from block 13,014,000,
-  every 32nd block carries a Falcon-512 certificate under the block hash, requiring at least six
-  valid seals out of nine from block 14,961,456. Blocks between anchors rest on ECDSA. We correct
+  every 32nd block, and from block 17,225,968 every 128th, carries a post-quantum certificate under
+  the block hash (Falcon-512, and from block 17,047,600 also SLH-DSA-SHA2-128s), requiring at least
+  six valid seals of each scheme from block 14,961,456 (six of nine validators then, of ten since
+  2026-09-11). Blocks between anchors rest on ECDSA. We correct
   over-claims publicly when we find them, and we have done so before.
 
 ## Fixes
