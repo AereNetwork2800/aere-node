@@ -5,9 +5,10 @@ computed them, and the same 276 files once produced two different aggregates her
 
 329e4e2f93143cc8af092f0a951fa23619c12c4ec1793b053654f8e26e088da0  app/src/main/java/org/hyperledger/besu/cli/BesuCommand.java
 3f289d74bb1878280a99742320d7a27c19146a2f19cdf6a0857f2aad4361ad5e  app/src/main/java/org/hyperledger/besu/cli/options/AerePqEmergencyOptions.java
-0ce3fcfdcfa7ab17f4fd1251e9066e3e1c03a59047a01fb548f490391fe4cdb4  app/src/main/java/org/hyperledger/besu/controller/PqTipAdoptionGate.java
-505066636bdd2a0e6908d490ad0b3341788d270320aed81dc2923572d61216a7  app/src/main/java/org/hyperledger/besu/controller/QbftBesuControllerBuilder.java
+3676cf2ef881b81437ddec15bf6b8f8c393a5a6459f77179898703c289c9f8bc  app/src/main/java/org/hyperledger/besu/controller/PqTipAdoptionGate.java
+feaaa439fc80af14d766683231d46e5b2aa12aa6e651ed83f7ad8e9507fa1413  app/src/main/java/org/hyperledger/besu/controller/QbftBesuControllerBuilder.java
 129493150c0b13e8020bdf50c0c1ae07268d4f73a69a821b303bf4894451fa5e  app/src/test/java/org/hyperledger/besu/cli/options/AerePqEmergencyOptionsTest.java
+2de4b531aa8e2ea377e31908ada2d54e5e7b2df949f2456f2c0913a988f8dd00  app/src/test/java/org/hyperledger/besu/controller/PqTipAdoptionGateModeTest.java
 728c29c299edf6011f2c2798cbe930a043112e0e06b924e7edb54284ca44a758  config/src/main/java/org/hyperledger/besu/config/JsonGenesisConfigOptions.java
 a3b93f2602e9755d91358c9b3f473235f4d40ae23d912f797cdb03ed7e1348f9  consensus/common/build.gradle
 68d635954ef33448a661256f50642eeeff2f7bb5874a54ffc2e64193c83fe391  consensus/common/src/main/java/org/hyperledger/besu/consensus/common/bft/AereAnchorProposalDelay.java

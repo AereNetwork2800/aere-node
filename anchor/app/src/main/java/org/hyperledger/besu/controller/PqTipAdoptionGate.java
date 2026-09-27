@@ -61,10 +61,55 @@ import org.slf4j.LoggerFactory;
  * cache cannot forge the proof. To clear the gate an adversary would need the commit quorum's distinct
  * Falcon signatures over the block's commit message - which is exactly the agreement D-412 shows a single
  * key cannot produce.
+ *
+ * <p><b>OBSERVE by default, since D-419 (2026-09-27).</b> Measured on testnet 28001: validator
+ * aere-testnet@1 spent five seconds importing its own 3,366-transaction block, missed the commit messages of
+ * the next height, and this gate then refused the block the other four had decided - 226 times over 1 h 45
+ * min - while its own consensus climbed to round 10 and could never decide that height again, and the sync
+ * downloader never engaged ({@code eth_syncing=false} 4,000 blocks behind). The third bullet above was the
+ * premise, and it did not hold. Meanwhile the one scenario the gate was written for had been measured on
+ * 2026-09-26 WITHOUT the gate: honest validators holding the honest block at the tip did not adopt the forged
+ * one (0 of 3), because the honest block wins the race; the real D-412 exposure is readers and catch-up,
+ * which Rule B1 (finality tags) and the anchor bound (PqAnchorSealsRule) cover. So the gate now defaults to
+ * OBSERVE: it computes exactly the same verdict and logs every block it WOULD refuse ({@value
+ * #OBSERVE_MARKER}), and adopts it. ENFORCE ({@value #PROPERTY_MODE}=enforce or {@value #ENV_MODE}=enforce)
+ * keeps the old behaviour and must be asked for; it has no release condition yet, so it can wedge a validator
+ * that missed a height. A safe release needs evidence one key cannot forge (a certified anchor above the
+ * refused block), not a timeout: a proposer that stays silent and waits for the timeout is the D-412 attack.
  */
 public class PqTipAdoptionGate implements PropagatedBlockAdoptionGate.Gate {
 
   private static final Logger LOG = LoggerFactory.getLogger(PqTipAdoptionGate.class);
+
+  /** System property selecting the gate mode: {@code enforce} or {@code observe} (the default). */
+  public static final String PROPERTY_MODE = "aere.d412.adoptionGate";
+
+  /** Environment twin of {@link #PROPERTY_MODE}. */
+  public static final String ENV_MODE = "AERE_D412_ADOPTION_GATE";
+
+  /** Logged, in observe mode, for every propagated block the enforce mode would have refused. */
+  public static final String OBSERVE_MARKER = "AERE D-412 OBSERVE: would NOT adopt";
+
+  /**
+   * Whether the configuration asks for ENFORCE. Anything other than {@code enforce} (after trimming, any
+   * case), including nothing at all, is OBSERVE: enforcing must be an explicit request.
+   *
+   * @param property the system property value, possibly null
+   * @param env the environment value, possibly null
+   * @return true only for an explicit enforce
+   */
+  static boolean enforceRequested(final String property, final String env) {
+    final String v = property != null && !property.isBlank() ? property : env;
+    if (v == null || v.isBlank()) {
+      return false;
+    }
+    final String m = v.trim().toLowerCase(java.util.Locale.ROOT);
+    if (!m.equals("enforce") && !m.equals("observe")) {
+      LOG.warn(
+          "AERE D-412: unknown adoption gate mode '{}' ({} / {}); using OBSERVE", m, PROPERTY_MODE, ENV_MODE);
+    }
+    return m.equals("enforce");
+  }
 
   /** Verifies one Falcon seal over the commit message of a block; injectable for tests. */
   @FunctionalInterface
@@ -86,9 +131,14 @@ public class PqTipAdoptionGate implements PropagatedBlockAdoptionGate.Gate {
   private final long chainId;
   private final PqSealCache cache;
   private final SealVerifier verifier;
+  private final boolean enforce;
+  private final java.util.function.LongPredicate stage5Active;
+  private final java.util.concurrent.atomic.AtomicLong wouldRefuse =
+      new java.util.concurrent.atomic.AtomicLong();
 
   /**
-   * Production wiring.
+   * Production wiring; the mode comes from {@link #PROPERTY_MODE} / {@link #ENV_MODE} (OBSERVE unless
+   * enforce is asked for).
    *
    * @param validatorProvider the validator provider (the set at a height; ids from H_id, addresses below)
    * @param localEcdsaAddress this node's ECDSA address (from its node key)
@@ -101,7 +151,9 @@ public class PqTipAdoptionGate implements PropagatedBlockAdoptionGate.Gate {
         localEcdsaAddress,
         chainId,
         PqSealCache.instance(),
-        (n, i, m, s) -> PqSignerRegistry.falconSealSupport().verifyAtHistoric(n, i, m, s));
+        (n, i, m, s) -> PqSignerRegistry.falconSealSupport().verifyAtHistoric(n, i, m, s),
+        enforceRequested(System.getProperty(PROPERTY_MODE), System.getenv(ENV_MODE)),
+        AerePqHeaderSeal::active);
   }
 
   /**
@@ -112,18 +164,43 @@ public class PqTipAdoptionGate implements PropagatedBlockAdoptionGate.Gate {
    * @param chainId the chain id
    * @param cache the seal cache to read
    * @param verifier the seal verifier
+   * @param enforce true to refuse (ENFORCE), false to log and adopt (OBSERVE)
+   * @param stage5Active whether a height is at or above H_hdr (production: {@link AerePqHeaderSeal#active})
    */
   PqTipAdoptionGate(
       final ValidatorProvider validatorProvider,
       final Address localEcdsaAddress,
       final long chainId,
       final PqSealCache cache,
-      final SealVerifier verifier) {
+      final SealVerifier verifier,
+      final boolean enforce,
+      final java.util.function.LongPredicate stage5Active) {
     this.validatorProvider = validatorProvider;
     this.localEcdsaAddress = localEcdsaAddress;
     this.chainId = chainId;
     this.cache = cache;
     this.verifier = verifier;
+    this.enforce = enforce;
+    this.stage5Active = stage5Active;
+  }
+
+  /**
+   * Whether this gate refuses (ENFORCE) or only logs (OBSERVE).
+   *
+   * @return true in ENFORCE mode
+   */
+  public boolean isEnforcing() {
+    return enforce;
+  }
+
+  /**
+   * How many propagated blocks this gate judged without a post-quantum commit quorum (refused in ENFORCE,
+   * logged and adopted in OBSERVE).
+   *
+   * @return the count since start
+   */
+  public long wouldRefuseCount() {
+    return wouldRefuse.get();
   }
 
   @Override
@@ -131,7 +208,7 @@ public class PqTipAdoptionGate implements PropagatedBlockAdoptionGate.Gate {
     final long h = header.getNumber();
     // Below H_hdr the header still carries a quorum of ECDSA committed seals, whose upstream rule
     // already refuses a single-key block; nothing to add here.
-    if (!AerePqHeaderSeal.active(h)) {
+    if (!stage5Active.test(h)) {
       return true;
     }
     final Collection<Address> validators = validatorProvider.getValidatorsForBlock(parent);
@@ -172,16 +249,30 @@ public class PqTipAdoptionGate implements PropagatedBlockAdoptionGate.Gate {
       }
     }
     final boolean ok = verified.size() >= quorum;
-    if (!ok) {
+    if (ok) {
+      return true;
+    }
+    wouldRefuse.incrementAndGet();
+    if (!enforce) {
+      // D-419: OBSERVE. Same verdict, recorded, and the block is adopted as before the gate existed.
       LOG.info(
-          "AERE D-412: propagated block {} at tip height {} holds {} verified post-quantum commit "
-              + "seal(s), quorum is {}; NOT adopting it via propagation - this node's own consensus "
-              + "decides this height.",
+          "{} propagated block {} at tip height {}: it holds {} verified post-quantum commit seal(s), "
+              + "quorum is {}; adopting it (observe mode, D-419).",
+          OBSERVE_MARKER,
           header.getHash(),
           h,
           verified.size(),
           quorum);
+      return true;
     }
-    return ok;
+    LOG.info(
+        "AERE D-412: propagated block {} at tip height {} holds {} verified post-quantum commit "
+            + "seal(s), quorum is {}; NOT adopting it via propagation - this node's own consensus "
+            + "decides this height.",
+        header.getHash(),
+        h,
+        verified.size(),
+        quorum);
+    return false;
   }
 }

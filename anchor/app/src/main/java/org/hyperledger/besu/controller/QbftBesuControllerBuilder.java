@@ -619,12 +619,17 @@ public class QbftBesuControllerBuilder extends BesuControllerBuilder {
     // ADOPTION-at-the-tip is gated, only for a validator, only from H_hdr. Inert here on any chain whose
     // H_hdr is unset, which is chain 2800 today. Placed after the validator set is resolved (localAddress
     // and validatorProvider both exist) and before the network and the QBFT machine start.
+    // D-419 (2026-09-27): the gate defaults to OBSERVE (logs every block it would refuse, adopts it); ENFORCE
+    // wedged a validator that missed one height's commits on testnet 28001 and must be asked for explicitly.
     if (aereAnchorConfig.everActive()) {
-      PropagatedBlockAdoptionGate.install(
-          new PqTipAdoptionGate(validatorProvider, localAddress, aereAnchorConfig.chainId()));
+      final PqTipAdoptionGate tipGate =
+          new PqTipAdoptionGate(validatorProvider, localAddress, aereAnchorConfig.chainId());
+      PropagatedBlockAdoptionGate.install(tipGate);
       LOG.info(
-          "AERE D-412: propagation adoption gate armed; a propagated block at the tip is adopted only "
-              + "with a post-quantum commit quorum from H_hdr={} (unset means never on this node).",
+          "AERE D-412: propagation adoption gate armed in {} mode; a propagated block at the tip {} "
+              + "without a post-quantum commit quorum from H_hdr={} (unset means never on this node).",
+          tipGate.isEnforcing() ? "ENFORCE" : "OBSERVE",
+          tipGate.isEnforcing() ? "is NOT adopted" : "is adopted and logged",
           AerePqHeaderSeal.headerBlock());
     }
 
