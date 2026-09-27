@@ -31,6 +31,7 @@ import org.hyperledger.besu.consensus.common.BftValidatorOverrides;
 import org.hyperledger.besu.consensus.common.EpochManager;
 import org.hyperledger.besu.consensus.common.ForksSchedule;
 import org.hyperledger.besu.consensus.common.bft.AerePqFinality;
+import org.hyperledger.besu.consensus.common.bft.AerePqFinalityTags;
 import org.hyperledger.besu.consensus.common.bft.AerePqHeaderSeal;
 import org.hyperledger.besu.consensus.common.bft.AerePqIdentity;
 import org.hyperledger.besu.consensus.common.bft.BftBlockInterface;
@@ -113,6 +114,7 @@ import org.hyperledger.besu.ethereum.eth.EthProtocol;
 import org.hyperledger.besu.ethereum.eth.SnapProtocol;
 import org.hyperledger.besu.ethereum.eth.manager.EthProtocolManager;
 import org.hyperledger.besu.ethereum.eth.manager.snap.SnapProtocolManager;
+import org.hyperledger.besu.ethereum.eth.sync.PropagatedBlockAdoptionGate;
 import org.hyperledger.besu.ethereum.eth.sync.state.SyncState;
 import org.hyperledger.besu.ethereum.eth.transactions.TransactionPool;
 import org.hyperledger.besu.ethereum.mainnet.ProtocolSchedule;
@@ -606,6 +608,44 @@ public class QbftBesuControllerBuilder extends BesuControllerBuilder {
     } else {
       validatorProvider =
           protocolContext.getConsensusContext(BftContext.class).getValidatorProvider();
+    }
+
+    // AERE D-412 (2026-09-26), Rule C: arm the propagation adoption gate. From AIP-22 stage 5 a valid
+    // header carries only the proposer's single Falcon seal, so it no longer proves a quorum agreed the
+    // block; a single key could forge one and, until this gate, honest validators adopted it via NewBlock
+    // and built on top (measured on rep28098). The gate lets this node refuse to ADOPT such a propagated
+    // block at the tip of its own consensus height unless it holds a post-quantum commit quorum for it
+    // (heard on AIP-21 Commit seals). Block VALIDITY is unchanged (sync still imports it); only
+    // ADOPTION-at-the-tip is gated, only for a validator, only from H_hdr. Inert here on any chain whose
+    // H_hdr is unset, which is chain 2800 today. Placed after the validator set is resolved (localAddress
+    // and validatorProvider both exist) and before the network and the QBFT machine start.
+    if (aereAnchorConfig.everActive()) {
+      PropagatedBlockAdoptionGate.install(
+          new PqTipAdoptionGate(validatorProvider, localAddress, aereAnchorConfig.chainId()));
+      LOG.info(
+          "AERE D-412: propagation adoption gate armed; a propagated block at the tip is adopted only "
+              + "with a post-quantum commit quorum from H_hdr={} (unset means never on this node).",
+          AerePqHeaderSeal.headerBlock());
+    }
+
+    // AERE D-412 (2026-09-26), Rule B1: post-quantum FINALITY TAGS (see AerePqFinalityTags). finalized/safe = the parent of the
+    // last canonical anchor that carries a certificate (v1 Falcon list OR v2 scheme-tagged certificate); monotonic; never moved
+    // back by a reorg (AERE-PQC-FIN-01). No validity, fork-choice or import is touched. Proven live on rep28098 2026-09-26.
+    if (aereAnchorConfig.everActive()) {
+      final QbftExtraDataCodec codecForTags = qbftExtraDataCodec;
+      AerePqFinalityTags.install(
+          aereAnchorConfig,
+          blockchain,
+          h -> {
+            try {
+              return AerePqFinalityTags.carriesCertificate(codecForTags.decodeRaw(h.getExtraData()));
+            } catch (final RuntimeException e) {
+              return false; // an undecodable header carries nothing this rule can rely on
+            }
+          });
+      LOG.info(
+          "AERE D-412 B1: finalized/safe tags follow the last certified anchor's parent (interval {} at the head).",
+          aereAnchorConfig.intervalAt(blockchain.getChainHeadBlockNumber()));
     }
 
     // AERE GARDA-PRAG (2026-08-02): refuse to start on a seal threshold that STOPS the chain.

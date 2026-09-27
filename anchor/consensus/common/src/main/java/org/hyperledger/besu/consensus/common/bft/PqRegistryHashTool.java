@@ -168,10 +168,10 @@ public final class PqRegistryHashTool {
       epoci.put(Long.parseLong(rot.substring(0, eq).trim()), Path.of(rot.substring(eq + 1).trim()));
     }
 
-    final List<Long> inaltimi = new ArrayList<>(epoci.keySet());
-    inaltimi.sort(Long::compare);
-    if (inaltimi.get(0) != h) {
-      System.out.println("RED: the first epoch is at " + inaltimi.get(0) + ", not at the arming height " + h);
+    final List<Long> epochHeights = new ArrayList<>(epoci.keySet());
+    epochHeights.sort(Long::compare);
+    if (epochHeights.get(0) != h) {
+      System.out.println("RED: the first epoch is at " + epochHeights.get(0) + ", not at the arming height " + h);
       return 1;
     }
 
@@ -186,8 +186,8 @@ public final class PqRegistryHashTool {
     json.append("    \"pqRegistryHash\": [\n");
     final StringBuilder history = new StringBuilder();
     final StringBuilder harta = new StringBuilder();
-    for (int i = 0; i < inaltimi.size(); i++) {
-      final long b = inaltimi.get(i);
+    for (int i = 0; i < epochHeights.size(); i++) {
+      final long b = epochHeights.get(i);
       final Path p = epoci.get(b);
       final PqRegistryHash.Registry reg = PqRegistryHash.loadAuto(p);
       // AERE D-C (2026-08-06). THIS IS THE DANGEROUS VERB: what is printed here gets pasted into
@@ -222,7 +222,7 @@ public final class PqRegistryHashTool {
         return 1;
       }
       json.append("      {\"block\": ").append(b).append(", \"hash\": \"0x").append(hash).append("\"}");
-      if (i < inaltimi.size() - 1) {
+      if (i < epochHeights.size() - 1) {
         json.append(',');
       }
       json.append('\n');

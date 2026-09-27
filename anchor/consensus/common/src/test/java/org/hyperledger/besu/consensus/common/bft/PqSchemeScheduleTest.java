@@ -77,7 +77,7 @@ class PqSchemeScheduleTest {
     p.setProperty("count", String.valueOf(count));
     for (int i = 0; i < count; i++) {
       p.setProperty(i + ".addr", "0x" + String.format("%040x", 0xB0 + i));
-      // fiecare index primeste macar o cheie; acoperirea per schema e controlata mai jos
+      // every index gets at least one key; per-scheme coverage is controlled below
       if (i < falconi) {
         p.setProperty(i + ".key." + FALCON,
             Bytes.wrap(SealSchemes.FALCON_512.generate(random).publicRegistryForm()).toHexString());
@@ -98,7 +98,7 @@ class PqSchemeScheduleTest {
   void armabilityGateWalksTheWholeScheduleNotJustTheFirstStep() {
     // the registry: 3 validators with Falcon, only 1 with SLH-DSA
     final HybridSignerRegistry reg = registruCuAcoperire(3, 1);
-    // treapta PERICULOASA e ULTIMA: hibridul cere SLH-DSA cu acoperire 1 < K=3
+    // the DANGEROUS step is the LAST: the hybrid requires SLH-DSA with coverage 1 < K=3
     final PqSchemeSchedule orar =
         PqSchemeSchedule.parse("100:falcon-512,999999:falcon-512+slh-dsa-128s");
     final var refusal = orar.firstUnsatisfied(reg, 3);
@@ -122,20 +122,20 @@ class PqSchemeScheduleTest {
 
   @Test
   void perSchemeIntervalsParseAndOnlyBiteOnTheirOwnGrid() {
-    // Falcon la fiecare al 32-lea bloc, SLH-DSA doar la fiecare al 128-lea, grilele numarate de la H0=64
+    // Falcon every 32nd block, SLH-DSA only every 128th, grids counted from H0=64
     final PqSchemeSchedule orar =
         PqSchemeSchedule.parse("1000:" + FALCON + "/32+" + SLHDSA_CANONIC + "/128");
     assertThat(orar.hasIntervals()).isTrue();
     // schemesAt ramane setul intreg: cheile si armabilitatea privesc toate schemele
     assertThat(orar.schemesAt(1000)).containsExactlyInAnyOrder(FALCON, SLHDSA_CANONIC);
-    // 64 + 32k dar nu 64 + 128k: doar Falcon
+    // 64 + 32k but not 64 + 128k: Falcon only
     assertThat(orar.schemesRequiredForAnchor(1056, 64)).containsExactly(FALCON); // 1056-64 = 992 = 31*32
-    assertThat(orar.schemesRequiredForAnchor(1120, 64)).containsExactly(FALCON); // 1056 = 33*32, nu multiplu de 128
+    assertThat(orar.schemesRequiredForAnchor(1120, 64)).containsExactly(FALCON); // 1056 = 33*32, not a multiple of 128
     // 64 + 128k: amandoua
     assertThat(orar.schemesRequiredForAnchor(1216, 64)).containsExactlyInAnyOrder(FALCON, SLHDSA_CANONIC); // 1152 = 9*128
     // sub prima treapta (parintele 999 e sub 1000): nimic
     assertThat(orar.schemesRequiredForAnchor(1000, 64)).isEmpty();
-    // pe granita: treapta se citeste la PARINTE (1000), ancora e 1001... care nu e pe grila 32 de la 64
+    // at the boundary: the step is read at the PARENT (1000), the anchor is 1001... which is not on the 32 grid from 64
     assertThat(orar.schemesRequiredForAnchor(1001, 64)).isEmpty();
   }
 

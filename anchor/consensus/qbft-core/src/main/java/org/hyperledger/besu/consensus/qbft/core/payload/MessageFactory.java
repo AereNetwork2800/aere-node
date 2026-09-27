@@ -142,10 +142,10 @@ public class MessageFactory {
   /**
    * Create a Prepare carrying an OPTIONAL post-quantum seal of its author.
    *
-   * <p>AERE PQ (2026-08-28), pasul 1: firul poate purta sigiliul, si nimic nu il emite inca -
-   * fiecare apel de azi trece prin varianta fara sigiliu de mai sus. Ca la commit, semnatura ECDSA
-   * a autorului acopera INTREG payload-ul, deci si sigiliul, ceea ce leaga indexul revendicat de
-   * identitatea celui care trimite mesajul.
+   * <p>AERE PQ (2026-08-28), step 1: the wire can carry the seal, and nothing emits it yet -
+   * every call today goes through the seal-less variant above. As with commit, the author's ECDSA
+   * signature covers the WHOLE payload, and so the seal too, which binds the claimed index to
+   * the identity of whoever sends the message.
    *
    * @param roundIdentifier the round identifier
    * @param digest the digest

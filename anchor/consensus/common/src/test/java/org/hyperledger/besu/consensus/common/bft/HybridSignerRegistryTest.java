@@ -134,7 +134,7 @@ class HybridSignerRegistryTest {
   @Test
   void unrecognisedEntryRefuses() {
     final Properties p = sanatos();
-    p.setProperty("1.cheie", "0x1234"); // aproape corect, dar nu e nici addr nici key.<schema>
+    p.setProperty("1.cheie", "0x1234"); // almost right, but it is neither addr nor key.<scheme>
     assertThatThrownBy(() -> HybridSignerRegistry.fromProperties(p, "test"))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("unrecognised");
@@ -149,7 +149,7 @@ class HybridSignerRegistryTest {
     final HybridSignerRegistry b = HybridSignerRegistry.fromProperties(p, "b");
     assertThat(a.canonicalHash()).isEqualTo(b.canonicalHash()); // determinist
 
-    // schimb O cheie: hash-ul se misca
+    // change ONE key: the hash moves
     final Properties altKey = sanatos();
     altKey.setProperty(
         "2.key." + SLHDSA,
@@ -157,7 +157,7 @@ class HybridSignerRegistryTest {
     assertThat(HybridSignerRegistry.fromProperties(altKey, "c").canonicalHash())
         .isNotEqualTo(a.canonicalHash());
 
-    // scot o schema de la un validator: hash-ul se misca
+    // remove one scheme from a validator: the hash moves
     final Properties altScheme = sanatos();
     altScheme.remove("2.key." + SLHDSA);
     assertThat(HybridSignerRegistry.fromProperties(altScheme, "d").canonicalHash())
@@ -200,7 +200,7 @@ class HybridSignerRegistryTest {
     p.setProperty("1.key." + FALCON, Bytes.wrap(f1.publicRegistryForm()).toHexString());
     final HybridSignerRegistry reg = HybridSignerRegistry.fromProperties(p, "test");
 
-    // certificatul hibrid: validatorul 0 cu amandoua schemele, 1 doar Falcon
+    // the hybrid certificate: validator 0 with both schemes, 1 with Falcon only
     final java.util.List<SchemeSeal> cert =
         java.util.List.of(
             new SchemeSeal((byte) 0x01, 0, Bytes.wrap(

@@ -142,10 +142,10 @@ public class QbftMessageTransmitter {
   /**
    * Multicast a prepare carrying an OPTIONAL post-quantum seal of this node.
    *
-   * <p>Sigiliul vine GATA CALCULAT de la apelant, si asta nu e comoditate: semnaturile Falcon sunt
+   * <p>The seal arrives ALREADY COMPUTED from the caller, and that is not a convenience: Falcon signatures are
    * randomized, so signing the same message twice yields two different byte strings. If the local
    * copy and the one on the wire each signed their own, the same validator would produce two
-   * valide si DIFERITE pentru aceeasi runda. Se calculeaza o data, sus, si se trece prin amandoua.
+   * valid and DIFFERENT for the same round. It is computed once, above, and passed through both.
    *
    * @param roundIdentifier the round identifier
    * @param digest the digest

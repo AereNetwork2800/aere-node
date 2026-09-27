@@ -106,6 +106,19 @@ public class QbftExtraDataCodec extends BftExtraDataCodec {
 
     rlpInput.enterList(); // This accounts for the "root node" which contains BFT data items.
     final Bytes vanityData = rlpInput.readBytes();
+    // AERE-D415 (2026-09-25): the vanity field is exactly 32 bytes at EVERY height, not only where
+    // the anchor rule looks (PqAnchorDigestRule checks it at anchor heights alone). The second
+    // client's decoder has required 32 from the start, so every header of chains 2800 and 28001,
+    // both geneses included, satisfies it; the differential fuzzer of the stage-5 header rule found
+    // the two clients judging a 0-, 31-, 33- or 64-byte vanity between anchors differently (this
+    // codec admitted it, the second client refused it). One rule, in the codec, for both clients.
+    if (vanityData.size() != EXTRA_VANITY_LENGTH) {
+      throw new RLPException(
+          "AERE-D415: QBFT vanity must be exactly "
+              + EXTRA_VANITY_LENGTH
+              + " bytes, the header carries "
+              + vanityData.size());
+    }
     final List<Address> validators = rlpInput.readList(Address::readFrom);
 
     final Optional<Vote> vote;
