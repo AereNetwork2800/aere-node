@@ -520,16 +520,17 @@ public final class PqAnchor {
    * sortedness, so no new unsorted header can ever be written, at any height. The window is closed by
    * construction: it is bounded above by a measured constant, so it cannot grow.
    *
+   * @param chainId the chain of the header; the unordered exception exists on chain 2800 only (D-428)
    * @param certificate the carried certificate
    * @param blockNumber the number of the header carrying it
    * @return true iff the ordering is acceptable for a header at that height
    */
   public static boolean hasAcceptableIndices(
-      final Collection<FalconSeal> certificate, final long blockNumber) {
+      final long chainId, final Collection<FalconSeal> certificate, final long blockNumber) {
     if (hasStrictlyIncreasingIndices(certificate)) {
       return true;
     }
-    return PqAnchorLapse.isDisarmed(blockNumber) && hasDistinctNonNegativeIndices(certificate);
+    return PqAnchorLapse.isDisarmed(chainId, blockNumber) && hasDistinctNonNegativeIndices(certificate);
   }
 
   /**

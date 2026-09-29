@@ -93,20 +93,20 @@ public class PqAnchorLapseTest {
 
   @Test
   public void isDisarmedIsTrueOnlyWhereNothingWasInForce() {
-    assertThat(PqAnchorLapse.isDisarmed(DISARMED_FIRST)).isTrue();
-    assertThat(PqAnchorLapse.isDisarmed(DISARMED_LAST)).isTrue();
+    assertThat(PqAnchorLapse.isDisarmed(PqAnchorLapse.CHAIN_ID, DISARMED_FIRST)).isTrue();
+    assertThat(PqAnchorLapse.isDisarmed(PqAnchorLapse.CHAIN_ID, DISARMED_LAST)).isTrue();
 
     // The neighbouring anchor heights, both measured to carry a digest, stay under the strict rules.
-    assertThat(PqAnchorLapse.isDisarmed(LAST_ENFORCED_BEFORE)).isFalse();
-    assertThat(PqAnchorLapse.isDisarmed(DISARMED_FIRST - 1L)).isFalse();
-    assertThat(PqAnchorLapse.isDisarmed(DISARMED_LAST + 1L)).isFalse();
+    assertThat(PqAnchorLapse.isDisarmed(PqAnchorLapse.CHAIN_ID, LAST_ENFORCED_BEFORE)).isFalse();
+    assertThat(PqAnchorLapse.isDisarmed(PqAnchorLapse.CHAIN_ID, DISARMED_FIRST - 1L)).isFalse();
+    assertThat(PqAnchorLapse.isDisarmed(PqAnchorLapse.CHAIN_ID, DISARMED_LAST + 1L)).isFalse();
 
     // And FALSE across the whole second range: there the digest and the ordering did hold, and a
     // relaxation that leaked into it would throw away the binding on 19,425 anchor heights.
-    assertThat(PqAnchorLapse.isDisarmed(LOWERED_FIRST)).isFalse();
-    assertThat(PqAnchorLapse.isDisarmed(13_500_016L)).isFalse();
-    assertThat(PqAnchorLapse.isDisarmed(LOWERED_LAST)).isFalse();
-    assertThat(PqAnchorLapse.isDisarmed(FIRST_FULLY_ENFORCED_AFTER)).isFalse();
+    assertThat(PqAnchorLapse.isDisarmed(PqAnchorLapse.CHAIN_ID, LOWERED_FIRST)).isFalse();
+    assertThat(PqAnchorLapse.isDisarmed(PqAnchorLapse.CHAIN_ID, 13_500_016L)).isFalse();
+    assertThat(PqAnchorLapse.isDisarmed(PqAnchorLapse.CHAIN_ID, LOWERED_LAST)).isFalse();
+    assertThat(PqAnchorLapse.isDisarmed(PqAnchorLapse.CHAIN_ID, FIRST_FULLY_ENFORCED_AFTER)).isFalse();
   }
 
   @Test
@@ -115,7 +115,7 @@ public class PqAnchorLapseTest {
     for (long height = DISARMED_FIRST;
         height <= DISARMED_LAST;
         height += PqAnchorLapse.ANCHOR_SPACING) {
-      assertThat(PqAnchorLapse.isDisarmed(height))
+      assertThat(PqAnchorLapse.isDisarmed(PqAnchorLapse.CHAIN_ID, height))
           .describedAs("anchor height %d of the disarmed range", height)
           .isTrue();
       covered++;
@@ -123,11 +123,11 @@ public class PqAnchorLapseTest {
     assertThat(covered).isEqualTo(36L);
 
     // The rest of the chain is untouched.
-    assertThat(PqAnchorLapse.isDisarmed(0L)).isFalse();
-    assertThat(PqAnchorLapse.isDisarmed(13_014_000L)).isFalse();
-    assertThat(PqAnchorLapse.isDisarmed(13_000_000L)).isFalse();
-    assertThat(PqAnchorLapse.isDisarmed(14_077_000L)).isFalse();
-    assertThat(PqAnchorLapse.isDisarmed(Long.MAX_VALUE)).isFalse();
+    assertThat(PqAnchorLapse.isDisarmed(PqAnchorLapse.CHAIN_ID, 0L)).isFalse();
+    assertThat(PqAnchorLapse.isDisarmed(PqAnchorLapse.CHAIN_ID, 13_014_000L)).isFalse();
+    assertThat(PqAnchorLapse.isDisarmed(PqAnchorLapse.CHAIN_ID, 13_000_000L)).isFalse();
+    assertThat(PqAnchorLapse.isDisarmed(PqAnchorLapse.CHAIN_ID, 14_077_000L)).isFalse();
+    assertThat(PqAnchorLapse.isDisarmed(PqAnchorLapse.CHAIN_ID, Long.MAX_VALUE)).isFalse();
   }
 
   // -----------------------------------------------------------------------------------------------
@@ -136,23 +136,23 @@ public class PqAnchorLapseTest {
 
   @Test
   public void historicMinSealsAnswersOnlyInsideTheLoweredRange() {
-    assertThat(PqAnchorLapse.historicMinSeals(LOWERED_FIRST)).hasValue(1);
-    assertThat(PqAnchorLapse.historicMinSeals(13_500_016L)).hasValue(1);
-    assertThat(PqAnchorLapse.historicMinSeals(LOWERED_LAST)).hasValue(1);
+    assertThat(PqAnchorLapse.historicMinSeals(PqAnchorLapse.CHAIN_ID, LOWERED_FIRST)).hasValue(1);
+    assertThat(PqAnchorLapse.historicMinSeals(PqAnchorLapse.CHAIN_ID, 13_500_016L)).hasValue(1);
+    assertThat(PqAnchorLapse.historicMinSeals(PqAnchorLapse.CHAIN_ID, LOWERED_LAST)).hasValue(1);
 
     // One anchor step past the end and the configured schedule applies again, unchanged. This is
     // the assertion that stops the lowered threshold from becoming permanent.
-    assertThat(PqAnchorLapse.historicMinSeals(FIRST_FULLY_ENFORCED_AFTER)).isEmpty();
-    assertThat(PqAnchorLapse.historicMinSeals(LOWERED_LAST + 1L)).isEmpty();
-    assertThat(PqAnchorLapse.historicMinSeals(LOWERED_FIRST - 1L)).isEmpty();
-    assertThat(PqAnchorLapse.historicMinSeals(LAST_ENFORCED_BEFORE)).isEmpty();
-    assertThat(PqAnchorLapse.historicMinSeals(14_077_000L)).isEmpty();
-    assertThat(PqAnchorLapse.historicMinSeals(Long.MAX_VALUE)).isEmpty();
+    assertThat(PqAnchorLapse.historicMinSeals(PqAnchorLapse.CHAIN_ID, FIRST_FULLY_ENFORCED_AFTER)).isEmpty();
+    assertThat(PqAnchorLapse.historicMinSeals(PqAnchorLapse.CHAIN_ID, LOWERED_LAST + 1L)).isEmpty();
+    assertThat(PqAnchorLapse.historicMinSeals(PqAnchorLapse.CHAIN_ID, LOWERED_FIRST - 1L)).isEmpty();
+    assertThat(PqAnchorLapse.historicMinSeals(PqAnchorLapse.CHAIN_ID, LAST_ENFORCED_BEFORE)).isEmpty();
+    assertThat(PqAnchorLapse.historicMinSeals(PqAnchorLapse.CHAIN_ID, 14_077_000L)).isEmpty();
+    assertThat(PqAnchorLapse.historicMinSeals(PqAnchorLapse.CHAIN_ID, Long.MAX_VALUE)).isEmpty();
 
     // And it does NOT answer inside the disarmed range: there the rules are skipped whole, so a
     // threshold would be a second, contradictory way of saying the same thing.
-    assertThat(PqAnchorLapse.historicMinSeals(DISARMED_FIRST)).isEmpty();
-    assertThat(PqAnchorLapse.historicMinSeals(DISARMED_LAST)).isEmpty();
+    assertThat(PqAnchorLapse.historicMinSeals(PqAnchorLapse.CHAIN_ID, DISARMED_FIRST)).isEmpty();
+    assertThat(PqAnchorLapse.historicMinSeals(PqAnchorLapse.CHAIN_ID, DISARMED_LAST)).isEmpty();
   }
 
   @Test
@@ -161,19 +161,19 @@ public class PqAnchorLapseTest {
     // schedule asks, the counts seen are 1 and 2, and NOT ONE carries zero. A floor of zero would
     // therefore accept an empty certificate at a height where a certificate was in fact required,
     // which is weaker than the history needs.
-    assertThat(PqAnchorLapse.historicMinSeals(LOWERED_FIRST)).hasValue(1);
+    assertThat(PqAnchorLapse.historicMinSeals(PqAnchorLapse.CHAIN_ID, LOWERED_FIRST)).hasValue(1);
     assertThat(PqAnchorLapse.windows().get(1).effectiveMinSeals()).isPositive();
   }
 
   @Test
   public void windowCoveringNamesTheRangeOrNothing() {
-    assertThat(PqAnchorLapse.windowCovering(DISARMED_FIRST)).isPresent();
-    assertThat(PqAnchorLapse.windowCovering(DISARMED_FIRST).get().lastBlock())
+    assertThat(PqAnchorLapse.windowCovering(PqAnchorLapse.CHAIN_ID, DISARMED_FIRST)).isPresent();
+    assertThat(PqAnchorLapse.windowCovering(PqAnchorLapse.CHAIN_ID, DISARMED_FIRST).get().lastBlock())
         .isEqualTo(DISARMED_LAST);
-    assertThat(PqAnchorLapse.windowCovering(LOWERED_FIRST)).isPresent();
-    assertThat(PqAnchorLapse.windowCovering(LOWERED_FIRST).get().relaxation())
+    assertThat(PqAnchorLapse.windowCovering(PqAnchorLapse.CHAIN_ID, LOWERED_FIRST)).isPresent();
+    assertThat(PqAnchorLapse.windowCovering(PqAnchorLapse.CHAIN_ID, LOWERED_FIRST).get().relaxation())
         .isEqualTo(PqAnchorLapse.Relaxation.THRESHOLD_ONLY);
-    assertThat(PqAnchorLapse.windowCovering(FIRST_FULLY_ENFORCED_AFTER)).isEmpty();
+    assertThat(PqAnchorLapse.windowCovering(PqAnchorLapse.CHAIN_ID, FIRST_FULLY_ENFORCED_AFTER)).isEmpty();
     assertThat(PqAnchorLapse.earliestAffectedBlock()).contains(DISARMED_FIRST);
   }
 

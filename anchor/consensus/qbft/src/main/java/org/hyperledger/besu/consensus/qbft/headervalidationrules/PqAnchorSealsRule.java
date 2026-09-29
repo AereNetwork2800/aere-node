@@ -143,7 +143,7 @@ public class PqAnchorSealsRule implements AttachedBlockHeaderValidationRule {
     // by one and refused by the other would be a chain break. Inside a named window the threshold
     // was not in force when the header was written and the indices were written in arrival order,
     // so neither can be required of it now.
-    if (PqAnchorLapse.isDisarmed(number)) {
+    if (PqAnchorLapse.isDisarmed(config.chainId(), number)) {
       return acceptAsWrittenInsideLapse(header, number);
     }
 
@@ -205,13 +205,13 @@ public class PqAnchorSealsRule implements AttachedBlockHeaderValidationRule {
       // reproduce; asking for the ceiling rather than for nothing keeps the strongest claim the
       // range supports, and the ceiling is a measured floor, never zero. See PqAnchorLapse.
       int required = config.minSealsAt(number);
-      final OptionalInt inForce = PqAnchorLapse.historicMinSeals(number);
+      final OptionalInt inForce = PqAnchorLapse.historicMinSeals(config.chainId(), number);
       if (inForce.isPresent() && inForce.getAsInt() < required) {
         LOG.debug(
             "AERE PQ ANCHOR (R2): block {} sits in the historical range {}, so the threshold "
                 + "applied is the {} that was in force then, not the {} the schedule asks for.",
             number,
-            PqAnchorLapse.windowCovering(number).orElse(null),
+            PqAnchorLapse.windowCovering(config.chainId(), number).orElse(null),
             inForce.getAsInt(),
             required);
         required = inForce.getAsInt();
@@ -230,7 +230,7 @@ public class PqAnchorSealsRule implements AttachedBlockHeaderValidationRule {
       // Height aware since 2026-08-11, same measured historical window as rule R1. See
       // PqAnchor.hasAcceptableIndices for why the exception sits at VALIDATION and nowhere else, and
       // for what it deliberately does NOT relax.
-      if (!PqAnchor.hasAcceptableIndices(certificate, number)) {
+      if (!PqAnchor.hasAcceptableIndices(config.chainId(), certificate, number)) {
         LOG.warn(
             "AERE PQ ANCHOR (R2): block {} REJECTED - the certificate's validator indices are not "
                 + "strictly increasing.",
@@ -536,7 +536,7 @@ public class PqAnchorSealsRule implements AttachedBlockHeaderValidationRule {
                 + "which the anchor rules were not in force, but its certificate repeats a "
                 + "validator index or carries a negative one, which no header of that range does.",
             number,
-            PqAnchorLapse.windowCovering(number).orElse(null));
+            PqAnchorLapse.windowCovering(config.chainId(), number).orElse(null));
         return false;
       }
       LOG.debug(
@@ -544,7 +544,7 @@ public class PqAnchorSealsRule implements AttachedBlockHeaderValidationRule {
               + "historical range {} in which neither the threshold nor the ordering was in force.",
           number,
           certificate.size(),
-          PqAnchorLapse.windowCovering(number).orElse(null));
+          PqAnchorLapse.windowCovering(config.chainId(), number).orElse(null));
       return true;
     } catch (final Exception e) {
       LOG.warn(

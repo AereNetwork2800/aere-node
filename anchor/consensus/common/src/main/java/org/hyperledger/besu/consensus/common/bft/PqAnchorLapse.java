@@ -320,12 +320,20 @@ public final class PqAnchorLapse {
    * by one rule and refused by the other is a chain break.
    *
    * <p>It is deliberately FALSE inside a threshold-only range. There the digest binding and the
-   * ordering did hold and are still required; only {@link #historicMinSeals(long)} moves.
+   * ordering did hold and are still required; only {@link #historicMinSeals(long, long)} moves.
    *
+   * <p>AERE D-428 (2026-09-28): the ranges are facts about chain {@value #CHAIN_ID} and about no other chain. Before this the
+   * predicates did not take the chain, so a node of ANY other network built from this source turned the anchor rules off over
+   * the same heights, while the second client (PqAnchorLapse.cs) never did: two clients judging one header differently.
+   *
+   * @param chainId the chain of the header being judged
    * @param blockNumber the height being judged
    * @return true iff the height falls inside a range where nothing was in force
    */
-  public static boolean isDisarmed(final long blockNumber) {
+  public static boolean isDisarmed(final long chainId, final long blockNumber) {
+    if (chainId != CHAIN_ID) {
+      return false;
+    }
     for (final Window window : WINDOWS) {
       if (window.covers(blockNumber) && window.relaxation() == Relaxation.EVERYTHING) {
         return true;
@@ -342,10 +350,14 @@ public final class PqAnchorLapse {
    * from a fixed range instead of from a runtime option. A node validating history therefore asks
    * the certificate for what was asked of the proposer that wrote it, and nothing more.
    *
+   * @param chainId the chain of the header being judged; any chain but {@value #CHAIN_ID} gets empty (D-428)
    * @param blockNumber the height being judged
    * @return the threshold in force, or empty when the configured schedule applies unchanged
    */
-  public static OptionalInt historicMinSeals(final long blockNumber) {
+  public static OptionalInt historicMinSeals(final long chainId, final long blockNumber) {
+    if (chainId != CHAIN_ID) {
+      return OptionalInt.empty();
+    }
     for (final Window window : WINDOWS) {
       if (window.covers(blockNumber) && window.relaxation() == Relaxation.THRESHOLD_ONLY) {
         return OptionalInt.of(window.effectiveMinSeals());
@@ -357,10 +369,14 @@ public final class PqAnchorLapse {
   /**
    * The range covering a height, when there is one.
    *
+   * @param chainId the chain of the header being judged; any chain but {@value #CHAIN_ID} gets empty (D-428)
    * @param blockNumber the height being judged
    * @return the range, or empty
    */
-  public static Optional<Window> windowCovering(final long blockNumber) {
+  public static Optional<Window> windowCovering(final long chainId, final long blockNumber) {
+    if (chainId != CHAIN_ID) {
+      return Optional.empty();
+    }
     return WINDOWS.stream().filter(w -> w.covers(blockNumber)).findFirst();
   }
 

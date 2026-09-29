@@ -105,6 +105,26 @@ public class QbftRound {
   // on-chain pre-image, so this is the same hash the parent header will carry once imported.
   private Hash pqOnchainHash;
 
+  // AERE D-337 (2026-09-28): the post-quantum seals of THIS node's Commit in this round, signed ONCE.
+  //
+  // Two paths emit this node's Commit: accepting the proposal (the local copy, and the wire copy in
+  // the rare case the node is already prepared) and becoming prepared later (the wire copy, the
+  // usual case). Each used to sign on its own, so at the parent of an anchor every Besu validator
+  // made two SLH-DSA signatures back to back on the consensus thread, the first before its Prepare
+  // and the second between "prepared" and its Commit. Measured on 2800 (2026-09-28, import times in
+  // ms on rpc2, scripts/masuratori/ritm-pe-propunator.mjs): the anchor-parent slot 1,036 ms against
+  // 599 for the other slots. The message is fixed by (block, commit hash), both fixed for the round
+  // once the proposal is accepted, so the second signing could only produce another valid seal over
+  // the same bytes. It now reuses the first, and the local and wire Commits carry the same seals
+  // (Falcon is randomised: before this, they carried two different valid Falcon seals).
+  //
+  // What is NOT reused: an attempt that produced no Falcon seal, or no extras where extras apply.
+  // Those are retried exactly as before, so a node whose first attempt failed keeps its second chance.
+  private Hash pqSealedCommitHash;
+  private Optional<FalconSeal> pqSealedFalcon = Optional.empty();
+  private java.util.List<org.hyperledger.besu.consensus.common.bft.SchemeSeal> pqSealedExtras =
+      java.util.List.of();
+
   /**
    * Instantiates a new Qbft round.
    *
@@ -429,10 +449,12 @@ public class QbftRound {
         LOG.warn("Failed to construct commit seal; {}", e.getMessage());
         return true;
       }
-      final Optional<FalconSeal> falconSeal = falconSealFor(block, commitHash);
-      // AERE HYBRID: the other schemes' extras, over the SAME message; empty on any node today.
+      // AERE HYBRID: the Falcon seal and the other schemes' extras, over the SAME message, signed
+      // once per round (D-337, pqSealCommitOnce).
+      pqSealCommitOnce(block, commitHash);
+      final Optional<FalconSeal> falconSeal = pqSealedFalcon;
       final java.util.List<org.hyperledger.besu.consensus.common.bft.SchemeSeal> extraSeals =
-          falconSeal.isPresent() ? extraSealsFor(block, commitHash) : java.util.List.of();
+          pqSealedExtras;
 
       // There are times handling a proposed block is enough to enter prepared.
       if (wasPrepared != roundState.isPrepared()) {
@@ -487,10 +509,12 @@ public class QbftRound {
       try {
         final Hash commitHash = commitHashFor(block);
         final SECPSignature commitSeal = nodeKey.sign(Bytes32.wrap(commitHash.getBytes()));
-        final Optional<FalconSeal> falconSeal = falconSealFor(block, commitHash);
-        // AERE HIBRID: aceleasi extrase si pe drumul tarziu, ca cele doua locuri sa nu divearga.
+        // AERE HIBRID: aceleasi sigilii si pe drumul tarziu, ca cele doua locuri sa nu divearga; D-337:
+        // chiar ACELEASI, semnate o data la acceptarea propunerii, nu o a doua semnare SLH-DSA aici.
+        pqSealCommitOnce(block, commitHash);
+        final Optional<FalconSeal> falconSeal = pqSealedFalcon;
         final java.util.List<org.hyperledger.besu.consensus.common.bft.SchemeSeal> extraSeals =
-            falconSeal.isPresent() ? extraSealsFor(block, commitHash) : java.util.List.of();
+            pqSealedExtras;
         if (!extraSeals.isEmpty()) {
           transmitter.multicastCommit(
               getRoundIdentifier(), block.getHash(), commitSeal, falconSeal, extraSeals);
@@ -687,18 +711,47 @@ public class QbftRound {
    * hybrid-configured, and below the emission gate: {@link HybridSealProducer} never throws and
    * never emits half a certificate.
    */
-  private java.util.List<org.hyperledger.besu.consensus.common.bft.SchemeSeal> extraSealsFor(
+  java.util.List<org.hyperledger.besu.consensus.common.bft.SchemeSeal> extraSealsFor(
       final QbftBlock block, final Hash commitHash) {
     // ANCHOR PARENTS ONLY (2026-09-03, D-329): an SLH-DSA-128s signature costs seconds here; it is
     // only ever used in the next anchor's certificate, which is built over the anchor's parent. So
     // the extras are signed only when the block being committed is the parent of an anchor height.
     // The same predicate gates the enforcement (PqCommitEnforcement.anchorParentByConfig).
     final long number = block.getHeader().getNumber();
-    if (!org.hyperledger.besu.consensus.common.bft.blockcreation.PqAnchorProducer.config()
-        .anchorAppliesAt(number + 1L)) {
+    if (!pqExtrasApplyAt(number)) {
       return java.util.List.of();
     }
     return hybridExtrasOrEmpty(number, pqSealMessageFor(block, commitHash));
+  }
+
+  /** The anchor-parent predicate of {@link #extraSealsFor}, in one place for it and the D-337 reuse. */
+  static boolean pqExtrasApplyAt(final long number) {
+    return org.hyperledger.besu.consensus.common.bft.blockcreation.PqAnchorProducer.config()
+        .anchorAppliesAt(number + 1L);
+  }
+
+  /**
+   * D-337 (2026-09-28): signs this node's Commit seals for this round at most once. A result is
+   * reused only when it is complete - a Falcon seal, and the extras wherever extras apply - so an
+   * attempt that failed is retried on the next path exactly as before this change.
+   *
+   * <p>Package-private, with {@link #falconSealFor} and {@link #extraSealsFor}, for the probe that
+   * counts the signings on the two paths (PqCommitSealsSignedOnceTest).
+   *
+   * @param block the proposed block of this round
+   * @param commitHash its commit hash in this round
+   */
+  void pqSealCommitOnce(final QbftBlock block, final Hash commitHash) {
+    if (commitHash.equals(pqSealedCommitHash)
+        && pqSealedFalcon.isPresent()
+        && (!pqSealedExtras.isEmpty() || !pqExtrasApplyAt(block.getHeader().getNumber()))) {
+      return;
+    }
+    final Optional<FalconSeal> falcon = falconSealFor(block, commitHash);
+    pqSealedExtras =
+        falcon.isPresent() ? extraSealsFor(block, commitHash) : java.util.List.of();
+    pqSealedFalcon = falcon;
+    pqSealedCommitHash = commitHash;
   }
 
   /**
@@ -739,7 +792,7 @@ public class QbftRound {
         block.getHeader().getNumber(), () -> pqOnchainHashOf(block).getBytes(), commitHash);
   }
 
-  private Optional<FalconSeal> falconSealFor(final QbftBlock block, final Hash commitHash) {
+  Optional<FalconSeal> falconSealFor(final QbftBlock block, final Hash commitHash) {
     // FalconSealSupport.sign never throws (any fault is swallowed and logged), and returns empty
     // when this node holds no Falcon signing key, so the ECDSA commit path is never affected.
     //

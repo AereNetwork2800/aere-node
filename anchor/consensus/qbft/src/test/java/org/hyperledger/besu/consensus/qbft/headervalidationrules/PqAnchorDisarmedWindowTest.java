@@ -139,12 +139,12 @@ public class PqAnchorDisarmedWindowTest {
           .describedAs("the schedule asks for three seals at height %d", height)
           .isEqualTo(3);
     }
-    assertThat(PqAnchorLapse.isDisarmed(OFF_FIRST)).isTrue();
-    assertThat(PqAnchorLapse.isDisarmed(OFF_LAST)).isTrue();
-    assertThat(PqAnchorLapse.isDisarmed(BEFORE)).isFalse();
-    assertThat(PqAnchorLapse.isDisarmed(LOW_FIRST)).isFalse();
-    assertThat(PqAnchorLapse.historicMinSeals(LOW_FIRST)).hasValue(1);
-    assertThat(PqAnchorLapse.historicMinSeals(AFTER)).isEmpty();
+    assertThat(PqAnchorLapse.isDisarmed(PqAnchorLapse.CHAIN_ID, OFF_FIRST)).isTrue();
+    assertThat(PqAnchorLapse.isDisarmed(PqAnchorLapse.CHAIN_ID, OFF_LAST)).isTrue();
+    assertThat(PqAnchorLapse.isDisarmed(PqAnchorLapse.CHAIN_ID, BEFORE)).isFalse();
+    assertThat(PqAnchorLapse.isDisarmed(PqAnchorLapse.CHAIN_ID, LOW_FIRST)).isFalse();
+    assertThat(PqAnchorLapse.historicMinSeals(PqAnchorLapse.CHAIN_ID, LOW_FIRST)).hasValue(1);
+    assertThat(PqAnchorLapse.historicMinSeals(PqAnchorLapse.CHAIN_ID, AFTER)).isEmpty();
   }
 
   // -----------------------------------------------------------------------------------------------
@@ -383,9 +383,9 @@ public class PqAnchorDisarmedWindowTest {
     // exception having leaked one block down.
     assertThat(live.anchorAppliesAt(OFF_FIRST - 1L)).isFalse();
     assertThat(live.anchorAppliesAt(OFF_LAST + 1L)).isFalse();
-    assertThat(PqAnchorLapse.isDisarmed(OFF_FIRST - 1L)).isFalse();
-    assertThat(PqAnchorLapse.isDisarmed(OFF_LAST + 1L)).isFalse();
-    assertThat(PqAnchorLapse.historicMinSeals(LOW_LAST + 1L)).isEmpty();
+    assertThat(PqAnchorLapse.isDisarmed(PqAnchorLapse.CHAIN_ID, OFF_FIRST - 1L)).isFalse();
+    assertThat(PqAnchorLapse.isDisarmed(PqAnchorLapse.CHAIN_ID, OFF_LAST + 1L)).isFalse();
+    assertThat(PqAnchorLapse.historicMinSeals(PqAnchorLapse.CHAIN_ID, LOW_LAST + 1L)).isEmpty();
   }
 
   // -----------------------------------------------------------------------------------------------
@@ -429,6 +429,67 @@ public class PqAnchorDisarmedWindowTest {
   }
 
   // -----------------------------------------------------------------------------------------------
+  // D-428 (2026-09-28): the ranges are facts about chain 2800. The same heights on ANY other chain are
+  // judged by the plain rules, as the second client does. Each case carries its positive control, so a
+  // refusal here cannot come from a signature made for the wrong chain.
+  // -----------------------------------------------------------------------------------------------
+
+  private static final long OTHER_CHAIN = 28001L;
+
+  private final PqAnchorConfig otherChain =
+      new PqAnchorConfig(
+          OTHER_CHAIN,
+          H_LIVE,
+          Map.of(H_LIVE, 0, 13_034_000L, 3),
+          OptionalInt.empty(),
+          false,
+          OptionalInt.empty(),
+          OptionalInt.of(INTERVAL));
+
+  private final PqAnchorDigestRule r1Other = new PqAnchorDigestRule(otherChain);
+  private final PqAnchorSealsRule r2Other = new PqAnchorSealsRule(otherChain, registry);
+
+  @Test
+  public void onAnotherChainTheFirstRangeIsJudgedByThePlainRules() {
+    for (final long height : List.of(OFF_FIRST, OFF_MIDDLE, OFF_LAST)) {
+      final BlockHeader parent = parentHeader(height - 1L);
+      final ProtocolContext context = contextWith(VALIDATORS);
+      final BlockHeader unenforced = unenforcedHeader(height, parent, ARRIVAL_ORDER);
+      assertThat(r1.validate(unenforced, parent))
+          .describedAs("positive control: on chain 2800 height %d is inside the first range", height)
+          .isTrue();
+      assertThat(r1Other.validate(unenforced, parent))
+          .describedAs("on chain %d there was no lapse: no digest must be refused at %d", OTHER_CHAIN, height)
+          .isFalse();
+      assertThat(r2Other.validate(unenforced, parent, context))
+          .describedAs("on chain %d the arrival order and the missing digest are refused at %d", OTHER_CHAIN, height)
+          .isFalse();
+      final BlockHeader honest = honestBlockOn(OTHER_CHAIN, height, parent, List.of(0, 1, 2));
+      assertThat(r1Other.validate(honest, parent))
+          .describedAs("positive control: an honest header OF chain %d is accepted at %d", OTHER_CHAIN, height)
+          .isTrue();
+      assertThat(r2Other.validate(honest, parent, context)).isTrue();
+    }
+  }
+
+  @Test
+  public void onAnotherChainTheSecondRangeKeepsTheScheduledThreshold() {
+    for (final long height : List.of(LOW_FIRST, LOW_MIDDLE, LOW_LAST)) {
+      final BlockHeader parent = parentHeader(height - 1L);
+      final ProtocolContext context = contextWith(VALIDATORS);
+      assertThat(r2.validate(honestBlock(height, parent, List.of(5)), parent, context))
+          .describedAs("positive control: on chain 2800 one seal passes at %d, the threshold in force then", height)
+          .isTrue();
+      assertThat(r2Other.validate(honestBlockOn(OTHER_CHAIN, height, parent, List.of(5)), parent, context))
+          .describedAs("on chain %d the threshold at %d is the scheduled three, not the 2800 lapse", OTHER_CHAIN, height)
+          .isFalse();
+      assertThat(r2Other.validate(honestBlockOn(OTHER_CHAIN, height, parent, List.of(0, 1, 5)), parent, context))
+          .describedAs("positive control: three seals OF chain %d pass at %d", OTHER_CHAIN, height)
+          .isTrue();
+    }
+  }
+
+  // -----------------------------------------------------------------------------------------------
   // Helpers.
   // -----------------------------------------------------------------------------------------------
 
@@ -457,6 +518,19 @@ public class PqAnchorDisarmedWindowTest {
     final List<FalconSeal> sorted = PqAnchor.sortedByIndex(sealsFor(parent, indices));
     final Bytes32 digest =
         PqAnchor.anchorDigest(CHAIN_ID, parent.getNumber(), parent.getHash().getBytes(), sorted);
+    return header(number, parent.getHash(), extraData(digest, sorted));
+  }
+
+  /** An honest header for ANY chain: the digest and the seals are computed for that chain (D-428). */
+  private BlockHeader honestBlockOn(
+      final long chain, final long number, final BlockHeader parent, final List<Integer> indices) {
+    final Bytes32 message = PqAnchor.commitMessage(chain, parent.getNumber(), parent.getHash().getBytes());
+    final List<FalconSeal> seals = new ArrayList<>();
+    for (final int index : indices) {
+      seals.add(new FalconSeal(index, LocalRegistry.sign(index, message)));
+    }
+    final List<FalconSeal> sorted = PqAnchor.sortedByIndex(seals);
+    final Bytes32 digest = PqAnchor.anchorDigest(chain, parent.getNumber(), parent.getHash().getBytes(), sorted);
     return header(number, parent.getHash(), extraData(digest, sorted));
   }
 

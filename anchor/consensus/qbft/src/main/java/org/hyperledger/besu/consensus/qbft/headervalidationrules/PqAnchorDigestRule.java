@@ -136,7 +136,7 @@ public class PqAnchorDigestRule implements DetachedBlockHeaderValidationRule {
     // at a height the whole network holds. See PqAnchorLapse for what happened, how the bounds were
     // measured, and why an exception written anywhere other than validation moves the error instead
     // of ending it.
-    if (PqAnchorLapse.isDisarmed(number)) {
+    if (PqAnchorLapse.isDisarmed(config.chainId(), number)) {
       return acceptAsWrittenInsideLapse(header, number);
     }
 
@@ -174,7 +174,7 @@ public class PqAnchorDigestRule implements DetachedBlockHeaderValidationRule {
       // unsorted during a production interruption and a node syncing from genesis would otherwise
       // stop at the first of them and never pass it. Distinctness is not relaxed at any height, so a
       // repeated index stays unrepresentable everywhere. See PqAnchor.hasAcceptableIndices.
-      if (!PqAnchor.hasAcceptableIndices(certificate, number)) {
+      if (!PqAnchor.hasAcceptableIndices(config.chainId(), certificate, number)) {
         // Checked HERE, not only in the seals rule, so reordering and duplicate indices are caught
         // in LIGHT validation too, and so that "the order given" and "sorted" are the same list for
         // every header this rule accepts.
@@ -277,14 +277,14 @@ public class PqAnchorDigestRule implements DetachedBlockHeaderValidationRule {
                 + "validator index or carries a negative one. That is not a shape any header of "
                 + "that range has, and it is the one property the exception does not relax.",
             number,
-            PqAnchorLapse.windowCovering(number).orElse(null));
+            PqAnchorLapse.windowCovering(config.chainId(), number).orElse(null));
         return false;
       }
       LOG.debug(
           "AERE PQ ANCHOR (R1): block {} accepted as written; it falls inside the historical range "
               + "{} in which the anchor rules were not in force, so it carries no digest to bind.",
           number,
-          PqAnchorLapse.windowCovering(number).orElse(null));
+          PqAnchorLapse.windowCovering(config.chainId(), number).orElse(null));
       return true;
     } catch (final Exception e) {
       LOG.warn(

@@ -179,17 +179,17 @@ public class PqAnchorTest {
     final List<FalconSeal> real2 = Arrays.asList(seal(5), seal(6), seal(1), seal(0));
 
     // Inside the window: accepted, at both edges and in the middle.
-    assertThat(PqAnchor.hasAcceptableIndices(real1, PqAnchor.UNORDERED_WINDOW_FIRST)).isTrue();
-    assertThat(PqAnchor.hasAcceptableIndices(real2, PqAnchor.UNORDERED_WINDOW_LAST)).isTrue();
-    assertThat(PqAnchor.hasAcceptableIndices(real1, PqAnchor.UNORDERED_WINDOW_FIRST + 32L)).isTrue();
+    assertThat(PqAnchor.hasAcceptableIndices(PqAnchorLapse.CHAIN_ID, real1, PqAnchor.UNORDERED_WINDOW_FIRST)).isTrue();
+    assertThat(PqAnchor.hasAcceptableIndices(PqAnchorLapse.CHAIN_ID, real2, PqAnchor.UNORDERED_WINDOW_LAST)).isTrue();
+    assertThat(PqAnchor.hasAcceptableIndices(PqAnchorLapse.CHAIN_ID, real1, PqAnchor.UNORDERED_WINDOW_FIRST + 32L)).isTrue();
 
     // NEGATIVE CONTROL, and it is the whole point: one block on either side of the window and the
     // very same certificate is rejected. If these two ever pass, the exception has stopped being an
     // exception and has become the rule.
-    assertThat(PqAnchor.hasAcceptableIndices(real1, PqAnchor.UNORDERED_WINDOW_FIRST - 1L)).isFalse();
-    assertThat(PqAnchor.hasAcceptableIndices(real1, PqAnchor.UNORDERED_WINDOW_LAST + 1L)).isFalse();
-    assertThat(PqAnchor.hasAcceptableIndices(real2, 1L)).isFalse();
-    assertThat(PqAnchor.hasAcceptableIndices(real2, Long.MAX_VALUE)).isFalse();
+    assertThat(PqAnchor.hasAcceptableIndices(PqAnchorLapse.CHAIN_ID, real1, PqAnchor.UNORDERED_WINDOW_FIRST - 1L)).isFalse();
+    assertThat(PqAnchor.hasAcceptableIndices(PqAnchorLapse.CHAIN_ID, real1, PqAnchor.UNORDERED_WINDOW_LAST + 1L)).isFalse();
+    assertThat(PqAnchor.hasAcceptableIndices(PqAnchorLapse.CHAIN_ID, real2, 1L)).isFalse();
+    assertThat(PqAnchor.hasAcceptableIndices(PqAnchorLapse.CHAIN_ID, real2, Long.MAX_VALUE)).isFalse();
   }
 
   @Test
@@ -199,24 +199,24 @@ public class PqAnchorTest {
     // unrepresentable, which is the only part of the ordering rule that an attacker cares about.
     final List<FalconSeal> repetat =
         Arrays.asList(new FalconSeal(2, signatureFor(2, 0)), new FalconSeal(2, signatureFor(2, 1)));
-    assertThat(PqAnchor.hasAcceptableIndices(repetat, PqAnchor.UNORDERED_WINDOW_FIRST)).isFalse();
-    assertThat(PqAnchor.hasAcceptableIndices(repetat, PqAnchor.UNORDERED_WINDOW_LAST)).isFalse();
+    assertThat(PqAnchor.hasAcceptableIndices(PqAnchorLapse.CHAIN_ID, repetat, PqAnchor.UNORDERED_WINDOW_FIRST)).isFalse();
+    assertThat(PqAnchor.hasAcceptableIndices(PqAnchorLapse.CHAIN_ID, repetat, PqAnchor.UNORDERED_WINDOW_LAST)).isFalse();
 
     // Negative indices and null signatures stay rejected inside the window too.
     assertThat(
-            PqAnchor.hasAcceptableIndices(
+            PqAnchor.hasAcceptableIndices(PqAnchorLapse.CHAIN_ID, 
                 List.of(new FalconSeal(-1, Bytes.of(1))), PqAnchor.UNORDERED_WINDOW_FIRST))
         .isFalse();
     assertThat(
-            PqAnchor.hasAcceptableIndices(
+            PqAnchor.hasAcceptableIndices(PqAnchorLapse.CHAIN_ID, 
                 List.of(new FalconSeal(1, null)), PqAnchor.UNORDERED_WINDOW_FIRST))
         .isFalse();
 
     // And a sorted certificate is accepted everywhere, window or not: the exception only ever adds.
     final List<FalconSeal> sortat = Arrays.asList(seal(0), seal(3), seal(6));
-    assertThat(PqAnchor.hasAcceptableIndices(sortat, 1L)).isTrue();
-    assertThat(PqAnchor.hasAcceptableIndices(sortat, PqAnchor.UNORDERED_WINDOW_FIRST)).isTrue();
-    assertThat(PqAnchor.hasAcceptableIndices(sortat, Long.MAX_VALUE)).isTrue();
+    assertThat(PqAnchor.hasAcceptableIndices(PqAnchorLapse.CHAIN_ID, sortat, 1L)).isTrue();
+    assertThat(PqAnchor.hasAcceptableIndices(PqAnchorLapse.CHAIN_ID, sortat, PqAnchor.UNORDERED_WINDOW_FIRST)).isTrue();
+    assertThat(PqAnchor.hasAcceptableIndices(PqAnchorLapse.CHAIN_ID, sortat, Long.MAX_VALUE)).isTrue();
   }
 
   @Test
