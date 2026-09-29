@@ -489,7 +489,7 @@ passes"):
 -Daere.pq.anchorInterval=32
 -Daere.pq.anchorIntervalSchedule=17225968:128
 -Daere.pq.anchor.maxSeals=9
--Daere.pq.anchorMinSeals=13014000:0,13034000:3,14961456:6,17102384:0,17102416:6
+-Daere.pq.anchorMinSeals=13014000:0,13034000:3,14961456:6,17102384:0,17102416:6,20715632:7
 -Daere.pq.anchorV2Block=17047600
 -Daere.pq.chainId=2800
 -Daere.pq.hybridRegistry=<registries>/hibrid-10.properties

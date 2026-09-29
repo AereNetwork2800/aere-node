@@ -22,9 +22,11 @@ should not be confused:
    least one honest validator signed; eight or nine are carried in practice). Raised at block
    14,961,456 (August 21, 2026): the enforced minimum became **six**, which at that time was a full
    2f+1 quorum of the nine-validator set, the same count QBFT itself required to agree on the block.
-   **Since 2026-09-11 the set is ten and QBFT's quorum is seven, so the same six is above f+1 and
-   below the quorum.** The threshold did not move; the set did. The schedule step is
-   `aere.pq.anchorMinSeals=13014000:0,13034000:3,14961456:6`, uniform on all ten validators; the
+   From 2026-09-11 the set was ten and QBFT's quorum seven, so the same six was above f+1 and
+   below the quorum: the threshold had not moved, the set had. **From block 20,715,632 (AIP-22 stage 1,
+   armed 2026-09-29) the enforced minimum is seven, again a full 2f+1 quorum of the ten-validator set.**
+   The schedule is `aere.pq.anchorMinSeals=13014000:0,13034000:3,14961456:6,17102384:0,17102416:6,20715632:7`,
+   uniform on all ten validators; the
    startup guard refuses any threshold above N - f = 7, the highest count reachable with the fault
    budget down. Blocks between anchors carry no Falcon seals and are finalized by ECDSA alone, so
    the post-quantum guarantee is a checkpoint about every 75 seconds (128 blocks; about every 16
@@ -295,8 +297,10 @@ sentence. Someone else has to do the verifying, which is why it is here.
 
 **A certificate at an anchor height is signed by at least six validators, since block 14,961,456
 (August 21, 2026). It was f+1 before that, and this paragraph said so. Between that date and
-2026-09-11 six WAS the 2f+1 quorum of a nine-validator set; since the tenth validator joined, the
-quorum is seven and six is not one, so we do not call it a quorum.** The distinction
+2026-09-11 six WAS the 2f+1 quorum of a nine-validator set; from 2026-09-11 until block 20,715,632,
+with ten validators, the quorum was seven and six was not one, so we did not call it a quorum. From
+block 20,715,632 (AIP-22 stage 1, armed 2026-09-29) the minimum is seven, the 2f+1 quorum of ten, and there it
+is a quorum again.** The distinction
 is worth keeping in view rather than deleting, because it is the difference between two genuinely
 different claims. f+1 signatures guarantee only that at least one honest validator signed. A quorum
 of 2f+1 is the same count QBFT itself requires to agree on the block. Between 14,961,456 and
