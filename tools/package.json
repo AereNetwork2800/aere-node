@@ -1,0 +1,12 @@
+{
+  "name": "aere-verify-anchor",
+  "version": "3.0.0",
+  "description": "Independently verify that Aere Network (chain 2800, or the public testnet 28001 with CHAIN_ID=28001) binds a post-quantum certificate under the block hash: every Falcon-512 seal, and from the v2 (scheme-tagged) certificate every SLH-DSA-SHA2-128s seal, is a valid signature by a validator-bound key from the published manifests.",
+  "type": "module",
+  "main": "verify-anchor.mjs",
+  "bin": { "aere-verify-anchor": "verify-anchor.mjs" },
+  "scripts": { "start": "node verify-anchor.mjs" },
+  "dependencies": { "@noble/hashes": "^1.4.0", "@noble/curves": "^1.4.0", "@noble/post-quantum": "^0.7.1" },
+  "license": "MIT",
+  "homepage": "https://aere.network/quantum.html"
+}

@@ -1,11 +1,12 @@
 # AERE Proof Protocol conformance vectors (AIP-23)
 
-Run the reference verifier on each envelope and compare the verdict:
+Run the reference verifier on each envelope and compare the verdict. From the `tools/` folder, where `package.json` names the
+verifier's dependencies:
 
 ```
 npm install
-node ../verify-proof.mjs 01-proof-of-software.json
-node ../verify-proof.mjs 06-notarized-28001.json --chain 28001 --rpc https://testnet-rpc.aere.network
+node verify-proof.mjs proof-vectors/01-proof-of-software.json
+node verify-proof.mjs proof-vectors/06-notarized-28001.json --chain 28001 --rpc https://testnet-rpc.aere.network
 ```
 
 | envelope | offline (no --rpc) | what it tests |
