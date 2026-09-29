@@ -174,7 +174,11 @@ async function finality(env, o) {
   });
   let rep = null; try { rep = JSON.parse(fs.readFileSync(report, 'utf8')); } catch { rep = null; }
   const tail = va.out.trim().split('\n').slice(-2).join(' | ').slice(0, 220);
-  if (va.code === 1) return level('finality', 'FAILED', 'the chain\'s most recent anchor did not verify: ' + tail);
+  // exit 1 is a verdict only with verify-anchor's own verdict line: Node also exits 1 when the tool cannot start (a dependency not
+  // installed: ERR_MODULE_NOT_FOUND), and that is not a failure of the chain (2026-09-29)
+  const verdictLine = /^(FAIL:|PROBLEMS:)/m.test(va.out);
+  if (va.code === 1 && verdictLine) return level('finality', 'FAILED', 'the chain\'s most recent anchor did not verify: ' + tail);
+  if (va.code === 1) return level('finality', 'UNMEASURED', 'verify-anchor.mjs stopped without a verdict (is `npm install` done beside it?): ' + tail);
   if (va.code !== 0 || !rep || !rep.parentHash || rep.chainId !== o.chain) return level('finality', 'UNMEASURED', 'the anchor could not be verified here (verify-anchor.mjs exit ' + va.code + '): ' + tail);
   // (b) the parent header, bound to the certified hash by re-encoding
   const X = rep.parentNumber;
