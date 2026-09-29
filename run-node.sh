@@ -264,13 +264,13 @@ export BESU_OPTS="\
 -Daere.falcon.validatorCount=10 \
 -Daere.pq.anchorBlock=13014000 \
 -Daere.pq.anchorInterval=32 \
--Daere.pq.anchorIntervalSchedule=17225968:128 \
+-Daere.pq.anchorIntervalSchedule=17225968:128,20746736:32 \
 -Daere.pq.anchor.maxSeals=9 \
 -Daere.pq.anchorMinSeals=13014000:0,13034000:3,14961456:6,17102384:0,17102416:6,20715632:7 \
 -Daere.pq.anchorV2Block=17047600 \
 -Daere.pq.chainId=2800 \
 -Daere.pq.hybridRegistry=$REG/hibrid-10.properties \
--Daere.pq.schemeSchedule=17047568:falcon-512+slh-dsa-sha2-128s \
+-Daere.pq.schemeSchedule=17047568:falcon-512+slh-dsa-sha2-128s,20746736:falcon-512/32+slh-dsa-sha2-128s/128 \
 -Daere.pqtx.forkBlock=19900000 \
 -Daere.pq.anchor.minSealsCeiling=$ANCHOR_MIN_SEALS_CEILING"
 # <<< OPTIUNI DERIVATE

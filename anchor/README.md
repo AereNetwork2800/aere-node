@@ -42,7 +42,9 @@ should not be confused:
    chain stalled at anchor 17,102,384 for eleven minutes, and it was released by lowering the minimum to
    zero at exactly that height and restoring six at the next anchor. The step stays in the schedule because
    every node must agree on that history.
-4. **The anchor interval.** `aere.pq.anchorIntervalSchedule=17225968:128`, set on all nine validators and
+4. **The anchor interval.** From block 20,746,736 (AIP-22 stage 2, armed 2026-09-29) the schedules are
+   `aere.pq.anchorIntervalSchedule=17225968:128,20746736:32` and `aere.pq.schemeSchedule=17047568:falcon-512+slh-dsa-sha2-128s,20746736:falcon-512/32+slh-dsa-sha2-128s/128`: Falcon-512 seals
+   are required at every 32nd block again and SLH-DSA-SHA2-128s only at every 128th. Before that: `aere.pq.anchorIntervalSchedule=17225968:128`, set on all nine validators and
    on every reading node on 2026-09-05: from block 17,225,968 an anchor falls on every 128th block instead
    of every 32nd. Each hybrid certificate adds about 53 KB to its header; quartering the frequency divides
    that cost by four without touching the rule, the thresholds or the schemes. Until that height the
