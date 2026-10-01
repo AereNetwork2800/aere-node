@@ -70,7 +70,9 @@ anchor itself; and a message without a valid seal is REFUSED from blocks 17,250,
 heights were set on all nine validators on 2026-09-05 and take effect as the chain reaches them;
 until each height passes, that message type is still accepted without a seal. What a quantum
 adversary cannot do at any height is rewrite history past the last anchor without also forging
-Falcon-512 and SLH-DSA-SHA2-128s signatures. None of this has been audited by a third party.
+Falcon-512 and SLH-DSA-SHA2-128s signatures (added 2026-10-01, AIP-22 erratum of that date: except at
+the height of the last anchor's parent, if the validators had also sealed there a block in a round
+that did not decide it; derived, not exercised). None of this has been audited by a third party.
 
 The threat it addresses is not "harvest now, decrypt later". A signature is public; there is nothing
 to harvest. The threat is **retroactive rewriting**: validator keys recovered later can be used to

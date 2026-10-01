@@ -430,9 +430,13 @@ let ok = 0, bad = 0, sealsTotal = 0, sealsValid = 0;
 // nemeritat: se numara separat si iese cu alt cod.
 let unmeasured = 0;
 // 2026-09-26: the most recent anchor whose certificate VERIFIED here (anchors are walked newest first). Its PARENT is the
-// post-quantum finality point of the chain (AIP-15/22: the certificate signs the parent's commit message); printed in the
-// summary so a stranger gets the answer to "which block is final" from this tool, not from our word. Nodes do not serve the
-// finalized/safe tags on this chain yet (measured 2026-09-26: eth_getBlockByNumber("finalized") answers "Unknown block").
+// block the certificate's seals signed (AIP-15/22: the certificate signs the parent's commit message); printed in the summary
+// so a stranger reads from this tool, not from our word, which block the newest verified certificate covers. Nodes did not serve
+// the finalized/safe tags on this chain then (measured 2026-09-26: eth_getBlockByNumber("finalized") answered "Unknown block").
+// 2026-10-01 (AIP-22 erratum of that date): this comment and the summary line called that parent the chain's "post-quantum
+// finality point" and printed it on a FINALIZED line. The commit seal carries no round, so a certificate shows that its
+// signers sealed that block post-quantum, in some round, not that the block was decided; the line now says what was verified.
+// The ANCHOR_REPORT keys below are unchanged (the AIP-23 verifier reads them).
 let newestOk = null;
 let newestParentHash = null; // the hash of block newestOk - 1 the verified seals signed (M(parent)), for ANCHOR_REPORT
 // ce scheme au fost CHIAR verificate: rezumatul final nu are voie sa numeasca o schema pe care nu a vazut-o
@@ -702,7 +706,9 @@ console.log(all
 // 2026-10-01: the tail of this line said, on every chain, that a header between anchors carries only its proposer's seal. That is true only
 // where AIP-22 stage 5 is active (testnet 28001 from block 3,131,000); on chain 2800 headers between anchors still carry the validators'
 // classical ECDSA commit seals, and this tool printed the stage-5 sentence there on every run. It now says what it measured above.
-if (newestOk !== null) console.log('FINALIZED (post-quantum): block ' + (newestOk - 1) + ', the parent of anchor ' + newestOk + ', the most recent anchor whose certificate verified here. Nothing between anchors is post-quantum final; '
+if (newestOk !== null) console.log('POST-QUANTUM CERTIFIED: block ' + (newestOk - 1) + ', the parent of anchor ' + newestOk + ', the most recent anchor whose certificate verified here:'
+  + ' the validators whose seals it carries sealed that block post-quantum. The seals carry no consensus round, so this does not by itself prove'
+  + ' that the block was decided (AIP-22 erratum, 2026-10-01). Between anchors no block carries a post-quantum certificate; '
   + (propChecked === 0
     ? 'a header between anchors carries the validators\' classical ECDSA commit seals (AIP-22 stage 5 is not active at these heights on this chain).'
     : 'a header between anchors carries only its proposer\'s seal.'));
