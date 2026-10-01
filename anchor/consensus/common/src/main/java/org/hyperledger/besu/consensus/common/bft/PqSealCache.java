@@ -69,11 +69,39 @@ public final class PqSealCache {
 
   private static final Logger LOG = LoggerFactory.getLogger(PqSealCache.class);
 
-  /** How many distinct block hashes are retained. Several rounds at one height each add one. */
-  private static final int MAX_ENTRIES = 1024;
+  /**
+   * AIP-21 (AERE, 2026-09-18): how far below the highest seen height entries are kept, in blocks. The
+   * consensus default stays 256 (what the producer needs is the parent); a node that serves
+   * aere_getPqFinality may keep more through the system property, at ~7 kB per block for ten seals.
+   * Read once, never below 256, never a consensus value: two nodes with different windows import
+   * the same chain.
+   */
+  public static final String PROPERTY_FINALITY_WINDOW = "aere.pq.finality.window";
+
+  private static final long DEFAULT_HEIGHT_WINDOW = 256L;
 
   /** How far below the highest seen height entries are kept, in blocks. */
-  private static final long HEIGHT_WINDOW = 256L;
+  private static final long HEIGHT_WINDOW = readWindow();
+
+  /** How many distinct block hashes are retained. Several rounds at one height each add one. */
+  private static final int MAX_ENTRIES = (int) Math.max(1024L, Math.min(HEIGHT_WINDOW * 4L, 1 << 20));
+
+  private static long readWindow() {
+    final Long v = Long.getLong(PROPERTY_FINALITY_WINDOW);
+    if (v == null) {
+      return DEFAULT_HEIGHT_WINDOW;
+    }
+    return Math.max(DEFAULT_HEIGHT_WINDOW, Math.min(v, 1L << 18));
+  }
+
+  /**
+   * The retention window in blocks, as this node runs it.
+   *
+   * @return the window
+   */
+  public long retentionBlocks() {
+    return HEIGHT_WINDOW;
+  }
 
   private static final PqSealCache INSTANCE = new PqSealCache();
 
@@ -89,6 +117,16 @@ public final class PqSealCache {
   private long persistedBlock = -1L;
   private Hash persistedHash;
   private int persistedCount = -1;
+
+  // AIP-21, SECOND HALF (2026-09-18): the finality window survives a restart. Heard heights are
+  // appended to a segmented journal (PqSealWindowStore) when the NEXT height begins, and read back,
+  // re-verified seal by seal against the canonical chain, at startup. Null = journal off.
+  private volatile Path windowDirectory;
+  private volatile long windowPrunedSegment = -1L;
+  private long windowJournaledThrough = -1L;
+
+  /** Heights restored at startup at most, newest first, whatever the configured window. */
+  private static final long MAX_RESTORED_HEIGHTS = 4096L;
 
   private PqSealCache() {}
 
@@ -121,6 +159,9 @@ public final class PqSealCache {
     }
     this.persistenceChainId = chainId;
     this.persistenceFile = PqSealStore.fileIn(dataDirectory);
+    this.windowPrunedSegment = -1L;
+    this.windowDirectory =
+        PqSealWindowStore.enabled() ? PqSealWindowStore.directoryIn(dataDirectory) : null;
     LOG.info(
         "AERE PERSISTENTA-SIGILII: heard seals for the chain head are kept in {} (chainId={}). "
             + "Every seal read back is re-verified against the anchored registry before it is used.",
@@ -133,6 +174,7 @@ public final class PqSealCache {
    */
   public void disablePersistence() {
     this.persistenceFile = null;
+    this.windowDirectory = null;
     synchronized (writeLock) {
       persistedBlock = -1L;
       persistedHash = null;
@@ -226,6 +268,7 @@ public final class PqSealCache {
   public void record(
       final long blockNumber, final Hash onchainBlockHash, final Collection<FalconSeal> seals) {
     final List<FalconSeal> toPersist;
+    List<PqSealWindowStore.Heard> windowToJournal = List.of();
     synchronized (this) {
       if (onchainBlockHash == null || seals == null || seals.isEmpty()) {
         return;
@@ -238,6 +281,9 @@ public final class PqSealCache {
         }
       }
       if (blockNumber > highestSeen) {
+        // AIP-21 second half: a NEW height begins, so what was heard for the heights below it is as
+        // complete as this node will ever hold it. It goes to the window journal, outside this lock.
+        windowToJournal = windowSnapshotBelow(blockNumber);
         highestSeen = blockNumber;
       }
       prune();
@@ -251,6 +297,8 @@ public final class PqSealCache {
     // Deliberately OUTSIDE the map lock: a file write must never be able to stall a caller that only
     // wants to read the cache.
     persist(blockNumber, onchainBlockHash, toPersist);
+    // the head file first (liveness depends on it), the window journal after (best effort)
+    persistWindow(windowToJournal);
   }
 
   private void persist(
@@ -396,11 +444,163 @@ public final class PqSealCache {
   public synchronized void clear() {
     byHash.clear();
     highestSeen = -1L;
+    windowJournaledThrough = -1L; // what clear() forgets, the journal mark forgets too
     synchronized (writeLock) {
       persistedBlock = -1L;
       persistedHash = null;
       persistedCount = -1;
     }
+  }
+
+  /**
+   * AIP-21, second half. Everything heard BELOW a height that has just begun and not yet handed to
+   * the window journal. Caller holds the map lock.
+   *
+   * @param newHeight the height that has just begun
+   * @return the heard blocks to journal, possibly empty
+   */
+  private List<PqSealWindowStore.Heard> windowSnapshotBelow(final long newHeight) {
+    if (windowDirectory == null) {
+      return List.of();
+    }
+    final List<PqSealWindowStore.Heard> out = new ArrayList<>();
+    for (final Map.Entry<Hash, Entry> e : byHash.entrySet()) {
+      final long n = e.getValue().blockNumber;
+      if (n > windowJournaledThrough && n < newHeight && !e.getValue().seals.isEmpty()) {
+        out.add(PqSealWindowStore.heard(n, e.getKey().getBytes(), e.getValue().seals.values()));
+      }
+    }
+    windowJournaledThrough = Math.max(windowJournaledThrough, newHeight - 1L);
+    return out;
+  }
+
+  private void persistWindow(final List<PqSealWindowStore.Heard> heard) {
+    final Path directory = windowDirectory;
+    if (directory == null || heard.isEmpty()) {
+      return;
+    }
+    synchronized (writeLock) {
+      try {
+        long highest = -1L;
+        for (final PqSealWindowStore.Heard h : heard) {
+          PqSealWindowStore.append(directory, persistenceChainId, h);
+          highest = Math.max(highest, h.blockNumber());
+        }
+        final long segment = highest / PqSealWindowStore.SEGMENT_BLOCKS;
+        if (segment != windowPrunedSegment) {
+          PqSealWindowStore.pruneSegments(directory, highest, HEIGHT_WINDOW);
+          windowPrunedSegment = segment;
+        }
+      } catch (final Exception e) {
+        // A disk fault must not be able to stop this node from taking part in consensus. It costs the
+        // answer aere_getPqFinality gives for these blocks after a restart, and nothing else.
+        LOG.warn(
+            "AERE FEREASTRA-SIGILII: could not append {} heard block(s) to the window journal {} ({}). "
+                + "This node keeps working; after a restart it answers 'unavailable' for them.",
+            heard.size(),
+            directory,
+            e.toString());
+      }
+    }
+  }
+
+  /**
+   * AIP-21, second half. Bring the finality window back after a restart. Nothing in the journal is
+   * believed: a frame counts only if its hash is the CANONICAL hash this node's own chain holds at
+   * that height, and each seal only if it verifies, against the registry epoch bound at that height,
+   * over the commit message rebuilt from that canonical hash. Never throws.
+   *
+   * @param headNumber this node's chain head
+   * @param canonicalHashAt the canonical on-chain hash at a height, empty when the chain holds none
+   * @param registry the anchored registry seals are verified against
+   * @return how many verified seals entered the window
+   */
+  public int restoreWindowFromDisk(
+      final long headNumber,
+      final java.util.function.LongFunction<java.util.Optional<Hash>> canonicalHashAt,
+      final PqSignerRegistry registry) {
+    final Path directory = windowDirectory;
+    if (directory == null || canonicalHashAt == null || registry == null) {
+      return 0;
+    }
+    int restored = 0;
+    try {
+      final long from = Math.max(0L, headNumber - Math.min(HEIGHT_WINDOW, MAX_RESTORED_HEIGHTS));
+      final List<PqSealWindowStore.Heard> frames =
+          PqSealWindowStore.readAll(directory, persistenceChainId, from, headNumber);
+      long highestInJournal = -1L;
+      int notCanonical = 0;
+      int rejected = 0;
+      final LinkedHashMap<Hash, Entry> verified = new LinkedHashMap<>();
+      for (final PqSealWindowStore.Heard frame : frames) {
+        final long n = frame.blockNumber();
+        highestInJournal = Math.max(highestInJournal, n);
+        final java.util.Optional<Hash> canonical = canonicalHashAt.apply(n);
+        if (canonical == null
+            || canonical.isEmpty()
+            || !canonical.get().getBytes().equals(frame.blockHash())) {
+          notCanonical++;
+          continue;
+        }
+        final org.apache.tuweni.bytes.Bytes32 message =
+            PqAnchor.commitMessage(persistenceChainId, n, frame.blockHash());
+        for (final FalconSeal seal : frame.seals()) {
+          if (seal == null
+              || seal.getValidatorIndex() < 0
+              || seal.getSignature() == null
+              || !registry.verifyAtHistoric(
+                  n, seal.getValidatorIndex(), message, seal.getSignature())) {
+            rejected++;
+            continue;
+          }
+          final Entry entry = verified.computeIfAbsent(canonical.get(), unused -> new Entry(n));
+          if (entry.seals.putIfAbsent(seal.getValidatorIndex(), seal) == null) {
+            restored++;
+          }
+        }
+      }
+      synchronized (this) {
+        // Oldest first, so the size cap still evicts the oldest: the restored heights go in BEFORE
+        // what this node already holds (its head, restored a moment ago from the head file).
+        final LinkedHashMap<Hash, Entry> held = new LinkedHashMap<>(byHash);
+        byHash.clear();
+        byHash.putAll(verified);
+        for (final Map.Entry<Hash, Entry> e : held.entrySet()) {
+          final Entry target = byHash.get(e.getKey());
+          if (target == null) {
+            byHash.put(e.getKey(), e.getValue());
+          } else {
+            e.getValue().seals.forEach(target.seals::putIfAbsent);
+            e.getValue().extras.forEach(target.extras::putIfAbsent);
+          }
+        }
+        for (final Entry entry : verified.values()) {
+          if (entry.blockNumber > highestSeen) {
+            highestSeen = entry.blockNumber;
+          }
+        }
+        windowJournaledThrough = Math.max(windowJournaledThrough, highestInJournal);
+        prune();
+      }
+      LOG.info(
+          "AERE FEREASTRA-SIGILII: {} verified seal(s) over {} block(s) restored into the finality "
+              + "window from {} ({} frame(s) read, {} not canonical on this chain, {} seal(s) FAILED "
+              + "verification and were dropped).",
+          restored,
+          verified.size(),
+          directory,
+          frames.size(),
+          notCanonical,
+          rejected);
+    } catch (final RuntimeException e) {
+      LOG.warn(
+          "AERE FEREASTRA-SIGILII: restoring the finality window from {} failed unexpectedly ({}); "
+              + "the window starts empty, exactly as before this journal existed.",
+          directory,
+          e.toString());
+      return 0;
+    }
+    return restored;
   }
 
   private void prune() {

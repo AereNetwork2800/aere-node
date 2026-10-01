@@ -5,6 +5,11 @@ anything else they overwrite, and silently delete, whatever upstream added in be
 against a newer base, 26.7.1: 97 lines would be lost, among them the registration of the /liveness
 and /readiness probes in BesuCommand.java, and nothing would fail.
 
+Since 2026-10-02 this directory holds every source file that the published patches (patches/0001 and
+0003 to 0008, in the order run-node.sh applies them) change or add, taken from the recipe itself:
+the base tree with those patches applied. It is a reading copy; the patches remain the authoritative
+form, and a check in the operator repository compares the two file by file.
+
 IF YOU MOVE THE BASE, do not take whole files from here. Re-apply the same changes as a patch
 against your own base: a patch fails loudly when upstream has moved, a whole file does not.
 

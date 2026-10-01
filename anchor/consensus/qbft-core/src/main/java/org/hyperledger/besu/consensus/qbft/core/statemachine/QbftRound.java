@@ -112,7 +112,7 @@ public class QbftRound {
   // usual case). Each used to sign on its own, so at the parent of an anchor every Besu validator
   // made two SLH-DSA signatures back to back on the consensus thread, the first before its Prepare
   // and the second between "prepared" and its Commit. Measured on 2800 (2026-09-28, import times in
-  // ms on rpc2, scripts/masuratori/ritm-pe-propunator.mjs): the anchor-parent slot 1,036 ms against
+  // ms measured at a reading node of the network): the anchor-parent slot 1,036 ms against
   // 599 for the other slots. The message is fixed by (block, commit hash), both fixed for the round
   // once the proposal is accepted, so the second signing could only produce another valid seal over
   // the same bytes. It now reuses the first, and the local and wire Commits carry the same seals
