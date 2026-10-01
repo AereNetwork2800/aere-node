@@ -494,6 +494,10 @@ passes"):
 -Daere.pq.anchorV2Block=17047600
 -Daere.pq.chainId=2800
 -Daere.pq.hybridRegistry=<registries>/hibrid-10.properties
+-Daere.pq.identityBlock=20836228
+-Daere.pq.registryV3.hashes=20836228:0x5c6f09a44f1b6cc0e2264c9beaf4496e5fdd5bf8ee0dc6571fb5616c80a2e900
+-Daere.pq.registryV3.keysFrom=20836228
+-Daere.pq.registryV3=<registries>/epoca-v3-2800-20836228.json
 -Daere.pq.schemeSchedule=17047568:falcon-512+slh-dsa-sha2-128s,20746736:falcon-512/32+slh-dsa-sha2-128s/128
 -Daere.pqtx.forkBlock=19900000
 -Daere.pq.anchor.minSealsCeiling=1

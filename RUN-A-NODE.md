@@ -232,6 +232,37 @@ patch message; the in-file "Modifications Copyright" blocks for those files are 
 the delta (it is exact to the fleet sources) and enter the production sources with the next fleet
 distribution.
 
+## Patch 0008: AIP-22 stages 1 to 3 (2026-10-01)
+
+**A node built from patches 0001 and 0003 to 0007 stops at block 20,836,227.** From block
+20,836,228 (AIP-22 stage 3, 2026-09-30) the header of every chain-2800 block names the validators by
+post-quantum ids from the registry v3 epoch, and such a node refuses the block with
+`Invalid block header: Incorrect validators`. Measured: a follower built from patches 0001 and 0003
+to 0007 refuses block 20,836,228 with exactly that message.
+
+`patches/0008-aere-pq-aip22.patch` brings the recipe to the exact source tree of the chain-2800 fleet
+distribution of 2026-09-29: AIP-22 stages 1 to 3 (and the code of stages 4 and 5, inactive unless
+their own activation properties are set, which `run-node.sh` does not do), and the rest of what the
+fleet runs (see the patch message). `run-node.sh` applies it, passes the four stage-3 properties
+(`aere.pq.identityBlock`, `aere.pq.registryV3`, `aere.pq.registryV3.hashes`,
+`aere.pq.registryV3.keysFrom`) and verifies the registry v3 epoch file in `registries/` against
+`SHA256SUMS`. **If you built a node before, `run-node.sh` now rebuilds it**: the patch set is
+fingerprinted, and a binary built from another patch set is no longer reused.
+
+Measured 2026-10-01: patches 0001 and 0003 to 0008 applied with plain `git apply` on a pristine
+`d2032017` checkout reproduce the patch generator's tree with zero differences; the build has the
+same 3,554 classes as the fleet distribution, none only on one side, and **no class with different
+code** (`javap -p -c` on the 45 pairs whose bytes differ: they differ only in the line-number table,
+because of the in-file licence notices). The same comparison on the build without 0008 finds 51
+classes missing and 56 with different code, so the comparison can tell them apart. A follower built
+from this recipe, started on a database that ended at block 20,836,227, imported block 20,836,228 and
+went on with ten peers and no refusal (20,840,327 within two minutes).
+
+A follower started with `run-node.sh` logs `AERE-PQC-EMG-CEILING-01` at ERROR level while it
+imports: that is the emergency seal-count ceiling the script sets for followers (see the comment
+above `ANCHOR_MIN_SEALS_CEILING` in the script), not a refusal. A refusal names the block and the
+rule that refused it.
+
 ---
 
 ## Sizing the JVM heap: bigger is not faster
@@ -324,6 +355,10 @@ export BESU_OPTS="\
 -Daere.pq.anchorV2Block=17047600 \
 -Daere.pq.chainId=2800 \
 -Daere.pq.hybridRegistry=$REG/hibrid-10.properties \
+-Daere.pq.identityBlock=20836228 \
+-Daere.pq.registryV3.hashes=20836228:0x5c6f09a44f1b6cc0e2264c9beaf4496e5fdd5bf8ee0dc6571fb5616c80a2e900 \
+-Daere.pq.registryV3.keysFrom=20836228 \
+-Daere.pq.registryV3=$REG/epoca-v3-2800-20836228.json \
 -Daere.pq.schemeSchedule=17047568:falcon-512+slh-dsa-sha2-128s,20746736:falcon-512/32+slh-dsa-sha2-128s/128 \
 -Daere.pqtx.forkBlock=19900000 \
 -Daere.pq.anchor.minSealsCeiling=1"

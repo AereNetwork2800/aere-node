@@ -49,6 +49,7 @@ PATCHES=(
   "0005-aere-eip2935-futureeips.patch"
   "0006-aere-pq-transactions.patch"
   "0007-aere-pq-finality.patch"
+  "0008-aere-pq-aip22.patch"
 )
 
 # --- locate self -------------------------------------------------------------------------------
@@ -143,7 +144,7 @@ if [ -f "$REG_DIR/SHA256SUMS" ]; then
     if command -v sha256sum >/dev/null 2>&1; then sha256sum -c SHA256SUMS >/dev/null
     else shasum -a 256 -c SHA256SUMS >/dev/null; fi ) \
     || die "registries failed their SHA256SUMS check. Refusing to run with tampered registries."
-  ok "registries verified against SHA256SUMS (7 keys @ 13,014,000; 9 keys @ 13,600,000)"
+  ok "registries verified against SHA256SUMS ($(grep -c . "$REG_DIR/SHA256SUMS") files, see registries/README.md)"
 else
   note "WARNING: registries/SHA256SUMS not found; skipping registry integrity check"
 fi
@@ -191,12 +192,18 @@ for p in "${PATCHES[@]}"; do apply_patch "$p"; done
 # --- 5. build ----------------------------------------------------------------------------------
 say "5/6  Building the node (gradlew installDist)"
 BESU_BIN="$BUILD_DIR/build/install/besu/bin/besu"
-if [ -x "$BESU_BIN" ] && [ "$REBUILD" -eq 0 ]; then
-  ok "built node already present: $BESU_BIN  (use --rebuild to force)"
+# A binary built from an older patch set must not be reused: a node built from 0001-0007 stops at block 20,836,227
+# (AIP-22 stage 3). The patch set is fingerprinted and a change forces a rebuild.
+PATCHSET="$(for p in "${PATCHES[@]}"; do printf '%s %s\n' "$(sha256_of "$SCRIPT_DIR/patches/$p")" "$p"; done)"
+BUILT_FROM="$(cat "$BUILD_DIR/.aere-patchset" 2>/dev/null || true)"
+if [ -x "$BESU_BIN" ] && [ "$REBUILD" -eq 0 ] && [ "$BUILT_FROM" = "$PATCHSET" ]; then
+  ok "built node already present, from this exact patch set: $BESU_BIN  (use --rebuild to force)"
 else
+  [ -x "$BESU_BIN" ] && [ "$BUILT_FROM" != "$PATCHSET" ] && note "the existing build is from another patch set; rebuilding"
   note "this compiles Besu from source and can take many minutes on the first run"
   ( cd "$BUILD_DIR" && ./gradlew --no-daemon installDist -x spotlessJavaCheck -x test )
   [ -x "$BESU_BIN" ] || die "build finished but $BESU_BIN is missing"
+  printf '%s\n' "$PATCHSET" > "$BUILD_DIR/.aere-patchset"
   ok "built: $BESU_BIN"
 fi
 
@@ -270,6 +277,10 @@ export BESU_OPTS="\
 -Daere.pq.anchorV2Block=17047600 \
 -Daere.pq.chainId=2800 \
 -Daere.pq.hybridRegistry=$REG/hibrid-10.properties \
+-Daere.pq.identityBlock=20836228 \
+-Daere.pq.registryV3.hashes=20836228:0x5c6f09a44f1b6cc0e2264c9beaf4496e5fdd5bf8ee0dc6571fb5616c80a2e900 \
+-Daere.pq.registryV3.keysFrom=20836228 \
+-Daere.pq.registryV3=$REG/epoca-v3-2800-20836228.json \
 -Daere.pq.schemeSchedule=17047568:falcon-512+slh-dsa-sha2-128s,20746736:falcon-512/32+slh-dsa-sha2-128s/128 \
 -Daere.pqtx.forkBlock=19900000 \
 -Daere.pq.anchor.minSealsCeiling=$ANCHOR_MIN_SEALS_CEILING"
