@@ -201,7 +201,7 @@ negative control shows a majority quorum forks) (source:
 | Index | Element | Encoding |
 |---|---|---|
 | 0 | `vanityData` | exactly 32 bytes. Historically arbitrary (the client writes a version string); at anchor heights from H it carries the anchor digest D (section 3.3) |
-| 1 | `validators` | RLP list of 20-byte addresses |
+| 1 | `validators` | RLP list of 20-byte entries: ECDSA addresses, and from `aere.pq.identityBlock` (AIP-22 stage 3; block 20,836,228 on chain 2800) post-quantum validator ids |
 | 2 | `vote` | empty RLP list when no vote; else `RLP[recipient(20 bytes), voteValue]` with the add/drop byte values defined in upstream Besu's `Vote` class |
 | 3 | `round` | int scalar |
 | 4 | `committedSeals` | RLP list of ECDSA (secp256k1) commit signatures |
@@ -414,9 +414,10 @@ in the Aere repository.
 
 ### 3.1 The claim, stated exactly
 
-From block 13,014,000, every 32nd header of chain 2800 (an "anchor block"), and from block
-17,225,968 every 128th (`aere.pq.anchorIntervalSchedule=17225968:128`, set on every node on
-2026-09-05), carries a certificate of validator seals over its parent, and the anchor block's keccak
+From block 13,014,000, every 32nd header of chain 2800 (an "anchor block"), every 128th from block
+17,225,968 to block 20,746,736 (`aere.pq.anchorIntervalSchedule=17225968:128`, set on every node on
+2026-09-05) and every 32nd again from block 20,746,736 (`17225968:128,20746736:32`, AIP-22 stage 2,
+2026-09-29), carries a certificate of validator seals over its parent, and the anchor block's keccak
 block hash covers a 32-byte commitment to that certificate. Until block 17,047,600 the certificate is
 v1, a list of `[index, falconSignature]` pairs under the domain `AERE-PQ-ANCHOR-1`; from block
 17,047,600 (`aere.pq.anchorV2Block`) it is v2, `RLP[2, [[scheme, index, signature], ...]]` under the
@@ -428,13 +429,13 @@ that also carries a valid Falcon seal [MEASURED 2026-09-05, 400 consecutive anch
 `anchor/consensus/common/.../PqAnchorV2.java`, `PqSchemeSchedule.java`; the public verifier
 `tools/verify-anchor.mjs`). The enforced minimum number of valid seals is a height
 schedule: 0 from 13,014,000 (warm-up), 3 from 13,034,000 (f+1 of the nine validators of that time; enforced on the fleet since
-2026-08-14), and **6 from block 14,961,456** (of nine then, a full 2f+1 quorum at that size and below the ten-validator quorum of seven since 2026-09-11, the same count QBFT itself
+2026-08-14), 6 from block 14,961,456 (of nine then, a full 2f+1 quorum at that size, and below the ten-validator quorum of seven from 2026-09-11), and **7 from block 20,715,632** (AIP-22 stage 1, the full 2f+1 quorum of the ten validators, the same count QBFT itself
 requires) (source: `anchor/README.md`, "Scope boundary"; `RUN-A-NODE.md`, the anchor section).
 
 The defensible sentence, and the only form this document endorses: *every anchor block (every
-128th block from 17,225,968, every 32nd before it) does not
-finalize without a certificate of at least six valid Falcon-512 validator seals (of ten validators since 2026-09-11) under its
-hash (three, before block 14,961,456; see the schedule and the historical windows)*. Blocks between
+32nd block; every 128th from 17,225,968 to 20,746,736) does not
+finalize without a certificate of at least seven valid Falcon-512 validator seals, the full quorum of the ten validators, under its
+hash (seven since block 20,715,632; six from block 14,961,456 and three before it; see the schedule and the historical windows)*. Blocks between
 anchors carry no Falcon seals in the header and their header is finalized by the ECDSA committed
 seals alone. *Amended 2026-09-17:* the consensus MESSAGES that produce every block (proposal,
 prepare, commit, round-change) carry and require post-quantum seals since 2026-09-08 (section
@@ -453,9 +454,9 @@ against the four known mitigation families and states what it does NOT claim, in
 safety).
 
 Security property bought by the interval: an adversary holding every classical validator key and no
-Falcon key can rewrite at most the tail since the last anchor, so fork depth <= 128 blocks since
-block 17,225,968 (about 75 seconds at the measured rhythm; <= 32 blocks, about 16 seconds, before
-it); rewriting anything below an anchor changes that anchor's parent hash, forces the
+Falcon key can rewrite at most the tail since the last anchor, so fork depth <= 32 blocks since
+block 20,746,736 (about 20 seconds at the measured rhythm; <= 128 blocks, about 75 seconds, from block
+17,225,968 to block 20,746,736; <= 32 blocks, about 16 seconds, before that); rewriting anything below an anchor changes that anchor's parent hash, forces the
 anchor to be reproduced, and reproducing it requires Falcon signatures the adversary does not have.
 History below H remains protected by ECDSA alone, permanently (source:
 `anchor/consensus/common/.../PqAnchorConfig.java`, interval javadoc; `anchor/README.md`).
@@ -929,7 +930,7 @@ their liveness at any moment is only provable by your own `net_peerCount` (sourc
 ### 6.4 The genesis-set threshold problem, and the published answer
 
 A node syncing from block 0 starts INTO the genesis validator set (N=3, quorum 2). The anchor
-threshold guard (section 3.7) refuses to arm K=3 or K=6 against that set, so a from-genesis
+threshold guard (section 3.7) refuses to arm K=3, K=6 or K=7 against that set, so a from-genesis
 follower with the published schedule cannot start at all without one more setting. The published
 answer is `aere.pq.anchor.minSealsCeiling=1`, which lowers the EFFECTIVE seal-count floor to
 `quorum(3) - 1 = 1` WITHOUT editing the schedule (source: `RUN-A-NODE.md`, "Why the seal-threshold

@@ -16,13 +16,18 @@ consensus post-quantum, and nothing in the precompile patches touches consensus.
 
 Consensus on chain 2800 is **hybrid post-quantum in a precise and limited sense**, by a separate
 mechanism: the QBFT header anchor in `anchor/` and `patches/0003`. Since 2026-08-14 every
-32nd block (an anchor block; every 128th from block 17,225,968, see below) must carry, under its block hash, a certificate of valid post-quantum
+32nd block (an anchor block; every 128th from block 17,225,968 to block 20,746,736, see below) must carry, under its block hash, a certificate of valid post-quantum
 validator seals, and a node does not finalize an anchor block without it: at least three Falcon-512
-seals at first (f+1 of nine), **six of nine, a full 2f+1 quorum, since block 14,961,456** (August 21,
-2026), and since block 17,047,600 (2026-09-04) a **hybrid** certificate of Falcon-512 AND
-SLH-DSA-SHA2-128s seals, six of nine of each scheme. From block 17,225,968 (schedule set on all nine
-validators on 2026-09-05) the anchor falls on every 128th block instead of every 32nd. Classical
-secp256k1 ECDSA QBFT still finalizes every block and validator identity is classical; the QBFT
+seals at first (f+1 of nine), six of nine, a full 2f+1 quorum, from block 14,961,456 (August 21,
+2026), and **seven of ten per scheme, the full 2f+1 quorum of the ten validators, since block
+20,715,632** (2026-09-29, AIP-22 stage 1); since block 17,047,600 (2026-09-04) the certificate is
+**hybrid**, Falcon-512 AND SLH-DSA-SHA2-128s seals. From block 17,225,968 (schedule set on all nine
+validators on 2026-09-05) the anchor fell on every 128th block instead of every 32nd, with both
+schemes at every anchor; since block 20,746,736 (AIP-22 stage 2) Falcon-512 is required at every
+32nd block again and SLH-DSA-SHA2-128s at every 128th. Since block 20,836,228 (AIP-22 stage 3) the
+header and `qbft_getValidatorsByBlockNumber` name the validators by post-quantum ids. Classical
+secp256k1 ECDSA QBFT still finalizes every block, and node identity and transport (RLPx) remain
+classical; the QBFT
 messages themselves carry post-quantum seals of their authors on the live fleet (emission since
 blocks 16,620,000 to 16,690,000), with refusal of unsealed messages armed for blocks 17,250,000 to
 17,700,000 (set 2026-09-05; see `anchor/README.md`, the arming table). Correction 2026-08-19: the

@@ -138,11 +138,13 @@ running a configuration the chain does not.
 
 ## The post-quantum header anchor: apply patch 0003 to follow the current chain
 
-Since block 13,014,000 every 32nd header of chain 2800, and from block 17,225,968 every 128th,
-carries a sixth element in its QBFT `extraData`: a certificate of validator post-quantum seals,
-universal since block 13,889,296, enforced at a minimum of three seals per anchor block (f+1 of
-nine) from 2026-08-14 and of six from block 14,961,456, for each scheme once the certificate became
-hybrid (Falcon-512 and SLH-DSA-SHA2-128s) at block 17,047,600. A node rejects an anchor block whose
+Since block 13,014,000 every 32nd header of chain 2800 (every 128th from block 17,225,968 to block
+20,746,736) carries a sixth element in its QBFT `extraData`: a certificate of validator post-quantum
+seals, universal since block 13,889,296, enforced at a minimum of three seals per anchor block (f+1
+of nine) from 2026-08-14, of six from block 14,961,456 and of seven, the full quorum of the ten
+validators, from block 20,715,632, for each scheme once the certificate became hybrid (Falcon-512
+and SLH-DSA-SHA2-128s) at block 17,047,600; since block 20,746,736 SLH-DSA seals are required at
+every 128th block only. A node rejects an anchor block whose
 certificate holds fewer valid seals than the schedule requires at its height. (Correction 2026-08-19:
 an earlier version of this paragraph said that from block 14,050,000 the network refuses to finalize
 any block without a post-quantum quorum; the per-block rule armed at that height is retired in the
@@ -332,8 +334,8 @@ export BESU_OPTS="\
 A node syncing from block 0 starts into the GENESIS validator set, which is small (three
 validators). The startup threshold guard (`PqAnchorThresholdGuard`) refuses to arm a seal threshold
 at or above that set's QBFT quorum, because a proposer at that set size could never gather it. The
-published schedule reaches K=3 (block 13,034,000) and K=6 (block 14,961,456), both unreachable at
-N=3, so without `aere.pq.anchor.minSealsCeiling` a from-genesis node refuses to start with
+published schedule reaches K=3 (block 13,034,000), K=6 (block 14,961,456) and K=7 (block
+20,715,632), all unreachable at N=3, so without `aere.pq.anchor.minSealsCeiling` a from-genesis node refuses to start with
 `AERE-PQC-THRESHOLD-01`. The ceiling lowers the EFFECTIVE threshold to what the genesis set supports
 (`quorum(3) - 1 = 1`) WITHOUT editing the published schedule, exactly as that guard's own message
 instructs (`--Xaere-pq-anchor-min-seals-max`). It does not weaken the post-quantum binding a

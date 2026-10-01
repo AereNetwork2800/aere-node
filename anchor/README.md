@@ -11,11 +11,11 @@ demonstrable from these files is marked as not demonstrable from these files.
 ## Scope boundary, stated first and not in a footnote
 
 **Consensus on Aere Network chain 2800 is classical secp256k1 ECDSA QBFT with a post-quantum
-checkpoint enforced every 128 blocks (every 32 until block 17,225,968).** This code is what adds the checkpoint, in two steps that
+checkpoint enforced every 32 blocks (every 128 from block 17,225,968 to block 20,746,736).** This code is what adds the checkpoint, in two steps that
 should not be confused:
 
 1. **The binding.** From block 13,014,000 the block hash of every anchored header (every 32nd
-   block, every 128th from block 17,225,968) commits to a Falcon-512 certificate signed by the validators. That is a binding, not a
+   block; every 128th from block 17,225,968 to block 20,746,736) commits to a Falcon-512 certificate signed by the validators. That is a binding, not a
    replacement: a rewrite of anchored history must also forge the post-quantum signatures.
 2. **The enforced minimum.** Since 2026-08-14 a node does not finalize an anchor block unless
    its certificate holds at least three valid Falcon-512 seals (f+1 of nine, the guarantee that at
@@ -29,12 +29,14 @@ should not be confused:
    uniform on all ten validators; the
    startup guard refuses any threshold above N - f = 7, the highest count reachable with the fault
    budget down. Blocks between anchors carry no Falcon seals and are finalized by ECDSA alone, so
-   the post-quantum guarantee is a checkpoint about every 75 seconds (128 blocks; about every 16
-   seconds at 32 blocks, before block 17,225,968), not a per-block quorum.
+   the post-quantum guarantee is a checkpoint about every 20 seconds (32 blocks since block 20,746,736;
+   128 blocks, about 75 seconds, from block 17,225,968 to block 20,746,736; 32 blocks, about 16 seconds,
+   before that), not a per-block quorum.
 3. **The hybrid certificate.** Since block 17,047,600 (2026-09-04) the certificate is the v2, scheme-tagged
-   form `RLP[2, [[scheme, index, signature], ...]]` and carries Falcon-512 (lattice) AND SLH-DSA-SHA2-128s
-   (hash-based) seals; the enforced minimum applies to EACH scheme on its own, at least six of nine valid
-   seals of each, and every SLH-DSA seal must sit at an index that also carries a valid Falcon seal. Properties:
+   form `RLP[2, [[scheme, index, signature], ...]]` and carries Falcon-512 (lattice) seals, with SLH-DSA-SHA2-128s
+   (hash-based) seals as well at every anchor until block 20,746,736 and at every 128th block since (item 4);
+   the enforced minimum applies to EACH scheme required at that anchor on its own, at least six of nine valid
+   seals of each at that time (seven of ten since block 20,715,632), and every SLH-DSA seal must sit at an index that also carries a valid Falcon seal. Properties:
    `aere.pq.anchorV2Block=17047600`, `aere.pq.hybrid.attachBlock=17047568`,
    `aere.pq.schemeSchedule=17047568:falcon-512+slh-dsa-sha2-128s`, `aere.pq.hybridRegistry` (the epoch-2 key
    manifest, also published under `/pq/manifests/`). The fleet schedule carries one dated step,
@@ -48,7 +50,7 @@ should not be confused:
    on every reading node on 2026-09-05: from block 17,225,968 an anchor falls on every 128th block instead
    of every 32nd. Each hybrid certificate adds about 53 KB to its header; quartering the frequency divides
    that cost by four without touching the rule, the thresholds or the schemes. Until that height the
-   interval is 32, and the checkpoint above becomes one about every 64 seconds after it.
+   interval was 32, and from it to block 20,746,736 the checkpoint was one about every 75 seconds.
 
 Correction 2026-08-19: the fleet was also configured on 2026-08-15 with `aere.falcon.forkBlock`
 at 14,050,000, intended as a per-block blocking Falcon quorum. In the shipped code that rule
@@ -108,7 +110,8 @@ defend yourself"; it is "you cannot make the attacker pay, on your own."
 ground.** What it addresses is the case where key-evolving signatures stop working. Their guarantee
 rests on a validator's old key being *gone* once deleted. Against an adversary with a
 cryptographically relevant quantum computer, an old secp256k1 key does not need to have been kept or
-stolen. QBFT headers carry validator addresses rather than public keys, but every seal a validator
+stolen. QBFT headers carried validator addresses rather than public keys (post-quantum ids since block
+20,836,228, AIP-22 stage 3), but every commit seal a validator
 ever wrote is an ECDSA signature from which its public key can be recovered, and those seals are in
 the chain forever. From the public key, a quantum adversary derives the private one. Deleting the
 private key buys nothing, because the chain reconstructs it. The certificate under the block hash is what still has to be forged, and forging it requires
@@ -171,7 +174,7 @@ This matters more than the file list, so it is stated before it.
 | Layer | In this directory | Armed on chain 2800 |
 |---|---|---|
 | Anchor certificate under the block hash | yes | **yes**, since block 13,014,000 |
-| Enforced minimum seals at an anchor height | yes | **yes**, 6 of 9 since 14,961,456 |
+| Enforced minimum seals at an anchor height | yes | **yes**, 7 of 10 per scheme since 20,715,632 (6 from 14,961,456) |
 | Legacy per-block Falcon rule (`aere.falcon.forkBlock`) | yes | **no** — retired at the anchor block |
 | Post-quantum seal on PREPARE, emission | yes | **yes**, since block 16,690,000 |
 | Post-quantum seal on PREPARE, enforcement | yes | **armed for block 17,700,000** (set 2026-09-05) |
@@ -180,14 +183,14 @@ This matters more than the file list, so it is stated before it.
 | Post-quantum seal on ROUND-CHANGE, emission / enforcement | yes | **yes**, since block 16,660,000 / **armed for block 17,550,000** |
 | Post-quantum seal on COMMIT, emission / enforcement | yes | **yes**, since the anchor / **armed for block 17,250,000** |
 | Hybrid Falcon + SLH-DSA certificate (v2) | yes | **yes**, since block 17,047,600 (2026-09-04) |
-| Anchor interval 128 (`aere.pq.anchorIntervalSchedule`) | yes | **armed for block 17,225,968** (set 2026-09-05) |
-| Per-scheme anchor intervals, Falcon-512 every 32 and SLH-DSA every 128 (AIP-22 stage 2, `scheme/interval` steps in `aere.pq.schemeSchedule`) | yes (added 2026-09-23) | **no**; proven on testnet 28001 only |
-| Post-quantum validator identity and the v3 key registry (AIP-22 stage 3, `aere.pq.identityBlock`, `aere.pq.registryV3`) | yes (added 2026-09-23) | **no**; proven on testnet 28001 only |
-| Sealing keys read from the v3 epochs, key rotation under an id (AIP-22 stage 3b, `aere.pq.registryV3.keysFrom`, `aere.falcon.keys.next`) | yes (added 2026-09-23) | **no**; proven on testnet 28001 only |
+| Anchor interval 128 (`aere.pq.anchorIntervalSchedule`) | yes | **yes**, from block 17,225,968 to block 20,746,736 (set 2026-09-05) |
+| Per-scheme anchor intervals, Falcon-512 every 32 and SLH-DSA every 128 (AIP-22 stage 2, `scheme/interval` steps in `aere.pq.schemeSchedule`) | yes (added 2026-09-23) | **yes**, since block 20,746,736 (2026-09-29) |
+| Post-quantum validator identity and the v3 key registry (AIP-22 stage 3, `aere.pq.identityBlock`, `aere.pq.registryV3`) | yes (added 2026-09-23) | **yes**, since block 20,836,228 (2026-09-30) |
+| Sealing keys read from the v3 epochs, key rotation under an id (AIP-22 stage 3b, `aere.pq.registryV3.keysFrom`, `aere.falcon.keys.next`) | yes (added 2026-09-23) | **keys read from the v3 epoch since block 20,836,228**; no key rotated on chain 2800 |
 | Message authorship from VERIFIED post-quantum seals, with the startup guards AERE-PQC-FIN-01/02/03 (AIP-22 stage 4, `aere.pq.finalityBlock`) | yes (added 2026-09-23) | **no**; proven on testnet 28001 only (H_fin 3,117,000) |
 | Checkpoint option, a header rule that refuses another hash at a checkpoint height (AIP-22 stage 4, `aere.pq.checkpoint`) | yes (added 2026-09-23) | **no**; not configured anywhere |
 | Headers without ECDSA committed seals, sealed by the proposer's post-quantum seal as extraData element 6 (AIP-22 stage 5, `aere.pq.headerBlock`, guards AERE-PQC-HDR-01/02) | yes (added 2026-09-23) | **no**; proven on testnet 28001 only (H_hdr 3,131,000) |
-| The hybrid (SLH-DSA) seal of a commit judged, from the v3 key height, with the key of the v3 epoch in force (a rotated row signs with its new key) | yes (corrected 2026-09-23) | **no** (no v3 epoch on chain 2800); on testnet 28001 since 2026-09-23 22:51Z |
+| The hybrid (SLH-DSA) seal of a commit judged, from the v3 key height, with the key of the v3 epoch in force (a rotated row signs with its new key) | yes (corrected 2026-09-23) | **yes**, since block 20,836,228 (the v3 epoch of chain 2800); on testnet 28001 since 2026-09-23 22:51Z |
 
 Everything not yet in force is **disarmed by absence or by height, never by a flag**: the properties that arm them
 are unset, and unset means never. Each refuses loudly on a value it cannot parse rather than booting
@@ -297,8 +300,9 @@ sentence. Someone else has to do the verifying, which is why it is here.
 
 ## Terminology, used precisely
 
-**A certificate at an anchor height is signed by at least six validators, since block 14,961,456
-(August 21, 2026). It was f+1 before that, and this paragraph said so. Between that date and
+**A certificate at an anchor height is signed by at least seven validators since block 20,715,632
+(2026-09-29), and was signed by at least six from block 14,961,456 (August 21, 2026). It was f+1
+before that, and this paragraph said so. Between that date and
 2026-09-11 six WAS the 2f+1 quorum of a nine-validator set; from 2026-09-11 until block 20,715,632,
 with ten validators, the quorum was seven and six was not one, so we did not call it a quorum. From
 block 20,715,632 (AIP-22 stage 1, armed 2026-09-29) the minimum is seven, the 2f+1 quorum of ten, and there it
@@ -307,14 +311,15 @@ is worth keeping in view rather than deleting, because it is the difference betw
 different claims. f+1 signatures guarantee only that at least one honest validator signed. A quorum
 of 2f+1 is the same count QBFT itself requires to agree on the block. Between 14,961,456 and
 2026-09-11 the post-quantum certificate at an anchor height was backed by as many validators as the
-block itself; with ten validators it is backed by six of the seven the block needs, which is more
-than f+1 and less than the block's own quorum. Raising it to seven is a deliberate decision with a
-liveness cost, and it has not been taken.
+block itself; from 2026-09-11 until block 20,715,632, with ten validators, it was backed by six of
+the seven the block needs, more than f+1 and less than the block's own quorum. Raising it to seven
+was a deliberate decision with a liveness cost, taken for block 20,715,632 (AIP-22 stage 1); since
+then the certificate at an anchor height is again backed by as many validators as the block itself.
 
 Two things follow, and both should be said rather than left to be discovered. The word "quorum"
-applies **only at anchor heights** - about every 128th block (every 32nd until block 17,225,968); the blocks between them carry no Falcon
+applies **only at anchor heights** - every 32nd block (every 128th from block 17,225,968 to block 20,746,736); the blocks between them carry no Falcon
 seals at all and are finalized by ECDSA alone, so "a post-quantum quorum on every block" would be
-false. And the higher threshold costs liveness margin: at K=6 of ten, four late validators are
+false. And the higher threshold costs liveness margin: at K=7 of ten, four late validators are
 enough to stall an anchor block, where K=3 tolerated seven. That trade was made deliberately, and it
 is the reason the threshold is a configured schedule rather than a constant.
 
