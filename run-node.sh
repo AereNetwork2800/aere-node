@@ -251,7 +251,8 @@ mkdir -p "$DATA_PATH"
 # to the current set, not a history-verification property) is relaxed to one. Real anchor blocks
 # carry far more than one seal (measured 2026-09-12 on the live chain: 14 to 20 in total, seven to ten
 # per half since the certificate became hybrid), so all import cleanly. With the ceiling set the node
-# shouts one ERROR per anchor by design (AERE-PQC-EMG-CEILING-01); RUN-A-NODE.md says what that is and
+# shouts one ERROR per imported block by design (AERE-PQC-EMG-CEILING-01; one per anchor before patch 0008, measured
+# 2026-10-01); RUN-A-NODE.md says what that is, how to run without it once synced, and
 # what a real refusal looks like instead. A validator, which starts into the full set and
 # proposes, does not set this.
 ANCHOR_MIN_SEALS_CEILING="${AERE_ANCHOR_MIN_SEALS_CEILING:-1}"

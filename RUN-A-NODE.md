@@ -258,9 +258,10 @@ classes missing and 56 with different code, so the comparison can tell them apar
 from this recipe, started on a database that ended at block 20,836,227, imported block 20,836,228 and
 went on with ten peers and no refusal (20,840,327 within two minutes).
 
-A follower started with `run-node.sh` logs `AERE-PQC-EMG-CEILING-01` at ERROR level while it
-imports: that is the emergency seal-count ceiling the script sets for followers (see the comment
-above `ANCHOR_MIN_SEALS_CEILING` in the script), not a refusal. A refusal names the block and the
+A follower started with `run-node.sh` logs `AERE-PQC-EMG-CEILING-01` at ERROR level for every block
+it imports: that is the emergency seal-count ceiling the script sets for followers (see the comment
+above `ANCHOR_MIN_SEALS_CEILING` in the script and the section on the configuration below), not a
+refusal. A refusal names the block and the
 rule that refused it.
 
 ---
@@ -385,7 +386,9 @@ does not set this.
 
 **What you will see in the log, and why it is not an incident.** With this ceiling set, the node
 prints a red startup banner (`AERE-PQC-EMG-BANNER-01`, "starting with 1 POST-QUANTUM SAFETY
-CONTROL lowered") and then one ERROR line **per anchor block**:
+CONTROL lowered") and then one ERROR line **per imported block** (measured 2026-10-01 on a build with
+patch 0008: 148,076 such lines for 148,076 consecutive heights; before patch 0008 it was one line
+per anchor block):
 
 ```
 ERROR | PqEmergencyShoutRule | AERE PQC EMERGENCY [AERE-PQC-EMG-CEILING-01]: height N validated
