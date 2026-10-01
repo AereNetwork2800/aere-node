@@ -20,11 +20,10 @@ should not be confused:
 2. **The enforced minimum.** Since 2026-08-14 a node does not finalize an anchor block unless
    its certificate holds at least three valid Falcon-512 seals (f+1 of nine, the guarantee that at
    least one honest validator signed; eight or nine are carried in practice). Raised at block
-   14,961,456 (August 21, 2026): the enforced minimum became **six**, which at that time was a full
-   2f+1 quorum of the nine-validator set, the same count QBFT itself required to agree on the block.
+   14,961,456 (August 21, 2026): the enforced minimum became **six**, which at that time was as many as the 2f+1 quorum of the nine-validator set, the same count QBFT itself required to agree on the block.
    From 2026-09-11 the set was ten and QBFT's quorum seven, so the same six was above f+1 and
    below the quorum: the threshold had not moved, the set had. **From block 20,715,632 (AIP-22 stage 1,
-   armed 2026-09-29) the enforced minimum is seven, again a full 2f+1 quorum of the ten-validator set.**
+   armed 2026-09-29) the enforced minimum is seven, again as many as the 2f+1 quorum of the ten-validator set.** The seals prove those validators signed the block, not that it was decided (AIP-22 erratum, 2026-10-01).
    The schedule is `aere.pq.anchorMinSeals=13014000:0,13034000:3,14961456:6,17102384:0,17102416:6,20715632:7`,
    uniform on all ten validators; the
    startup guard refuses any threshold above N - f = 7, the highest count reachable with the fault

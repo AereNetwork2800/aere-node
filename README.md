@@ -18,9 +18,8 @@ Consensus on chain 2800 is **hybrid post-quantum in a precise and limited sense*
 mechanism: the QBFT header anchor in `anchor/` and `patches/0003`. Since 2026-08-14 every
 32nd block (an anchor block; every 128th from block 17,225,968 to block 20,746,736, see below) must carry, under its block hash, a certificate of valid post-quantum
 validator seals, and a node does not finalize an anchor block without it: at least three Falcon-512
-seals at first (f+1 of nine), six of nine, a full 2f+1 quorum, from block 14,961,456 (August 21,
-2026), and **seven of ten per scheme, the full 2f+1 quorum of the ten validators, since block
-20,715,632** (2026-09-29, AIP-22 stage 1); since block 17,047,600 (2026-09-04) the certificate is
+seals at first (f+1 of nine), six of nine, as many as the 2f+1 quorum, from block 14,961,456 (August 21,
+2026), and **seven of ten per scheme, as many as the 2f+1 quorum of the ten validators, since block 20,715,632** (2026-09-29, AIP-22 stage 1; the seals prove those validators signed the block, not that it was decided, per the AIP-22 erratum of 2026-10-01); since block 17,047,600 (2026-09-04) the certificate is
 **hybrid**, Falcon-512 AND SLH-DSA-SHA2-128s seals. From block 17,225,968 (schedule set on all nine
 validators on 2026-09-05) the anchor fell on every 128th block instead of every 32nd, with both
 schemes at every anchor; since block 20,746,736 (AIP-22 stage 2) Falcon-512 is required at every

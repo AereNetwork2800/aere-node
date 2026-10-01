@@ -435,13 +435,11 @@ that also carries a valid Falcon seal [MEASURED 2026-09-05, 400 consecutive anch
 `anchor/consensus/common/.../PqAnchorV2.java`, `PqSchemeSchedule.java`; the public verifier
 `tools/verify-anchor.mjs`). The enforced minimum number of valid seals is a height
 schedule: 0 from 13,014,000 (warm-up), 3 from 13,034,000 (f+1 of the nine validators of that time; enforced on the fleet since
-2026-08-14), 6 from block 14,961,456 (of nine then, a full 2f+1 quorum at that size, and below the ten-validator quorum of seven from 2026-09-11), and **7 from block 20,715,632** (AIP-22 stage 1, the full 2f+1 quorum of the ten validators, the same count QBFT itself
-requires) (source: `anchor/README.md`, "Scope boundary"; `RUN-A-NODE.md`, the anchor section).
+2026-08-14), 6 from block 14,961,456 (of nine then, as many as the 2f+1 quorum at that size, and below the ten-validator quorum of seven from 2026-09-11), and **7 from block 20,715,632** (AIP-22 stage 1, as many as the 2f+1 quorum of the ten validators, the same count QBFT itself requires; the seals prove those validators signed the block, not that it was decided, per the AIP-22 erratum of 2026-10-01) (source: `anchor/README.md`, "Scope boundary"; `RUN-A-NODE.md`, the anchor section).
 
 The defensible sentence, and the only form this document endorses: *every anchor block (every
 32nd block; every 128th from 17,225,968 to 20,746,736) does not
-finalize without a certificate of at least seven valid Falcon-512 validator seals, the full quorum of the ten validators, under its
-hash (seven since block 20,715,632; six from block 14,961,456 and three before it; see the schedule and the historical windows)*. Blocks between
+finalize without a certificate of at least seven valid Falcon-512 validator seals, as many as the quorum of the ten validators, under its hash (seven since block 20,715,632; six from block 14,961,456 and three before it; see the schedule and the historical windows)*. Blocks between
 anchors carry no Falcon seals in the header and their header is finalized by the ECDSA committed
 seals alone. *Amended 2026-09-17:* the consensus MESSAGES that produce every block (proposal,
 prepare, commit, round-change) carry and require post-quantum seals since 2026-09-08 (section
@@ -469,7 +467,7 @@ can be certified over the undecided sibling of the decided block, with honest va
 at the height of the last anchor's parent the validators sealed that sibling in rounds that did not
 decide it (an adversary that controls the order of messages across three round changes at that
 height can bring that about); the rewrite can then reach the anchor's parent, one block deeper than
-the bound above. Before stage 5 of AIP-22 (not activated on chain 2800) forging the headers takes a
+the bound above. Before stage 5 of AIP-22 (on chain 2800 stages 1 to 3 are active, stage 5 is not) forging the headers takes a
 quorum of classical keys, which this adversary holds and a single validator does not; from stage 5
 the anchor's header needs its proposer's Falcon-512 seal, which this adversary lacks and a single
 validator has. Measured in a test fixture with the production rules; not exercised on any network.

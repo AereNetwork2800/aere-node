@@ -141,8 +141,7 @@ running a configuration the chain does not.
 Since block 13,014,000 every 32nd header of chain 2800 (every 128th from block 17,225,968 to block
 20,746,736) carries a sixth element in its QBFT `extraData`: a certificate of validator post-quantum
 seals, universal since block 13,889,296, enforced at a minimum of three seals per anchor block (f+1
-of nine) from 2026-08-14, of six from block 14,961,456 and of seven, the full quorum of the ten
-validators, from block 20,715,632, for each scheme once the certificate became hybrid (Falcon-512
+of nine) from 2026-08-14, of six from block 14,961,456 and of seven, as many as the quorum of the ten validators (the seals prove those validators signed the block, not that it was decided, per the AIP-22 erratum of 2026-10-01), from block 20,715,632, for each scheme once the certificate became hybrid (Falcon-512
 and SLH-DSA-SHA2-128s) at block 17,047,600; since block 20,746,736 SLH-DSA seals are required at
 every 128th block only. A node rejects an anchor block whose
 certificate holds fewer valid seals than the schedule requires at its height. (Correction 2026-08-19:

@@ -41,8 +41,7 @@ The post-quantum anchor is designed so you do not have to take our word for it: 
 13,014,000 every 32nd block (every 128th from block 17,225,968 to block 20,746,736) carries a
 post-quantum certificate (Falcon-512, and from block 17,047,600 also SLH-DSA-SHA2-128s, at every
 128th block since block 20,746,736), and the block hash covers it. Since block 20,715,632 that
-certificate requires at least seven valid seals of each scheme, the full quorum of the ten
-validators (six from block 14,961,456, six of nine validators then). The verifier is
+certificate requires at least seven valid seals of each scheme, as many as the quorum of the ten validators (six from block 14,961,456, six of nine validators then); the seals prove those validators signed the block, not that it was decided (AIP-22 erratum, 2026-10-01). The verifier is
 public, the signatures are in the headers, and the check runs against any node — ours or your own.
 
 ## Reporting a vulnerability
