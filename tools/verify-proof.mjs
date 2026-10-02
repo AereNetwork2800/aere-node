@@ -27,11 +27,13 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { keccak_256 } from '@noble/hashes/sha3';
+import { pathToFileURL } from 'node:url';
+import { rlpDecode, mptGet } from './mpt.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const NOTARY = { 2800: '0x4aB392c4Aca7D9D4C16c0b60a9514c5025bd58c7', 28001: '0x70099E62735500AA2F85B60C518551a57B202d54' };
-const RPC_DEFAULT = { 2800: 'https://rpc.aere.network', 28001: 'https://testnet-rpc.aere.network' };
-const MANIFESTS_DEFAULT = { 2800: 'https://aere.network/pq/manifests', 28001: 'https://testnet-rpc.aere.network/pq/manifests' };
+export const NOTARY = { 2800: '0x4aB392c4Aca7D9D4C16c0b60a9514c5025bd58c7', 28001: '0x70099E62735500AA2F85B60C518551a57B202d54' };
+export const RPC_DEFAULT = { 2800: 'https://rpc.aere.network', 28001: 'https://testnet-rpc.aere.network' };
+export const MANIFESTS_DEFAULT = { 2800: 'https://aere.network/pq/manifests', 28001: 'https://testnet-rpc.aere.network/pq/manifests' };
 // keccak256 of the AereNotary runtime code (the same bytes on 2800 and 28001): an address whose account proves another code hash
 // is not the notary, whatever the endpoint says
 const NOTARY_CODEHASH_FULL = '8eaa924081e9718fcee05ae64fadaa1815437ebbbcef5b87317c5879050452ce';
@@ -44,35 +46,15 @@ const stop = (code) => { process.exitCode = code; throw new Stop(); };
 const hexb = (h) => Buffer.from(String(h).replace(/^0x/, '').replace(/^(.(..)*)$/, '0$1'), 'hex');
 const keccak = (b) => Buffer.from(keccak_256(b));
 const encLen = (n, off) => { if (n < 56) return Buffer.from([off + n]); const l = Buffer.from(n.toString(16).replace(/^(.(..)*)$/, '0$1'), 'hex'); return Buffer.concat([Buffer.from([off + 55 + l.length]), l]); };
-function rlpEncode(x) {
+export function rlpEncode(x) {
   if (Array.isArray(x)) { const body = Buffer.concat(x.map(rlpEncode)); return Buffer.concat([encLen(body.length, 0xc0), body]); }
   const b = Buffer.from(x);
   if (b.length === 1 && b[0] < 0x80) return b;
   return Buffer.concat([encLen(b.length, 0x80), b]);
 }
 const scalar = (h) => { const n = BigInt(h); return n === 0n ? Buffer.alloc(0) : hexb(n.toString(16)); };
-function rlpDecode(buf) {
-  const [v, end] = dec(buf, 0);
-  if (end !== buf.length) throw new Error('trailing bytes after an RLP item');
-  return v;
-  function dec(b, o) {
-    const p = b[o];
-    if (p === undefined) throw new Error('RLP runs past its input');
-    if (p < 0x80) return [b.subarray(o, o + 1), o + 1];
-    if (p < 0xb8) return [b.subarray(o + 1, o + 1 + p - 0x80), o + 1 + p - 0x80];
-    if (p < 0xc0) { const l = p - 0xb7; const n = Number(BigInt('0x' + b.subarray(o + 1, o + 1 + l).toString('hex'))); return [b.subarray(o + 1 + l, o + 1 + l + n), o + 1 + l + n]; }
-    let n, s;
-    if (p < 0xf8) { n = p - 0xc0; s = o + 1; } else { const l = p - 0xf7; n = Number(BigInt('0x' + b.subarray(o + 1, o + 1 + l).toString('hex'))); s = o + 1 + l; }
-    const out = []; let q = s;
-    while (q < s + n) { const [x, r] = dec(b, q); out.push(x); q = r; }
-    if (q !== s + n) throw new Error('RLP list length mismatch');
-    return [out, s + n];
-  }
-}
-// The on-chain hash of a QBFT header: extraData re-encoded as [vanity, validators, vote, round 0, no commit seals], the certificate
-// and the proposer seal left out (they are outside the hash). This mirrors the re-encoding in verify-anchor.mjs; if the two ever
-// drifted, the check below would FAIL (the hash would not match), never pass.
-function onchainHash(b) {
+/** the hash the chain gives a header: QBFT strips the committed seals and zeroes the round before hashing (CLAUDE.md s.2) */
+export function onchainHash(b) {
   const e = rlpDecode(hexb(b.extraData));
   const extra = rlpEncode([e[0], e[1], e[2], Buffer.alloc(0), []]);
   const f = [hexb(b.parentHash), hexb(b.sha3Uncles), hexb(b.miner), hexb(b.stateRoot), hexb(b.transactionsRoot), hexb(b.receiptsRoot),
@@ -86,45 +68,9 @@ function onchainHash(b) {
   if (b.balHash != null) f.push(hexb(b.balHash));
   return '0x' + keccak(rlpEncode(f)).toString('hex');
 }
-// A Merkle-Patricia proof (eth_getProof): the value at keccak(key) under root, or null when the proof shows it absent. Every node
-// is looked up by its own hash, starting from the root, so a node the endpoint added or changed is simply never reached.
-function mptGet(root, hashedKey, proof) {
-  const byHash = new Map(proof.map((p) => { const b = hexb(p); return [keccak(b).toString('hex'), b]; }));
-  const nib = (buf) => { const o = []; for (const x of buf) o.push(x >> 4, x & 15); return o; };
-  let key = nib(hashedKey), ref = hexb(root);
-  for (let depth = 0; depth < 70; depth++) {
-    let node;
-    if (Buffer.isBuffer(ref)) {
-      const raw = byHash.get(ref.toString('hex'));
-      if (!raw) throw new Error('the proof is missing the node ' + ref.toString('hex').slice(0, 16) + '..');
-      node = rlpDecode(raw);
-    } else node = ref;
-    if (!Array.isArray(node)) throw new Error('a proof node is not a list');
-    if (node.length === 17) {
-      if (key.length === 0) return node[16].length ? node[16] : null;
-      const next = node[key[0]]; key = key.slice(1);
-      if (Array.isArray(next)) { ref = next; continue; }
-      if (next.length === 0) return null;
-      if (next.length !== 32) throw new Error('a branch child is neither a hash nor an inline node');
-      ref = next; continue;
-    }
-    if (node.length === 2) {
-      const enc = nib(node[0]); const flag = enc[0];
-      if (flag > 3) throw new Error('bad hex-prefix flag');
-      const p = enc.slice(flag % 2 === 1 ? 1 : 2);
-      const matches = key.length >= p.length && p.every((n, i) => key[i] === n);
-      if (flag >= 2) return matches && key.length === p.length ? node[1] : null;
-      if (!matches) return null;
-      key = key.slice(p.length);
-      const next = node[1];
-      if (Array.isArray(next)) { ref = next; continue; }
-      if (next.length !== 32) throw new Error('an extension child is not a hash');
-      ref = next; continue;
-    }
-    throw new Error('a proof node with ' + node.length + ' items');
-  }
-  throw new Error('the proof is deeper than any key');
-}
+// rlpDecode and mptGet live in mpt.mjs since 2026-10-02 (shared with verify-anchor.mjs, which proves the anchor contract's slot 0
+// under the certified parent state, AIP-24 C4 (b)); re-exported here so that nothing that imported them from this file changes.
+export { rlpDecode, mptGet };
 const level = (name, state, detail) => ({ level: name, state, detail });
 
 // ---------- levels 1 and 2 ----------
@@ -158,7 +104,7 @@ function signature(env, text) {
 }
 
 // ---------- level 4 ----------
-async function finality(env, o) {
+export async function finality(env, o) {
   if (!o.rpcGiven && !env.notarization) return level('finality', 'ABSENT', 'no notarization claimed and no --rpc given');
   const rpc = async (method, params) => {
     const r = await fetch(o.rpc, { method: 'POST', headers: { 'content-type': 'application/json', 'user-agent': 'aere-verify-proof/1' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
@@ -219,6 +165,11 @@ async function finality(env, o) {
 }
 
 // ---------- main ----------
+// 2026-10-02 (AIP-24, L1): the finality path and its helpers are exported so that verify-shield.mjs (tools/aere-quantum-shield)
+// judges a period head H_n through the SAME function, on a live endpoint or on a captured package replayed locally, instead of a
+// second copy of this logic. Run as a program, this file behaves exactly as before; imported, it runs nothing.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();
+async function main() {
 const args = process.argv.slice(2);
 const opt = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : null; };
 const file = args.find((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1].startsWith('--') && args[i - 1] !== '--json'));
@@ -245,3 +196,4 @@ else {
   console.log(`VERDICT: ${verdict}`);
 }
 process.exitCode = failed ? 1 : unmeasured ? 2 : 0;
+}

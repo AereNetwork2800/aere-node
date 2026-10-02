@@ -54,6 +54,7 @@ import { secp256k1 } from '@noble/curves/secp256k1';
 import fs from 'node:fs';
 import path from 'node:path';
 import { verifyFalcon512, fromHex } from './falcon512.mjs';
+import { accountAt, slotAt } from './mpt.mjs';
 // Early refusals stop through stop(1), not process.exit(1): on Windows (Node 24), process.exit() right after a fetch aborts node
 // inside libuv while the HTTP sockets close, and the caller sees exit code 127 instead of 1 (measured 2026-09-27: 8 of 8 runs; with
 // stop(), 6 of 6 runs exit 1). stop() prints nothing itself, sets the code, and throws a marker that the handler below swallows, so the
@@ -264,7 +265,12 @@ for (const m of index.manifests) {
   }
   // leg 5: the on-chain pin. keccak256(addr20 || pk, row by row) must equal slot 0 of the immutable
   // anchor contract, and that contract must be the 11-byte read-only getter (no SSTORE anywhere).
-  let pinOk = false, pinNote = 'no anchorContract in index';
+  // 2026-10-02 (AIP-24 C4 (b)): the slot is no longer read at 'latest' from the endpoint (eth_getStorageAt / eth_getCode, which an
+  // endpoint can answer as it likes). It is PROVEN below, after the anchors: eth_getProof of the anchor contract under the state root
+  // of the parent of the newest VERIFIED anchor, the header the certificate's seals signed, so a lying endpoint cannot hand this tool
+  // a pin of its choosing. Here the manifest is judged on what does not need the chain: sha256, rows, chain, format; `pin` is filled
+  // in below (true / false / null when it could not be measured).
+  let pinOk = null, pinNote = 'no anchorContract in index', want = null;
   if (!m.anchorContract && m.pin === 'genesis') {
     // testnetul pinuieste manifestul in configuratia genezei (pqRegistryHash), care nu se citeste prin RPC:
     // legatura e in fisierul de geneza pe care il rulezi deja, nu una pe care unealta o poate verifica aici.
@@ -272,21 +278,14 @@ for (const m of index.manifests) {
   }
   if (m.anchorContract) {
     const pre = Buffer.concat(rows.flatMap(r => [hex(r.addr), Buffer.from(r.pk)]));
-    const want = '0x' + keccak(pre).toString('hex');
-    try {
-      const slot0 = await rpc('eth_getStorageAt', [m.anchorContract, '0x0', 'latest']);
-      const code = await rpc('eth_getCode', [m.anchorContract, 'latest']);
-      const getter = code.toLowerCase() === '0x60005460005260206000f3';
-      pinOk = slot0.toLowerCase() === want.toLowerCase() && getter;
-      pinNote = (slot0.toLowerCase() === want.toLowerCase() ? 'slot 0 matches' : 'slot 0 MISMATCH (' + slot0.slice(0, 10) + ' vs ' + want.slice(0, 10) + ')') +
-        (getter ? ', contract is the read-only getter' : ', contract code is NOT the known read-only getter');
-    } catch (e) { pinNote = 'pin unmeasured: ' + e.message; }
+    want = '0x' + keccak(pre).toString('hex');
+    pinNote = 'slot 0 of ' + m.anchorContract + ' judged below, under the state of the certified parent of the newest verified anchor';
   }
-  const good = shaOk && pinOk && rowsOk === man.count && Number(man.chainId) === CHAIN_ID && Number(man.formatVersion) === FORMAT_VERSION;
+  const good = shaOk && rowsOk === man.count && Number(man.chainId) === CHAIN_ID && Number(man.formatVersion) === FORMAT_VERSION;
   if (!good) manifestBad++;
   console.log('  bindHeight ' + String(man.bindHeight).padEnd(10) + ' ' + m.file.padEnd(26) + ' rows ' + rowsOk + '/' + man.count +
     '   sha256 ' + (shaOk ? 'matches index' : 'MISMATCH') + '   on-chain pin: ' + pinNote + (rowsBad.length ? '   BAD rows: ' + rowsBad.join(' ') : '') + (good ? '' : '   <-- FAIL'));
-  manifests.push({ bindHeight: Number(man.bindHeight), count: man.count, rows, good });
+  manifests.push({ bindHeight: Number(man.bindHeight), count: man.count, rows, good, file: m.file, anchorContract: m.anchorContract || null, want, pin: pinOk });
 }
 manifests.sort((a, b) => a.bindHeight - b.bindHeight);
 const manifestAt = (h) => [...manifests].reverse().find(m => m.bindHeight <= h) || null;
@@ -498,6 +497,7 @@ let lapseNotEnforced = 0;
 // The ANCHOR_REPORT keys below are unchanged (the AIP-23 verifier reads them).
 let newestOk = null;
 let newestParentHash = null; // the hash of block newestOk - 1 the verified seals signed (M(parent)), for ANCHOR_REPORT
+let newestParent = null; // that parent's header as served, re-encoded above to the certified hash: its stateRoot is bound to the seals
 // ce scheme au fost CHIAR verificate: rezumatul final nu are voie sa numeasca o schema pe care nu a vazut-o
 const schemesSeen = new Set();
 let cursor = anchor;
@@ -633,7 +633,7 @@ for (let i = 0; i < COUNT; i++) {
     && unknownScheme.length === 0 && unknownIndex.length === 0
     && notValidator.length === 0 && noKey.length === 0 && unbound.length === 0 && duplicate.length === 0;
   const summary = Object.entries(perScheme).map(([nm, c]) => c + ' ' + nm).join(' + ');
-  if (good) { ok++; if (newestOk === null) { newestOk = h; newestParentHash = String(parent.hash).toLowerCase(); } console.log(h + '  OK: bound under block hash' + (isV2 ? ' (v2, scheme-tagged)' : '') + ', ' + n + ' seals (' + summary + '), all valid and from distinct validators of block ' + (h - 1) + ', the set its own header lists (' + (h - 1 >= KEYS_FROM && v3EpochAt(h - 1) ? 'keys of the registry v3 epoch ' + v3EpochAt(h - 1).bindHeight : 'manifest ' + man.bindHeight) + ')'
+  if (good) { ok++; if (newestOk === null) { newestOk = h; newestParentHash = String(parent.hash).toLowerCase(); newestParent = parent; } console.log(h + '  OK: bound under block hash' + (isV2 ? ' (v2, scheme-tagged)' : '') + ', ' + n + ' seals (' + summary + '), all valid and from distinct validators of block ' + (h - 1) + ', the set its own header lists (' + (h - 1 >= KEYS_FROM && v3EpochAt(h - 1) ? 'keys of the registry v3 epoch ' + v3EpochAt(h - 1).bindHeight : 'manifest ' + man.bindHeight) + ')'
     + (lapseAt(h) ? '; judged at K=' + MIN_SEALS + ', the threshold in force in the dated window ' + lapseAt(h).first + '..' + lapseAt(h).last + ' (' + lapseAt(h).date + '), digest and order required as everywhere' : '')); }
   else if (envBlocked) {
     unmeasured++;
@@ -653,6 +653,49 @@ for (let i = 0; i < COUNT; i++) {
       (orderOk ? '' : ' seals not in the one accepted order (' + (isV2 ? '(index, scheme)' : 'index') + ' strictly increasing): ' + rowsOf.map(r => (isV2 ? r.idx + '/' + r.scheme : r.idx)).join(',')) +
       (lapseAt(h) ? ' (inside the dated window ' + lapseAt(h).first + '..' + lapseAt(h).last + ' only the threshold was lowered, to ' + lapseAt(h).minSeals + ')' : '') +
       (isV2 && !slhDsa && rowsOf.some(r => r.scheme === 2) ? ' (SLH-DSA verifier not installed: npm install @noble/post-quantum)' : ''));
+  }
+}
+
+// 5. ON-CHAIN PIN, proven under the certified state (2026-10-02, AIP-24 C4 (b)). For every key manifest the index binds to an anchor
+// contract, eth_getProof of that contract at the PARENT of the newest verified anchor: the account must exist under that header's
+// state root (the header re-encodes to the hash the seals signed, so the root is certified), its code hash must be the 11-byte
+// read-only getter, and slot 0, proven under the account's storage root, must hold keccak256(addr || pk over the rows). An endpoint
+// that keeps no state for that block makes the pin UNMEASURED (exit 2), never VERIFIED; a proof that does not hold, or a value that
+// is not the manifest's hash, is a FAIL of that manifest.
+const GETTER_CODEHASH = keccak(Buffer.from('60005460005260206000f3', 'hex')).toString('hex');
+let pinUnmeasured = 0;
+{
+  const judged = manifests.filter(mm => mm.anchorContract);
+  if (judged.length && newestOk === null) {
+    for (const mm of judged) { pinUnmeasured++; mm.pin = null; }
+    console.log('on-chain pin: not judged, no anchor verified in this run (the pin is proven under the state of a certified parent)');
+  }
+  for (const mm of judged) {
+    if (newestOk === null) break;
+    const X = newestOk - 1;
+    let note, okPin = false;
+    try {
+      const pr = await rpc('eth_getProof', [mm.anchorContract, ['0x0000000000000000000000000000000000000000000000000000000000000000'], '0x' + X.toString(16)]);
+      const acct = accountAt(newestParent.stateRoot, hex(mm.anchorContract.toLowerCase()), pr && pr.accountProof);
+      if (!acct) { note = 'FAIL: the state of block ' + X + ' has no account at ' + mm.anchorContract; }
+      else if (acct[3].toString('hex') !== GETTER_CODEHASH) { note = 'FAIL: the account at ' + mm.anchorContract + ' in the state of block ' + X + ' is not the read-only getter (code hash 0x' + acct[3].toString('hex').slice(0, 16) + '..)'; }
+      else {
+        const sp = (pr.storageProof || [])[0];
+        const v = slotAt('0x' + acct[2].toString('hex'), Buffer.alloc(32), sp && sp.proof);
+        const got = '0x' + (v ? Buffer.from(v).toString('hex').padStart(64, '0') : '0'.repeat(64));
+        okPin = got === mm.want.toLowerCase() /*PAZA:pin-under-certified-state*/;
+        note = okPin ? 'slot 0 matches, proven under the state of block ' + X + ' (the certified parent of anchor ' + newestOk + '), contract is the read-only getter'
+          : 'FAIL: slot 0 MISMATCH under the state of block ' + X + ' (' + got.slice(0, 10) + ' vs ' + mm.want.slice(0, 10) + ')';
+      }
+      mm.pin = okPin;
+    } catch (e) {
+      const text = String(e.message);
+      // a proof the endpoint served that does not hold is a finding; an endpoint that cannot serve the proof is this run's gap
+      if (/missing the node|does not hold|not a list|hex-prefix|branch child|extension child|deeper than any key|RLP/.test(text)) { mm.pin = false; note = 'FAIL: the proof served for ' + mm.anchorContract + ' at block ' + X + ' does not hold: ' + text; }
+      else { mm.pin = null; pinUnmeasured++; note = 'UNMEASURED: eth_getProof at block ' + X + ' failed (the endpoint may not keep that state): ' + text.slice(0, 120); }
+    }
+    if (mm.pin === false) { manifestBad++; mm.good = false; }
+    console.log('  pin  ' + mm.file.padEnd(26) + ' ' + note);
   }
 }
 
@@ -801,7 +844,8 @@ console.log(propChecked === 0
     + ' or of the proposer of the round that re-proposed the block' + (propReproposed ? ' (' + propReproposed + ' re-proposal(s), named above)' : '')
     + (propUnmeasured ? ', ' + propUnmeasured + ' could not be checked here' : '') + (propAbsent ? ' (' + propAbsent + ' earlier headers carry none)' : ''));
 console.log('seals: ' + sealsValid + '/' + sealsTotal + ' cryptographically valid and validator-bound   manifests: ' + (manifests.length - manifestBad) + '/' + manifests.length + ' self-consistent');
-const all = bad === 0 && manifestBad === 0 && unmeasured === 0 && setUnmeasured === 0 && propBad === 0 && propUnmeasured === 0;
+const all = bad === 0 && manifestBad === 0 && unmeasured === 0 && setUnmeasured === 0 && propBad === 0 && propUnmeasured === 0 && pinUnmeasured === 0;
+if (pinUnmeasured) console.log('UNMEASURED: the on-chain pin of ' + pinUnmeasured + ' manifest(s) could not be proven here (no verified anchor in this run, or the endpoint served no state proof for the certified parent). This says nothing about the chain; try another endpoint (RPC=...).');
 // D-478: an anchor in the dated lapse where nothing was in force is NOT counted as verified. The VERIFIED line counts only the anchors
 // actually judged, the lapse ones get their own line, and a run in which every anchor read fell in the lapse verified nothing: it says
 // so and exits 2 (nothing measured), never 0 with a VERIFIED line over anchors where nothing was checked.
