@@ -4,10 +4,16 @@
 // A proof is an envelope { v, kind, statement, statementHash, signature?, notarization? }. This tool checks it without trusting the
 // producer and, when asked to check finality, without trusting the RPC endpoint either:
 //
-//   1 form        the envelope has a statement (object) and a statementHash (0x + 64 hex)
+//   1 form        the file is JSON, the envelope is an object with a statement (an object, not a list) and a statementHash
+//                 (0x + 64 hex). Whatever else the file holds (null, a number, a string, a list, text that is not JSON) is
+//                 refused HERE, by name: this tool is run by strangers on files it has never seen, and a file it cannot read as
+//                 an envelope is a refusal, never an exception
 //   2 integrity   sha256(JSON.stringify(statement)) == statementHash
 //   3 signature   present ? an ml-dsa-{44,65,87} signature over the canonical statement text, checked with node:crypto
-//                 (OpenSSL 3.5); a scheme this tool cannot check is reported UNMEASURED, never passed : absent
+//                 (OpenSSL 3.5). The public key must BE a key of the scheme the signature declares (2026-10-03: until then a
+//                 signature declared ml-dsa-65 and made with an Ed25519, RSA or P-256 key was reported PASSED as ml-dsa-65); a
+//                 signature field that is not {scheme, publicKey, signature}, or whose key cannot be parsed, FAILS; a scheme
+//                 this tool cannot check is reported UNMEASURED, never passed : absent
 //   4 finality    (--rpc given, or the envelope claims a notarization) the chain's most recent anchor is verified by
 //                 verify-anchor.mjs (beside this file: every post-quantum seal of its certificate checked against the published
 //                 manifests); the header of the anchor's parent is re-encoded and must hash to the parent hash those seals signed;
@@ -71,36 +77,54 @@ export function onchainHash(b) {
 // rlpDecode and mptGet live in mpt.mjs since 2026-10-02 (shared with verify-anchor.mjs, which proves the anchor contract's slot 0
 // under the certified parent state, AIP-24 C4 (b)); re-exported here so that nothing that imported them from this file changes.
 export { rlpDecode, mptGet };
-const level = (name, state, detail) => ({ level: name, state, detail });
+const level = (name, state, detail, extra) => ({ level: name, state, detail, ...(extra || {}) });
 
 // ---------- levels 1 and 2 ----------
-function local(env) {
+function local(env, notJson = null) {
   const out = [];
-  const formOk = env && typeof env === 'object' && env.statement && typeof env.statement === 'object'
+  const obj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+  const formOk = obj(env) && obj(env.statement)
     && typeof env.statementHash === 'string' && /^0x[0-9a-fA-F]{64}$/.test(env.statementHash);
-  out.push(level('form', formOk ? 'PASSED' : 'FAILED', formOk ? `kind=${env.kind || env.statement.kind || '?'}` : 'the envelope lacks {statement, statementHash 0x+64 hex}'));
+  const ce = (x) => (x === null ? 'null' : Array.isArray(x) ? 'a list' : typeof x === 'object' ? 'an object' : 'a ' + typeof x);
+  // read through values that exist whatever the file holds: the form check is not the only thing between such a file and an exception
+  const st = obj(env) ? env.statement : undefined, sh = obj(env) && typeof env.statementHash === 'string' ? env.statementHash : '';
+  out.push(level('form', formOk ? 'PASSED' : 'FAILED', formOk ? `kind=${String((obj(env) && env.kind) || (obj(st) && st.kind) || '?').slice(0, 80)}` : notJson ? notJson
+    : !obj(env) ? `the file holds ${ce(env)}, not an envelope {statement, statementHash}` : 'the envelope lacks {statement (an object), statementHash 0x+64 hex}'));
   if (!formOk) return { out, text: null };
-  const text = JSON.stringify(env.statement);
+  const text = String(JSON.stringify(st));
   const h = '0x' + crypto.createHash('sha256').update(Buffer.from(text, 'utf8')).digest('hex');
-  const ok = h === env.statementHash.toLowerCase();
-  out.push(level('integrity', ok ? 'PASSED' : 'FAILED', ok ? `sha256(statement) == statementHash (${h.slice(0, 18)}..)` : `sha256(statement) is ${h.slice(0, 18)}.., not the statementHash ${env.statementHash.slice(0, 18)}..`));
+  const ok = h === sh.toLowerCase();
+  out.push(level('integrity', ok ? 'PASSED' : 'FAILED', ok ? `sha256(statement) == statementHash (${h.slice(0, 18)}..)` : `sha256(statement) is ${h.slice(0, 18)}.., not the statementHash ${sh.slice(0, 18)}..`));
   return { out, text: ok ? text : null };
 }
 
 // ---------- level 3 ----------
+/** does this Node.js verify ML-DSA at all (OpenSSL 3.5)? asked once, by making a key: the answer is the runtime's, not a version string's */
+let mlDsaHere = null;
+const canMlDsa = () => { if (mlDsaHere === null) { try { crypto.generateKeyPairSync('ml-dsa-44'); mlDsaHere = true; } catch { mlDsaHere = false; } } return mlDsaHere; };
 function signature(env, text) {
-  if (!env.signature) return level('signature', 'ABSENT', 'the envelope carries no signature');
-  const s = env.signature; const scheme = String(s.scheme || s.alg || '').toLowerCase();
-  if (['ml-dsa-44', 'ml-dsa-65', 'ml-dsa-87'].includes(scheme) && s.publicKey && s.signature) {
-    try {
-      const pub = String(s.publicKey).includes('BEGIN') ? crypto.createPublicKey(s.publicKey)
-        : crypto.createPublicKey({ key: Buffer.from(s.publicKey, 'base64'), format: 'der', type: 'spki' });
-      const sig = /^[0-9a-fA-F]+$/.test(s.signature) ? Buffer.from(s.signature, 'hex') : Buffer.from(s.signature, 'base64');
-      const ok = crypto.verify(null, Buffer.from(text, 'utf8'), pub, sig);
-      return level('signature', ok ? 'PASSED' : 'FAILED', `${scheme}: ${ok ? 'verifies' : 'does not verify'} over the canonical statement text`);
-    } catch (e) { return level('signature', 'UNMEASURED', `${scheme} present, but node:crypto cannot check it here (${String(e.message).split('\n')[0].slice(0, 60)}); it needs OpenSSL 3.5`); }
-  }
-  return level('signature', 'UNMEASURED', `a "${scheme || '?'}" signature is not checkable by this reference verifier (the hybrid form is checked by @aere/pq-sign)`);
+  if (env.signature === undefined || env.signature === null) return level('signature', 'ABSENT', 'the envelope carries no signature');
+  const s = env.signature;
+  if (typeof s !== 'object' || Array.isArray(s)) return level('signature', 'FAILED', 'the signature field is not an object {scheme, publicKey, signature}');
+  const scheme = String(typeof s.scheme === 'string' ? s.scheme : typeof s.alg === 'string' ? s.alg : '').toLowerCase();
+  if (!['ml-dsa-44', 'ml-dsa-65', 'ml-dsa-87'].includes(scheme)) return level('signature', 'UNMEASURED', `a "${scheme.slice(0, 40) || '?'}" signature is not checkable by this reference verifier (the hybrid form is checked by @aere/pq-sign)`);
+  if (typeof s.publicKey !== 'string' || !s.publicKey || typeof s.signature !== 'string' || !s.signature) return level('signature', 'FAILED', `${scheme}: the signature lacks its publicKey or its signature (two strings)`);
+  if (!canMlDsa()) return level('signature', 'UNMEASURED', `${scheme} present, but this Node.js cannot check it (OpenSSL ${process.versions.openssl}); it needs OpenSSL 3.5`);
+  let pub;
+  try {
+    pub = s.publicKey.includes('BEGIN') ? crypto.createPublicKey(s.publicKey)
+      : crypto.createPublicKey({ key: Buffer.from(s.publicKey, 'base64'), format: 'der', type: 'spki' });
+  } catch (e) { return level('signature', 'FAILED', `${scheme}: the public key cannot be parsed (${String(e.message).split('\n')[0].slice(0, 60)})`); }
+  // the key must be a key of the scheme declared: crypto.verify(null, ...) verifies with whatever key it is handed, so without this a
+  // classical signature (Ed25519, RSA, P-256) declared as ml-dsa-65 was reported as a post-quantum signature that verifies
+  const sameScheme = pub.asymmetricKeyType === scheme;
+  if (!sameScheme) return level('signature', 'FAILED', `${scheme} declared, but the public key is ${String(pub.asymmetricKeyType)}: a signature is checked under the scheme it declares, with a key of that scheme`);
+  let ok = false;
+  try {
+    const sig = /^[0-9a-fA-F]+$/.test(s.signature) ? Buffer.from(s.signature, 'hex') : Buffer.from(s.signature, 'base64');
+    ok = crypto.verify(null, Buffer.from(text, 'utf8'), pub, sig);
+  } catch { ok = false; }
+  return level('signature', ok ? 'PASSED' : 'FAILED', `${scheme}: ${ok ? 'verifies' : 'does not verify'} over the canonical statement text`);
 }
 
 // ---------- level 4 ----------
@@ -161,7 +185,10 @@ export async function finality(env, o) {
     const first = (logs || []).find((l) => /1$/.test(l.data)) || (logs || [])[0];
     if (first) where = `; first seen in block ${Number(BigInt(first.blockNumber))}, transaction ${first.transactionHash.slice(0, 18)}.. (located through the endpoint's logs, not part of what is certified)`;
   } catch { where = ''; }
-  return level('finality', 'PASSED', `post-quantum: ${certified} records this statementHash in AereNotary ${o.notary} as first seen at ${new Date(t * 1000).toISOString()} (${t})${where}`);
+  // `certified`: the same reading as data (what the certified state holds, not what the envelope claims): a caller that needs the
+  // notarization time takes it from here
+  return level('finality', 'PASSED', `post-quantum: ${certified} records this statementHash in AereNotary ${o.notary} as first seen at ${new Date(t * 1000).toISOString()} (${t})${where}`,
+    { certified: { chainId: o.chain, notary: o.notary, firstSeen: t, stateOfBlock: X, anchor: rep.anchor } });
 }
 
 // ---------- main ----------
@@ -174,22 +201,25 @@ const args = process.argv.slice(2);
 const opt = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : null; };
 const file = args.find((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1].startsWith('--') && args[i - 1] !== '--json'));
 if (!file) { console.error('usage: node verify-proof.mjs <envelope.json> [--rpc <url>] [--chain 2800|28001] [--notary <address>] [--manifests <url|dir>] [--json]'); stop(2); }
-let env; try { env = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { console.error('the envelope cannot be read: ' + e.message); stop(2); }
+let raw; try { raw = fs.readFileSync(file, 'utf8'); } catch (e) { console.error('the envelope cannot be read: ' + e.message); stop(2); }
+// a file that opens and is not JSON is not an envelope: refused at the form level, by name (a leading byte order mark is skipped)
+let env, notJson = null; try { env = JSON.parse(raw.charCodeAt(0) === 0xFEFF ? raw.slice(1) : raw); } catch (e) { env = undefined; notJson = 'the file is not JSON (' + String(e.message).split('\n')[0].slice(0, 80) + ')'; }
 // The chain: --chain if given; otherwise the chain the envelope's notarization declares, when it is a known chain; otherwise 2800.
 // (Before 2026-09-27 an envelope notarized on 28001, checked without --chain, was looked up on 2800 and reported INVALID.) The
 // notary stays the known contract of that chain (or --notary): an address written in the envelope is never trusted as the notary.
-const declared = env && env.notarization && Number(env.notarization.chainId);
+const declared = env && typeof env === 'object' && env.notarization && Number(env.notarization.chainId);
 const chain = Number(opt('--chain') || (declared && NOTARY[declared] ? declared : 2800));
 if (!NOTARY[chain]) { console.error('unknown chain ' + chain + ' (2800 or 28001)'); stop(2); }
 const o = { chain, rpcGiven: !!opt('--rpc'), rpc: opt('--rpc') || RPC_DEFAULT[chain], notary: (opt('--notary') || NOTARY[chain]).toLowerCase(),
   manifests: opt('--manifests') || MANIFESTS_DEFAULT[chain] };
-const l = local(env);
+const l = local(env, notJson);
 const levels = [...l.out];
-if (l.text) { levels.push(signature(env, l.text)); levels.push(await finality(env, o)); }
+if (l.text && env && typeof env === 'object') { levels.push(signature(env, l.text)); levels.push(await finality(env, o)); }
 const failed = levels.some((x) => x.state === 'FAILED');
 const unmeasured = levels.some((x) => x.state === 'UNMEASURED' || x.state === 'PENDING');
 const verdict = failed ? 'INVALID' : unmeasured ? 'PARTIAL' : 'VALID';
-if (args.includes('--json')) console.log(JSON.stringify({ verdict, statementHash: env.statementHash, levels }, null, 1));
+const shown = env && typeof env === 'object' && typeof env.statementHash === 'string' ? env.statementHash : null;
+if (args.includes('--json')) console.log(JSON.stringify({ verdict, statementHash: shown, levels }, null, 1));
 else {
   console.log(`AERE Proof Protocol - ${path.basename(file)}`);
   for (const x of levels) console.log(`  [${x.state.padEnd(10)}] ${x.level}: ${x.detail}`);
