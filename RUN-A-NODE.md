@@ -248,6 +248,10 @@ fleet runs (see the patch message). `run-node.sh` applies it, passes the four st
 `SHA256SUMS`. **If you built a node before, `run-node.sh` now rebuilds it**: the patch set is
 fingerprinted, and a binary built from another patch set is no longer reused.
 
+Note added 2026-10-07: one option that patch carries is of use to a follower today without activating
+any stage, the reference point `aere.pq.checkpoint`; it is documented below, after the configuration
+section.
+
 Measured 2026-10-01: patches 0001 and 0003 to 0008 applied with plain `git apply` on a pristine
 `d2032017` checkout reproduce the patch generator's tree with zero differences; the build has the
 same 3,554 classes as the fleet distribution, none only on one side, and **no class with different
@@ -415,6 +419,60 @@ IMPORT path reads: the registries (`aere.falcon.manifest` loads only together wi
 `aere.falcon.anchor.address`, so those two are registry wiring here, not attach knobs;
 `aere.falcon.registry.history` carries every earlier registry the chain was signed against), the
 anchor-validation schedule (`aere.pq.*`), and the 1 Gwei base-fee floor live from block 10,141,734.
+
+### A reference point for a node that syncs from genesis: `aere.pq.checkpoint` (note added 2026-10-07)
+
+The configuration above gives a from-genesis node no knowledge of the chain beyond `genesis.json`.
+That is enough to verify every certificate it is served, and not enough to know that it was served
+the whole chain: a neighbour that controls what you see can hand you a history that stops before the
+first enforced anchor, or a tail of up to 32 blocks above the latest anchor's parent (33 counting
+the parent itself, in the case of the AIP-22 erratum of 2026-10-01), and nothing in the headers
+tells you that the honest chain is longer. That is the weak subjectivity every finality gadget has,
+and the answer is the one every such chain gives: give the node one recent anchor from outside the
+sync, and it refuses any chain that does not run through it. The argument, with the machine-checked
+model (every history that diverges at or below the reference is refused; without a reference a short
+divergence below an anchor is accepted, shown as a negative control), is
+`research/rewrite-bound-round-free-seal-2026-10-07.md` in the aere-research repository
+(https://git.aere.network/aere-network/aere-research/src/branch/main/research/rewrite-bound-round-free-seal-2026-10-07.md).
+
+The option is in patch 0008 (`PqCheckpointRule`, AIP-22 stage 4 code, inert unless set; the form below
+is the one the patch defines). Append it to `BESU_OPTS`:
+
+```
+-Daere.pq.checkpoint=<height>:<block hash>[,<height>:<block hash>...]
+```
+
+for example `-Daere.pq.checkpoint=20966864:0x<64 hex characters>`, the height and the 32-byte hash of
+an anchor block. What it does: a header at a named height whose hash is not the named one is refused
+at import (`AERE-PQC-CHECKPOINT-02` in the log, "a chain that does not run through the checkpoint is
+never adopted"), and every other height is not judged by it. Unset or blank: inert, every header
+passes; `run-node.sh` does not set it, and this document did not name it before today. A value the
+parser cannot read (no `:`, a height below 1, a hash that is not 32 bytes, the same height named twice)
+refuses at startup with `AERE-PQC-CHECKPOINT-01`; it never degrades to "no checkpoint". It is a
+separate rule from the anchor configuration, so naming it alone does not arm the anchor loader.
+
+When to use it: a node that syncs from genesis with no other knowledge of the chain, or any node whose
+peers you do not choose. A node already at the tip has its own head to compare against and gains less.
+
+How to choose the value, and the one thing not to do:
+
+- pick a recent ANCHOR height (on chain 2800 every 32nd block since block 20,746,736, that is
+  `h mod 32 == 16`; the dated interval schedule is in `SPEC.md` 3.1), so that the reference also
+  pins a certificate; the parser accepts any height, and a non-anchor height pins only a hash;
+- take the hash from somewhere the adversary of the argument does not control: the public verifier
+  (`tools/verify-anchor.mjs`, run from an empty directory as the documentation page "Verify an anchor"
+  gives it) names the anchor heights it verified, and `eth_getBlockByNumber` on a node you trust, or on
+  the two public endpoints compared against each other (the call is in "Check that you are on the right
+  chain" below), gives the block hash at such a height; a hash handed to you by the same peer that
+  serves you the blocks is no reference at all;
+- never guess or copy a stale value: a wrong hash at a named height makes the node refuse the honest
+  chain at that height and stop there, which is the rule doing exactly what it is for.
+
+What is and is not measured: the rule's own tests in the patch (`PqCheckpointRuleTest`) cover the
+refusal at the named height, the pass at every other height, the inert unset form and five malformed
+values; the model named above proves the reference-point property and runs its negative control.
+Refusing a served fork at a checkpoint height on a running node has not been exercised on any network,
+and the option is not part of the follower configuration above [NOT MEASURED].
 
 ---
 
