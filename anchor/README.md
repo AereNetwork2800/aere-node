@@ -64,10 +64,16 @@ per-block quorum rule would have rejected. The earlier statement in this reposit
 overstates: per-block finality and validator identity are classical elliptic-curve cryptography. The
 four QBFT message types carry a post-quantum seal of their author on chain 2800 since blocks
 16,620,000 (PROPOSAL), 16,660,000 (ROUND-CHANGE) and 16,690,000 (PREPARE), COMMIT seals since the
-anchor itself; and a message without a valid seal is REFUSED from blocks 17,250,000 (COMMIT),
-17,400,000 (PROPOSAL), 17,550,000 (ROUND-CHANGE) and 17,700,000 (PREPARE). Those four enforcement
-heights were set on all nine validators on 2026-09-05 and take effect as the chain reaches them;
-until each height passes, that message type is still accepted without a seal. What a quantum
+anchor itself; and a message without a valid seal is REFUSED by the Besu-derived validators from
+blocks 17,250,000 (COMMIT), 17,400,000 (PROPOSAL), 17,550,000 (ROUND-CHANGE) and 17,700,000
+(PREPARE). Those four enforcement heights were set on all nine validators on 2026-09-05 and take
+effect as the chain reaches them; until each height passes, that message type is still accepted
+without a seal. (*Clarified 2026-10-09:* the words "by the Besu-derived validators" were added on
+that date. On chain 2800 these four heights are those of the nine validators that run this, the
+Besu-derived client, the whole set in September; the tenth validator, admitted at block 18,083,404,
+runs the second, Nethermind-derived client, which refuses an unsealed commit since block 18,131,633
+and applies the rule to proposal, prepare and round-change messages from AIP-22 stage 4, whose
+height is not yet set on chain 2800.) What a quantum
 adversary cannot do at any height is rewrite history past the last anchor without also forging
 Falcon-512 and SLH-DSA-SHA2-128s signatures (added 2026-10-01, AIP-22 erratum of that date: except the
 last anchor's parent while headers carry ECDSA seals, before stage 5 of AIP-22, since an anchor can be
@@ -282,7 +288,9 @@ registry that maps a validator to its keys, the digest, the scheme schedule and 
   live fleet; enforcement is armed by height (see the table) and, at the time of writing, none of the
   four heights has passed. The refusal path has been exercised on the public testnet 28001, including
   against a second, independent client implementation; test-network evidence is evidence about a test
-  network.
+  network. (*Note added 2026-10-09:* written before 2026-09-05; all four heights have since passed on
+  the nine Besu-derived validators, the last on 2026-09-08, and the second client's commit height at
+  block 18,131,633; the first sentence of this item is not re-measured here.)
 - **The hybrid certificate is live but young.** Hybrid certificates have been produced on chain 2800
   since 2026-09-04 with real validator keys, and the public verifier reproduces them from the
   internet. What is not shown here is any third-party review of the SLH-DSA engine copy or of the

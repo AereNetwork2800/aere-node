@@ -305,4 +305,8 @@ able to trust without checking.
   facilitator at `https://testnet-rpc.aere.network/x402/` settling a test dollar with EIP-3009 (probed every 6 hours,
   result at `https://testnet-rpc.aere.network/sarcina/x402-proba.json`).
 - [`SPEC.md`](SPEC.md) section 2.6: the four post-quantum consensus message layers (emitted on mainnet, enforced on
-  the testnet).
+  the testnet). (*Note added 2026-10-09:* written on 2026-09-02; since then the layers are enforced on chain 2800 as
+  well: every validator refuses a commit without a valid seal, and nine of the ten refuse any consensus message without
+  one; the tenth, which runs the second client, applies the rule to proposal, prepare and round-change messages from
+  AIP-22 stage 4, whose height is not yet set on chain 2800. On the testnet the second client's validator enforces
+  commits since block 1,314,403 and all four types since block 3,117,000 (SPEC section 2.6).)
