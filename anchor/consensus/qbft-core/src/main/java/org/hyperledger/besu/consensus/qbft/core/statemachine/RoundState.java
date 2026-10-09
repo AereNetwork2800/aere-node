@@ -58,6 +58,9 @@ public class RoundState {
   // to send out in a PrepareCertificate.
   private final Map<Address, Prepare> prepareMessages = new LinkedHashMap<>();
   private final Map<Address, Commit> commitMessages = new LinkedHashMap<>();
+  // AERE D-454 (2026-09-30): from H_fin a Commit heard before the proposal waits here, keyed by its bytes, within a quota
+  // per (claimed author, envelope class); it takes its author's slot in commitMessages only once it validates.
+  private final AereD454PendingCommits aereD454Pending = new AereD454PendingCommits();
 
   private boolean prepared = false;
   private boolean committed = false;
@@ -109,6 +112,9 @@ public class RoundState {
         proposalMessage = Optional.of(msg);
         prepareMessages.entrySet().removeIf(e -> !validator.validatePrepare(e.getValue()));
         commitMessages.entrySet().removeIf(e -> !validator.validateCommit(e.getValue()));
+        // AERE D-454: the commits kept aside before the proposal (from H_fin) are judged now, SELF-enveloped first; each
+        // takes its author's slot only if it validates. Below H_fin nothing is kept aside, so this calls nothing.
+        aereD454Pending.release(validator::validateCommit, commitMessages);
         updateState();
         return true;
       }
@@ -136,6 +142,21 @@ public class RoundState {
    * @param msg the msg
    */
   public void addCommitMessage(final Commit msg) {
+    // AERE D-454 (2026-09-30): from H_fin (AIP-22 stage 4) the author of a Commit is read from its seal index WITHOUT the
+    // Falcon check, so a copy of A's commit seal in anyone's envelope is "A's". Before the proposal it took A's slot here, A's
+    // own message was dropped by putIfAbsent, and the copy was removed at the proposal: A's vote was lost for as long as
+    // gossip deduplication keeps A's message from coming back. From H_fin a slot is taken only after validation. Below H_fin
+    // this method is exactly the upstream one.
+    if (AereD454PendingCommits.governs(roundIdentifier.getSequenceNumber())) {
+      if (proposalMessage.isEmpty()) {
+        aereD454Pending.hold(msg);
+      } else if (!commitMessages.containsKey(msg.getAuthor()) && validator.validateCommit(msg)) {
+        commitMessages.putIfAbsent(msg.getAuthor(), msg);
+        LOG.trace("Round state added commit message commit={}", msg);
+      }
+      updateState();
+      return;
+    }
     if (proposalMessage.isEmpty() || validator.validateCommit(msg)) {
       commitMessages.putIfAbsent(msg.getAuthor(), msg);
       LOG.trace("Round state added commit message commit={}", msg);

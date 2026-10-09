@@ -14,16 +14,22 @@
  */
 package org.hyperledger.besu.consensus.common.bft;
 
+import org.hyperledger.besu.consensus.common.bft.blockcreation.PqAnchorProducer;
 import org.hyperledger.besu.datatypes.Hash;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 
+import org.apache.tuweni.bytes.Bytes;
+import org.apache.tuweni.bytes.Bytes32;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -59,11 +65,33 @@ import org.slf4j.LoggerFactory;
  * the empty cache an absent file already gives. Persistence is OFF unless a caller enables it, and
  * the only caller that does is the QBFT controller builder, only when the anchor is actually armed.
  *
- * <p>WHAT IT DOES NOT DO. The in-memory path verifies nothing. Whether a seal is valid, whether its
- * index maps to an eligible validator, and whether there are enough of them, are decided at
- * SELECTION time by the producer, against the message M of the specific parent. A seal that was
- * signed under the pre-fork message simply fails that check and is dropped, which is what makes the
- * height switch safe without any coordination beyond the shared activation height.
+ * <p>WHAT IT DOES NOT DO. Whether a seal index maps to an eligible validator, and whether there are
+ * enough seals, are decided at SELECTION time by the producer, against the message M of the specific
+ * parent. A seal that was signed under the pre-fork message simply fails that check and is dropped,
+ * which is what makes the height switch safe without any coordination beyond the shared activation
+ * height.
+ *
+ * <p>D-454 FAMILY (adversarial review of 2026-09-30): ONE SLOT PER INDEX, AND AN UNVERIFIED SEAL NEVER
+ * HOLDS IT AGAINST A VERIFIED ONE. Until this date the in-memory path verified nothing and the FIRST
+ * seal heard for an index won for good. The Commits feeding it are not all judged first: the D-339
+ * path keeps the seal of any Commit heard before the proposal, the late-seal salvage keeps any
+ * validator's late Commit, and below the commit enforcement no Commit's post-quantum seal is judged
+ * at all. So a garbage seal naming A's index, heard before A's own (below H_fin any validator can
+ * send one; from H_fin, when the author of a Commit is read from its seal, a copy of A's public
+ * commit seal in anyone's envelope), kept A's genuine seal out of every certificate this node could
+ * build - and enough of them, at the parent of an anchor, left no proposer able to reach K. Now, from
+ * H_fin ({@link AerePqFinality#PROPERTY}, AIP-22 stage 4, {@link #judgeGoverns}) and once the anchor
+ * is armed on this node ({@link #enablePersistence}, the one production entry point), a seal is
+ * JUDGED as it arrives, with the producer's own check ({@link #verifiesAsTheProducerDoes}): a seal
+ * that verifies replaces one that does not, a seal that does not verify never replaces anything, and
+ * a verified seal is never replaced. Without the judge (anchor not armed, or a height whose seal is
+ * not in the anchor form) every seal is unverified, which is exactly the first-seal-wins store of
+ * before. BELOW H_fin (and on every node where H_fin is unset) the store is the one of before, call
+ * by call: first seal per index wins, nothing is verified, the restore and the head file follow the
+ * rules of before (second review of D-454, 2026-10-01: armed from enablePersistence alone, the judge
+ * changed the live chain below the stage that needs it and put post-quantum verifications on its
+ * consensus thread). The producer still re-verifies every seal it carries; the judge decides only
+ * which seal is KEPT.
  */
 public final class PqSealCache {
 
@@ -128,7 +156,129 @@ public final class PqSealCache {
   /** Heights restored at startup at most, newest first, whatever the configured window. */
   private static final long MAX_RESTORED_HEIGHTS = 4096L;
 
+  /** D-454 family: the seals last written to the head file (compared, not only counted). */
+  private List<FalconSeal> persistedSeals = List.of();
+
+  /**
+   * D-454 FAMILY (2026-09-30): whether a heard seal VERIFIES. Must never throw; false means "not
+   * shown valid", never "shown invalid".
+   */
+  @FunctionalInterface
+  public interface SealJudge {
+    /**
+     * Judge one heard seal.
+     *
+     * @param blockNumber the height of the block the seal attests
+     * @param onchainBlockHash the ON-CHAIN hash of that block
+     * @param schemeWireId the certificate-v2 wire tag of the seal's scheme (Falcon-512 for the v1 list)
+     * @param validatorIndex the registry index the seal names
+     * @param signature the seal's signature bytes
+     * @return true only when the signature verifies under the key the index names at that height
+     */
+    boolean verifies(
+        long blockNumber,
+        Hash onchainBlockHash,
+        byte schemeWireId,
+        int validatorIndex,
+        Bytes signature);
+
+    /** Judges nothing: every seal is unverified, which is exactly the first-seal-wins store of before. */
+    SealJudge NONE = (h, hash, wire, index, sig) -> false;
+  }
+
+  private volatile SealJudge judge = SealJudge.NONE;
+
   private PqSealCache() {}
+
+  /**
+   * D-454 FAMILY, BOUND TO H_FIN (second review, 2026-10-01): whether the judge of heard seals governs
+   * a height. Only from H_fin ({@link AerePqFinality#PROPERTY}, {@code aere.pq.finalityBlock}, AIP-22
+   * stage 4: the height from which the author of a Commit is read from its seal, the one
+   * RoundState's pending commits are governed by too); below it, and on every node where H_fin is
+   * unset, the store is the one of before, call by call, and no seal is verified on hearing.
+   *
+   * @param blockNumber the height of the block the seals attest
+   * @return true from H_fin
+   */
+  static boolean judgeGoverns(final long blockNumber) {
+    return AerePqFinality.active(blockNumber);
+  }
+
+  /**
+   * Arms the judge of heard seals ({@link SealJudge#NONE} or null disarms it). The one way in:
+   * production arms it from {@link #enablePersistence}; the cost measurement gives a counting judge.
+   *
+   * @param sealJudge the judge
+   */
+  void judgeWith(final SealJudge sealJudge) {
+    this.judge = sealJudge == null ? SealJudge.NONE : sealJudge;
+  }
+
+  /**
+   * D-454 FAMILY (2026-09-30): THE PRODUCER'S OWN CHECK, applied to a seal as it is heard. The message
+   * is the anchor form over the block's on-chain hash ({@link PqAnchor#commitMessage}, what the
+   * producer verifies against at selection time); a Falcon-512 seal is verified by the registry's
+   * own-head door at the seal's height, exactly as the producer verifies it at the parent's height; an
+   * extra scheme seal under the key the producer resolves (the v3 epoch from H_k, the hybrid registry
+   * before). Below the anchor form (the committed-seal digest, which needs the block) nothing is
+   * verified here and the store keeps its first-seal-wins rule. Never throws.
+   *
+   * @param blockNumber the height of the block the seal attests
+   * @param onchainBlockHash the ON-CHAIN hash of that block
+   * @param schemeWireId the wire tag of the seal's scheme
+   * @param validatorIndex the registry index the seal names
+   * @param signature the seal's signature bytes
+   * @return true only when the seal verifies as the producer would verify it
+   */
+  static boolean verifiesAsTheProducerDoes(
+      final long blockNumber,
+      final Hash onchainBlockHash,
+      final byte schemeWireId,
+      final int validatorIndex,
+      final Bytes signature) {
+    try {
+      if (!PqAnchorProducer.sealMessageIsAnchorForm(blockNumber)) {
+        return false;
+      }
+      final Bytes32 message =
+          PqAnchor.commitMessage(
+              PqAnchorProducer.config().chainId(), blockNumber, onchainBlockHash.getBytes());
+      if (schemeWireId == SealSchemes.FALCON_512.wireId()) {
+        return PqSignerRegistry.falconSealSupport()
+            .verifyAtOwnHead(blockNumber, validatorIndex, message, signature);
+      }
+      final Optional<SealScheme> scheme = SealSchemes.byWireId(schemeWireId);
+      if (scheme.isEmpty()) {
+        return false;
+      }
+      final String schemeId = scheme.get().id();
+      final Optional<byte[]> publicKey =
+          AerePqIdentity.keysFromV3(blockNumber)
+              ? AerePqIdentity.v3KeyAt(blockNumber, validatorIndex, schemeId)
+              : HybridSealSupport.instance()
+                  .registry()
+                  .flatMap(r -> r.publicKey(validatorIndex, schemeId));
+      return publicKey.isPresent()
+          && scheme.get().verifyRaw(publicKey.get(), message.toArray(), signature.toArray());
+    } catch (final RuntimeException e) {
+      return false;
+    }
+  }
+
+  /**
+   * Whether the seal an index already holds for a block stays when another one arrives: always when it
+   * was verified, and when the newcomer is not verified. One place, so no caller can half-apply it (the
+   * second client's KeepsHeardSeal is the same rule).
+   *
+   * @param held whether the index holds a seal
+   * @param heldVerified whether that seal was verified
+   * @param newVerified whether the newcomer verified
+   * @return true when the held seal stays
+   */
+  static boolean keepsHeldSeal(
+      final boolean held, final boolean heldVerified, final boolean newVerified) {
+    return held && (heldVerified || !newVerified);
+  }
 
   /**
    * The process-wide cache.
@@ -146,11 +296,19 @@ public final class PqSealCache {
    * separately: a second configurable path is a second thing that can be pointed at the wrong node's
    * state, and this file is per-node by construction.
    *
+   * <p>D-454 FAMILY (2026-09-30): this is the one production entry point reached only with the anchor
+   * armed (the QBFT controller builder, after the registry is active), so it also arms the judge of
+   * heard seals ({@link #verifiesAsTheProducerDoes}), with or without a data directory. Arming it
+   * here, and never lazily from the store itself, keeps a node or a test without the anchor from
+   * initialising the registry singletons as a side effect of hearing a seal. Armed is not governing:
+   * the judge is consulted only from H_fin ({@link #judgeGoverns}, bound 2026-10-01).
+   *
    * @param dataDirectory the node's data directory, or null to leave persistence off
    * @param chainId the chain id used in the M pre-image, which must be the SAME value the producer
    *     uses or every restored seal would fail verification
    */
   public void enablePersistence(final Path dataDirectory, final long chainId) {
+    judgeWith(PqSealCache::verifiesAsTheProducerDoes);
     if (dataDirectory == null) {
       LOG.warn(
           "AERE PERSISTENTA-SIGILII: no data directory was supplied, so heard seals stay in memory "
@@ -170,10 +328,12 @@ public final class PqSealCache {
   }
 
   /**
-   * Turn persistence off again. For tests, and for an operator who wants the previous behaviour.
+   * Turn persistence off again. For tests, and for an operator who wants the previous behaviour. It
+   * also disarms the judge of heard seals (D-454 family), back to the first-seal-wins store.
    */
   public void disablePersistence() {
     this.persistenceFile = null;
+    this.judge = SealJudge.NONE;
     this.windowDirectory = null;
     synchronized (writeLock) {
       persistedBlock = -1L;
@@ -247,7 +407,17 @@ public final class PqSealCache {
       final Entry entry =
           byHash.computeIfAbsent(onchainBlockHash, unused -> new Entry(blockNumber));
       for (final FalconSeal seal : verified) {
-        entry.seals.putIfAbsent(seal.getValidatorIndex(), seal);
+        if (!judgeGoverns(blockNumber)) {
+          // below H_fin: the restore of before, call by call (D-454 family, bound to H_fin)
+          entry.seals.putIfAbsent(seal.getValidatorIndex(), seal);
+          continue;
+        }
+        // re-verified by readVerified: it displaces an unverified seal held for its index (D-454 family)
+        final int index = seal.getValidatorIndex();
+        if (!keepsHeldSeal(entry.seals.containsKey(index), entry.verified.contains(index), true)) {
+          entry.seals.put(index, seal);
+          entry.verified.add(index);
+        }
       }
       if (blockNumber > highestSeen) {
         highestSeen = blockNumber;
@@ -258,8 +428,11 @@ public final class PqSealCache {
   }
 
   /**
-   * Remember the seals heard for a block. Idempotent per validator index: the first seal seen for
-   * an index wins, so a later duplicate cannot displace it.
+   * Remember the seals heard for a block. One slot per validator index: a later duplicate cannot
+   * displace the seal held, and (D-454 family, 2026-09-30) from H_fin neither can any seal that does
+   * not verify; a seal that verifies displaces one that did not ({@link #keepsHeldSeal}). Below H_fin,
+   * or without the judge armed, nothing is verified and the first seal seen for an index wins, as
+   * before.
    *
    * @param blockNumber the height of the block the seals attest
    * @param onchainBlockHash the ON-CHAIN hash of that block
@@ -277,7 +450,33 @@ public final class PqSealCache {
           byHash.computeIfAbsent(onchainBlockHash, unused -> new Entry(blockNumber));
       for (final FalconSeal seal : seals) {
         if (seal != null && seal.getValidatorIndex() >= 0 && seal.getSignature() != null) {
-          entry.seals.putIfAbsent(seal.getValidatorIndex(), seal);
+          if (!judgeGoverns(blockNumber)) {
+            // below H_fin: the store of before, call by call (first seal per index wins, nothing judged)
+            entry.seals.putIfAbsent(seal.getValidatorIndex(), seal);
+            continue;
+          }
+          final int index = seal.getValidatorIndex();
+          final FalconSeal held = entry.seals.get(index);
+          // the same bytes again (every commit re-offers the round's seals), or a verified seal held:
+          // nothing to judge, the held seal stays
+          if (held != null
+              && (entry.verified.contains(index) || held.getSignature().equals(seal.getSignature()))) {
+            continue;
+          }
+          final boolean verified =
+              judge.verifies(
+                  blockNumber,
+                  onchainBlockHash,
+                  SealSchemes.FALCON_512.wireId(),
+                  index,
+                  seal.getSignature());
+          if (keepsHeldSeal(held != null, false, verified)) {
+            continue;
+          }
+          entry.seals.put(index, seal);
+          if (verified) {
+            entry.verified.add(index);
+          }
         }
       }
       if (blockNumber > highestSeen) {
@@ -301,6 +500,20 @@ public final class PqSealCache {
     persistWindow(windowToJournal);
   }
 
+  /** Same indices and the same signature bytes, in the same (canonical) order. */
+  private static boolean sameSeals(final List<FalconSeal> a, final List<FalconSeal> b) {
+    if (a.size() != b.size()) {
+      return false;
+    }
+    for (int i = 0; i < a.size(); i++) {
+      if (a.get(i).getValidatorIndex() != b.get(i).getValidatorIndex()
+          || !a.get(i).getSignature().equals(b.get(i).getSignature())) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   private void persist(
       final long blockNumber, final Hash onchainBlockHash, final List<FalconSeal> seals) {
     final Path file = persistenceFile;
@@ -311,9 +524,16 @@ public final class PqSealCache {
       if (blockNumber < persistedBlock) {
         return;
       }
+      // D-454 family (2026-09-30): from H_fin a verified seal can REPLACE an unverified one without
+      // changing the count, so "no more seals than the file holds" is no longer "nothing new" there: the
+      // file is kept only when it holds more seals, or the very same ones. Below H_fin nothing is ever
+      // replaced and the rule of before stands, call by call (bound to H_fin, 2026-10-01).
       if (blockNumber == persistedBlock
           && onchainBlockHash.equals(persistedHash)
-          && seals.size() <= persistedCount) {
+          && (judgeGoverns(blockNumber)
+              ? (seals.size() < persistedCount
+                  || (seals.size() == persistedCount && sameSeals(seals, persistedSeals)))
+              : seals.size() <= persistedCount)) {
         return;
       }
       try {
@@ -333,6 +553,9 @@ public final class PqSealCache {
         persistedBlock = blockNumber;
         persistedHash = onchainBlockHash;
         persistedCount = seals.size();
+        if (judgeGoverns(blockNumber)) {
+          persistedSeals = List.copyOf(seals);
+        }
       } catch (final Exception e) {
         // A disk fault must not be able to stop this node from taking part in consensus. It costs
         // the restart protection, which is what the log line says, and nothing else.
@@ -356,8 +579,10 @@ public final class PqSealCache {
    */
   /**
    * AERE ANCHOR V2: remember the extra (non-Falcon) scheme seals heard on the commits of a block.
-   * Same key as {@link #record}, same window, same idempotence (first seal per validator and
-   * scheme wins). NOT persisted across a restart: a node that restarts holds no extras until it
+   * Same key as {@link #record}, same window, same slot rule per validator and scheme (D-454 family:
+   * from H_fin an unverified seal never displaces a verified one and a verified one displaces an
+   * unverified one; below H_fin, or without the judge, the first seal wins, as before). NOT persisted
+   * across a restart: a node that restarts holds no extras until it
    * takes part in one commit, exactly the Falcon situation before PqSealStore, and the producer
    * then refuses the v2 certificate for one proposer turn rather than writing a short one.
    *
@@ -381,7 +606,31 @@ public final class PqSealCache {
           continue;
         }
         final long key = ((long) seal.getValidatorIndex() << 8) | (seal.getSchemeWireId() & 0xffL);
-        entry.extras.putIfAbsent(key, seal);
+        if (!judgeGoverns(blockNumber)) {
+          // below H_fin: the store of before, call by call (first seal per index and scheme wins)
+          entry.extras.putIfAbsent(key, seal);
+          continue;
+        }
+        // D-454 family (2026-09-30): the same rule as the Falcon slot, per (index, scheme)
+        final SchemeSeal held = entry.extras.get(key);
+        if (held != null
+            && (entry.extrasVerified.contains(key) || held.getSignature().equals(seal.getSignature()))) {
+          continue;
+        }
+        final boolean verified =
+            judge.verifies(
+                blockNumber,
+                onchainBlockHash,
+                seal.getSchemeWireId(),
+                seal.getValidatorIndex(),
+                seal.getSignature());
+        if (keepsHeldSeal(held != null, false, verified)) {
+          continue;
+        }
+        entry.extras.put(key, seal);
+        if (verified) {
+          entry.extrasVerified.add(key);
+        }
       }
       if (blockNumber > highestSeen) {
         highestSeen = blockNumber;
@@ -623,6 +872,10 @@ public final class PqSealCache {
     private final Map<Integer, FalconSeal> seals = new LinkedHashMap<>();
     /** AERE ANCHOR V2: heard extra (non-Falcon) scheme seals, keyed (index << 8 | wire). */
     private final Map<Long, SchemeSeal> extras = new LinkedHashMap<>();
+    /** D-454 family: the indices (and the extra-seal keys) whose held seal VERIFIED. */
+    private final Set<Integer> verified = new HashSet<>();
+
+    private final Set<Long> extrasVerified = new HashSet<>();
 
     private Entry(final long blockNumber) {
       this.blockNumber = blockNumber;

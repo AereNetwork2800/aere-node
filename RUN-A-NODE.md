@@ -267,6 +267,34 @@ above `ANCHOR_MIN_SEALS_CEILING` in the script and the section on the configurat
 refusal. A refusal names the block and the
 rule that refused it.
 
+## Patch 0009: the fleet distribution of 2026-10-02 (2026-10-09)
+
+Since 2026-10-05 the Besu nodes of chain 2800 run a distribution built from the tree of patch 0008
+plus two changes; `patches/0009-aere-pq-seal-judge-snap-cap.patch` brings the recipe to that exact
+tree. **A node built from patches 0001 and 0003 to 0008 still follows the chain**: neither change
+alters what a node accepts below the AIP-22 stage 4 height (`aere.pq.finalityBlock`), which is not
+set on chain 2800 and which `run-node.sh` does not set. The two changes:
+
+- the heard-seal store and commit messages that arrive before the proposal: from the stage 4 height
+  a seal that does not verify never displaces one that does, and an early commit waits in a bounded
+  buffer until it can be validated against the proposal; below that height both paths run the code
+  of patch 0008;
+- a cap on the snap-protocol requests a node serves at once, per peer (default 8) and in total
+  (default 200), ported from upstream Besu (advisory GHSA-pcv4-pxhv-99m7).
+
+The patch also corrects the licence notices that patch 0008 brought into fifteen files: they named
+patch files that are not in this package, and now name patch 0008 (only that line changes).
+
+Measured 2026-10-09: patches 0001 and 0003 to 0009 applied with plain `git apply` on a pristine
+`d2032017` checkout reproduce the patch generator's tree with zero differences; the build has the
+same 3,557 classes as the fleet distribution of 2026-10-02, none only on one side, and **no class with
+different code** (`javap -p -c` on the 45 pairs whose bytes differ: line-number tables only). The
+build without 0009 lacks the classes of the first change, so the comparison tells the two apart. A
+follower built from this recipe, restarted on its own database at the head of the chain, kept pace
+with it: four readings a minute apart, the height rising each time, at most one block behind the
+public endpoint, ten peers. **If you built a node before, `run-node.sh` rebuilds it**, as with every
+change of the patch set.
+
 ---
 
 ## Sizing the JVM heap: bigger is not faster
