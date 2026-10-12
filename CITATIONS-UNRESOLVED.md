@@ -13,7 +13,7 @@ Paths that DO resolve are written relative to a side-by-side checkout of the Aer
 repositories, so they begin with a repository name, for example
 `aere-contracts/contracts/pqc/AereCryptoRegistry.sol`.
 
-Unresolvable distinct paths in this repository: **18**.
+Unresolvable distinct paths in this repository: **17**.
 
 - `aerenew/publish-bundle/stage-anchor.cjs`  cited in: aere-node/anchor/README.md
 - `ARMAREA-IMPUNERII-MESAJELOR-2026-09-02.md`  cited in: aere-node/SPEC.md
@@ -24,7 +24,6 @@ Unresolvable distinct paths in this repository: **18**.
 - `deploy/validators/aip2021-2026-09-22/dovedeste-aip2021-2800.sh`  cited in: aere-node/SPEC.md
 - `F-lib.sh`  cited in: aere-node/SPEC.md
 - `nethermind-pqc/nethermind-intree/patches/osaka-antet-besu.sh`  cited in: aere-node/SPEC.md
-- `patches/0001..0005`  cited in: aere-node/SPEC.md
 - `platform/build.gradle`  cited in: aere-node/anchor/README.md
 - `RESULT.txt`  cited in: aere-node/SPEC.md
 - `scripts/deschise/antetul-osaka-e-al-lantului.sh`  cited in: aere-node/SPEC.md
