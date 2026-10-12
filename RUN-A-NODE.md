@@ -460,7 +460,7 @@ and the answer is the one every such chain gives: give the node one recent ancho
 sync, and it refuses any chain that does not run through it. The argument, with the machine-checked
 model (every history that diverges at or below the reference is refused; without a reference a short
 divergence below an anchor is accepted, shown as a negative control), is
-`research/rewrite-bound-round-free-seal-2026-10-07.md` in the aere-research repository
+`aere-research/research/rewrite-bound-round-free-seal-2026-10-07.md` in the aere-research repository
 (https://git.aere.network/aere-network/aere-research/src/branch/main/research/rewrite-bound-round-free-seal-2026-10-07.md).
 
 The option is in patch 0008 (`PqCheckpointRule`, AIP-22 stage 4 code, inert unless set; the form below
