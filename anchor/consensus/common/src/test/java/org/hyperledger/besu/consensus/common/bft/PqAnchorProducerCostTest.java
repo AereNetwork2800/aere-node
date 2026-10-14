@@ -211,7 +211,7 @@ class PqAnchorProducerCostTest {
 
   private BftExtraData base() {
     return new BftExtraData(
-        Bytes32.ZERO, Collections.emptyList(), Optional.empty(), 0, validators, Collections.emptyList());
+        Bytes32.ZERO, Collections.emptyList(), Optional.empty(), 0, validators, Collections.emptyList(), java.util.List.of(), BftExtraData.NO_CERTIFICATE_ROUND);
   }
 
   private void hearAllSevenSealsFor(final BlockHeader parent) {
@@ -221,7 +221,7 @@ class PqAnchorProducerCostTest {
     for (int i = 0; i < N; i++) {
       heard.add(new FalconSeal(i, Bytes.wrap(falconSign(privateKeys.get(i), m))));
     }
-    PqSealCache.instance().record(parent.getNumber(), parent.getHash(), heard);
+    PqSealCache.instance().record(parent.getNumber(), parent.getHash(), 0, heard);
   }
 
   private static byte[] falconSign(final FalconPrivateKeyParameters key, final Bytes32 m) {

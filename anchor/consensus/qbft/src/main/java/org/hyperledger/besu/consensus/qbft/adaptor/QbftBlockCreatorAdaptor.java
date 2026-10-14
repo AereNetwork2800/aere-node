@@ -109,6 +109,8 @@ public class QbftBlockCreatorAdaptor implements QbftBlockCreator {
             initial.getValidators(),
             initial.getFalconSeals(),
             initial.getHybridSeals(),
+            // AERE 1(b): the v3 round rides along (D-328 discipline: every rebuild carries every field)
+            initial.getCertificateRound().orElse(BftExtraData.NO_CERTIFICATE_ROUND),
             initial.getPqProposerSeal());
     final BftExtraData sealed = withRound.withSeals(Collections.emptyList(), Optional.of(proposerSeal));
     final BlockHeader header =
@@ -153,7 +155,9 @@ public class QbftBlockCreatorAdaptor implements QbftBlockCreator {
               initialExtraData.getFalconSeals(),
               // AERE ANCHOR V2 (2026-09-03, D-328): the sealed block keeps the proposer's v2 certificate
               // verbatim, exactly as it keeps the v1 one; dropping it here is what stalled the testnet.
-              initialExtraData.getHybridSeals());
+              initialExtraData.getHybridSeals(),
+              // AERE 1(b): and the round of a v3 certificate, which D3 binds
+              initialExtraData.getCertificateRound().orElse(BftExtraData.NO_CERTIFICATE_ROUND));
       final BlockHeader anchoredHeader =
           BlockHeaderBuilder.fromHeader(AdaptorUtil.toBesuBlockHeader(initialHeader))
               .extraData(bftExtraDataCodec.encode(anchoredExtraData))
@@ -259,7 +263,10 @@ public class QbftBlockCreatorAdaptor implements QbftBlockCreator {
                 initialExtraData.getVote(),
                 roundNumber,
                 initialExtraData.getValidators(),
-                quorumCert);
+                quorumCert,
+                // the legacy v1 per-block path (history): no scheme-tagged rows, no v3 round
+                Collections.emptyList(),
+                BftExtraData.NO_CERTIFICATE_ROUND);
         sealedHeader =
             BlockHeaderBuilder.fromHeader(AdaptorUtil.toBesuBlockHeader(initialHeader))
                 .extraData(bftExtraDataCodec.encode(hybridExtraData))

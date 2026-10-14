@@ -19,17 +19,18 @@
  * found, as section 4(c) requires. The change: an OPTIONAL, height-gated post-quantum enforcement
  * hook (see PqCommitEnforcement). When no enforcement is supplied, behaviour is byte-for-byte the
  * upstream behaviour; the existing constructor keeps that contract for every existing caller.
+ * AERE D-412 (2026-09-29, regula D pasul 1): the body of validate() moved, unchanged in order
+ * and in its refusal texts, into AereVoteCounts.refusal, parametrized on (height, round, digest),
+ * so the decision-evidence collector counts a Commit with this very predicate, not a copy.
  */
 package org.hyperledger.besu.consensus.qbft.core.validation;
 
-import org.hyperledger.besu.consensus.common.bft.AerePqIdentity;
 import org.hyperledger.besu.consensus.common.bft.ConsensusRoundIdentifier;
 import org.hyperledger.besu.consensus.common.bft.payload.SignedData;
 import org.hyperledger.besu.consensus.qbft.core.messagewrappers.Commit;
 import org.hyperledger.besu.consensus.qbft.core.payload.CommitPayload;
 import org.hyperledger.besu.datatypes.Address;
 import org.hyperledger.besu.datatypes.Hash;
-import org.hyperledger.besu.ethereum.core.Util;
 
 import java.util.Collection;
 import java.util.Optional;
@@ -45,14 +46,12 @@ public class CommitValidator {
   private static final Logger LOG = LoggerFactory.getLogger(CommitValidator.class);
 
   private final Collection<Address> validators;
-  private final ConsensusRoundIdentifier targetRound;
-  private final Hash expectedDigest;
-  private final Hash expectedCommitDigest;
-  // AERE D-311 (2026-09-02): the message the post-quantum seal must have signed. It is NOT always
-  // the committed-seal digest: once the anchor is armed the emitter signs the anchor form (see
-  // PqAnchorProducer.commitSealMessage). The upstream-shaped constructors keep the digest, so no
-  // existing caller changes behaviour; the production path (MessageValidator) passes the real one.
-  private final Hash expectedPqSealMessage;
+  // AERE D-311 (2026-09-02): the target carries the message the post-quantum seal must have
+  // signed. It is NOT always the committed-seal digest: once the anchor is armed the emitter signs
+  // the anchor form (see PqAnchorProducer.commitSealMessage). The upstream-shaped constructors keep
+  // the digest, so no existing caller changes behaviour; the production path (MessageValidator)
+  // passes the real one. AERE D-412: round and digests live in one AereVoteCounts.Target.
+  private final AereVoteCounts.Target target;
   // AERE full-PQ: optional height-gated enforcement. Null means "upstream behaviour", which is
   // exactly what the pre-existing constructor supplies, so nothing changes for existing callers.
   private final PqCommitEnforcement pqEnforcement;
@@ -136,8 +135,40 @@ public class CommitValidator {
 
   /** AERE D-311: the message the post-quantum seal must have signed; for the plumbing proof only. */
   @com.google.common.annotations.VisibleForTesting
-  Hash expectedPqSealMessageForTesting() {
-    return expectedPqSealMessage;
+  Optional<Hash> expectedPqSealMessageForTesting() {
+    return target.pqSealMessage();
+  }
+
+  /**
+   * AERE 1(b) (2026-10-01, decision H9): THE PRODUCTION CONSTRUCTOR. The validator judges against the
+   * very target object the emitter signs from ({@code AereVoteCounts.Target.of}): round, digest,
+   * commit digest and the round-bound PQ message, in one object, so the two can never be computed in
+   * two ways. The constructors with explicit hashes remain for the probes inherited from upstream;
+   * a gate demands zero production callers of them.
+   *
+   * @param validators the validators
+   * @param target the target, from {@code AereVoteCounts.Target.of} or {@code atRound}
+   * @param pqEnforcement the height-gated enforcement, or null for upstream behaviour
+   */
+  public CommitValidator(
+      final Collection<Address> validators,
+      final AereVoteCounts.Target target,
+      final PqCommitEnforcement pqEnforcement) {
+    this.validators = validators;
+    this.target = java.util.Objects.requireNonNull(target, "target");
+    this.pqEnforcement = pqEnforcement;
+  }
+
+  /**
+   * AERE D-412 (2026-09-30): the whole target this validator was handed (round, digest, commit
+   * digest, PQ seal message), so a proof can compare the production wiring with the emitter's own
+   * expressions instead of with the function that computed it.
+   *
+   * @return the target
+   */
+  @com.google.common.annotations.VisibleForTesting
+  AereVoteCounts.Target targetForTesting() {
+    return target;
   }
 
   /**
@@ -158,10 +189,9 @@ public class CommitValidator {
       final Hash expectedPqSealMessage,
       final PqCommitEnforcement pqEnforcement) {
     this.validators = validators;
-    this.targetRound = targetRound;
-    this.expectedDigest = expectedDigest;
-    this.expectedCommitDigest = expectedCommitDigest;
-    this.expectedPqSealMessage = expectedPqSealMessage;
+    this.target =
+        AereVoteCounts.Target.explicit(
+            targetRound, expectedDigest, expectedCommitDigest, expectedPqSealMessage);
     this.pqEnforcement = pqEnforcement;
   }
 
@@ -182,61 +212,13 @@ public class CommitValidator {
    * @return the boolean
    */
   public boolean validate(final SignedData<CommitPayload> signedPayload) {
-    if (!validators.contains(signedPayload.getAuthor())) {
-      LOG.info("{}: did not originate from a recognized validator.", ERROR_PREFIX);
+    // AERE D-412: the one shared predicate (AereVoteCounts), same checks, same order, same texts.
+    final Optional<String> refusal =
+        AereVoteCounts.refusal(signedPayload, validators, target, pqEnforcement);
+    if (refusal.isPresent()) {
+      LOG.info("{}: {}", ERROR_PREFIX, refusal.get());
       return false;
     }
-
-    final CommitPayload payload = signedPayload.getPayload();
-
-    if (!payload.getRoundIdentifier().equals(targetRound)) {
-      LOG.info(
-          "{}: did not target expected round {} was {}",
-          ERROR_PREFIX,
-          targetRound,
-          payload.getRoundIdentifier());
-      return false;
-    }
-
-    if (!payload.getDigest().equals(expectedDigest)) {
-      LOG.info(
-          "{}: did not contain expected digest {} was {}",
-          ERROR_PREFIX,
-          expectedDigest,
-          payload.getDigest());
-      return false;
-    }
-
-    final Address commitSealCreator =
-        AerePqIdentity.author(
-            Util.signatureToAddress(payload.getCommitSeal(), expectedCommitDigest),
-            targetRound.getSequenceNumber());
-
-    if (!commitSealCreator.equals(signedPayload.getAuthor())) {
-      LOG.info(
-          "{}: Seal was not created by the message transmitter {} was {}",
-          ERROR_PREFIX,
-          commitSealCreator,
-          signedPayload.getAuthor());
-      return false;
-    }
-
-    // AERE full-PQ: above the arming height a commit vote only counts with a valid post-quantum
-    // seal bound to this very author. Below it (or with no enforcement supplied) nothing changes.
-    if (pqEnforcement != null) {
-      final Optional<String> refusal =
-          pqEnforcement.refusal(
-              targetRound.getSequenceNumber(),
-              signedPayload.getAuthor(),
-              expectedPqSealMessage,
-              payload.getFalconSeal(),
-              payload.getExtraSeals());
-      if (refusal.isPresent()) {
-        LOG.info("{}: {}", ERROR_PREFIX, refusal.get());
-        return false;
-      }
-    }
-
     return true;
   }
 }

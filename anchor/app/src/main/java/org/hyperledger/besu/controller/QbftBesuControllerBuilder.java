@@ -30,6 +30,8 @@ import org.hyperledger.besu.config.QbftFork;
 import org.hyperledger.besu.consensus.common.BftValidatorOverrides;
 import org.hyperledger.besu.consensus.common.EpochManager;
 import org.hyperledger.besu.consensus.common.ForksSchedule;
+import org.hyperledger.besu.consensus.common.bft.AereCertifiedDecision;
+import org.hyperledger.besu.consensus.common.bft.AereDecidedHead;
 import org.hyperledger.besu.consensus.common.bft.AerePqFinality;
 import org.hyperledger.besu.consensus.common.bft.AerePqFinalityTags;
 import org.hyperledger.besu.consensus.common.bft.AerePqHeaderSeal;
@@ -483,6 +485,18 @@ public class QbftBesuControllerBuilder extends BesuControllerBuilder {
         FalconSealSupport.proposalAttachBlock(),
         FalconSealSupport.prepareAttachBlock(),
         FalconSealSupport.roundChangeAttachBlock());
+    // AERE 1(b) (2026-10-01, project section 2.3): H_r, the height from which the post-quantum commit seal binds its
+    // round. ROUND-02 beside FIN-02: with H_fin armed and H_r unset or above it, the round of a commit would be bound by
+    // ECDSA only between the two; refused unless confirmed with lateAfterFinality EQUAL to H_fin (28001 and the
+    // rehearsal chains, where H_fin came first). ROUND-03: from H_r the commit seal binds the chain id, which must be the
+    // genesis chain id. Both inert without H_fin / H_r (L1). The COMMIT-ROUND line is the second source the gates read
+    // (the first is the live process).
+    final long aereGenesisChainId =
+        genesisConfigOptions.getChainId().map(java.math.BigInteger::longValue).orElse(0L);
+    // 1(b) step 11 (2026-10-09): the H_r checks of startup (ROUND-02 with its brake exception, the late confirmation,
+    // ROUND-03, the COMMIT-ROUND line) live in ONE method of this class, which build() calls here and the probes call
+    // too (AereCommitRoundStartupTest), so the startup path itself is measured and not a copy of it.
+    verifyCommitRoundAtStartup(AerePqFinality.finalityBlock(), aereAnchorConfig, aereGenesisChainId);
     // AERE AIP-22 stage 5: H_hdr (aere.pq.headerBlock), from which a header carries the proposer's post-quantum seal
     // and no ECDSA committed seal; refuses unless H_fin is at or below it (AERE-PQC-HDR-01). Inert when unset.
     AerePqHeaderSeal.installFromSystemProperties();
@@ -583,6 +597,10 @@ public class QbftBesuControllerBuilder extends BesuControllerBuilder {
     final BftExecutors bftExecutors =
         BftExecutors.create(metricsSystem, BftExecutors.ConsensusType.QBFT);
     final QbftBlockCodec blockEncoder = new QbftBlockCodecAdaptor(qbftExtraDataCodec);
+    // AERE 1(b): the producer resolves the pending round-bound seals (D-339 at r > 0) of an anchor's parent by
+    // rebuilding the parent's round-r hash, which needs this chain's extraData codec.
+    org.hyperledger.besu.consensus.common.bft.blockcreation.PqAnchorProducer.useExtraDataCodec(
+        qbftExtraDataCodec);
 
     final Address localAddress = Util.publicKeyToAddress(nodeKey.getPublicKey());
     final BftProtocolSchedule bftProtocolSchedule = (BftProtocolSchedule) protocolSchedule;
@@ -621,9 +639,16 @@ public class QbftBesuControllerBuilder extends BesuControllerBuilder {
     // and validatorProvider both exist) and before the network and the QBFT machine start.
     // D-419 (2026-09-27): the gate defaults to OBSERVE (logs every block it would refuse, adopts it); ENFORCE
     // wedged a validator that missed one height's commits on testnet 28001 and must be asked for explicitly.
+    // AERE D-412 rule D (step 3, 2026-09-30): H_ev (aere.d412.hev) UNSET keeps everything below exactly as
+    // it was. SET: the gate is ALLOW (kept as an OBSERVE counter, never refusing) because the decided head
+    // replaces it, and ENFORCE asked for explicitly refuses to start (AERE-D412-CONF-02).
+    final long aereD412Hev = AereD412DecidedWiring.activationHeightFromSystem();
+    AereD412DecidedWiring.verifyGateModeFromSystemOrAbort(aereD412Hev);
+    LOG.info("AERE D-412: {}", AereD412DecidedWiring.describe(aereD412Hev));
     if (aereAnchorConfig.everActive()) {
       final PqTipAdoptionGate tipGate =
-          new PqTipAdoptionGate(validatorProvider, localAddress, aereAnchorConfig.chainId());
+          AereD412DecidedWiring.tipGate(
+              aereD412Hev, validatorProvider, localAddress, aereAnchorConfig.chainId());
       PropagatedBlockAdoptionGate.install(tipGate);
       LOG.info(
           "AERE D-412: propagation adoption gate armed in {} mode; a propagated block at the tip {} "
@@ -633,25 +658,49 @@ public class QbftBesuControllerBuilder extends BesuControllerBuilder {
           AerePqHeaderSeal.headerBlock());
     }
 
-    // AERE D-412 (2026-09-26), Rule B1: post-quantum FINALITY TAGS (see AerePqFinalityTags). finalized/safe = the parent of the
-    // last canonical anchor that carries a certificate (v1 Falcon list OR v2 scheme-tagged certificate); monotonic; never moved
-    // back by a reorg (AERE-PQC-FIN-01). No validity, fork-choice or import is touched. Proven live on rep28098 2026-09-26.
+    // AERE D-412 (2026-09-26), Rule B1: post-quantum FINALITY TAGS (see AerePqFinalityTags). finalized/safe = the block the
+    // last canonical anchor's certificate DECIDES; monotonic; never moved back by a reorg (AERE-PQC-FIN-01). No validity,
+    // fork-choice or import is touched. Proven live on rep28098 2026-09-26.
+    // AERE-Q3-BUNIC (teza Q3, D-470, 2026-10-01): "decides" has ONE answer, AereCertifiedDecision, read here, by Q3 and by the
+    // restart: below H_hdr the anchor's parent (as before), from H_hdr its grandparent on f + 1 re-verified seals of distinct
+    // members with the parent at or above H_ev. The post-quantum commit seal carries no round, so K seals over the parent
+    // never showed the parent decided (Teorema 1, AereRoundFreeCertificateTest). With H_ev unset the tags do not move above
+    // H_hdr on this node: nothing there proves a block decided.
+    final AereCertifiedDecision aereCertifiedDecision =
+        AereD412DecidedWiring.certifiedDecision(
+            aereAnchorConfig, qbftExtraDataCodec, validatorProvider, aereD412Hev);
     if (aereAnchorConfig.everActive()) {
-      final QbftExtraDataCodec codecForTags = qbftExtraDataCodec;
-      AerePqFinalityTags.install(
-          aereAnchorConfig,
-          blockchain,
-          h -> {
-            try {
-              return AerePqFinalityTags.carriesCertificate(codecForTags.decodeRaw(h.getExtraData()));
-            } catch (final RuntimeException e) {
-              return false; // an undecodable header carries nothing this rule can rely on
-            }
-          });
+      AerePqFinalityTags.installDecided(
+          aereAnchorConfig, blockchain, aereCertifiedDecision.over(blockchain));
       LOG.info(
-          "AERE D-412 B1: finalized/safe tags follow the last certified anchor's parent (interval {} at the head).",
+          "AERE D-412 B1: finalized/safe tags follow what the last certified anchor decides (interval {} at the head).",
           aereAnchorConfig.intervalAt(blockchain.getChainHeadBlockNumber()));
     }
+
+    // AERE D-412 rule D (step 3): the DECIDED HEAD, on validators only. Its block choice rule is installed on
+    // the chain (a head compatible with D beats an incompatible one, whatever its difficulty), D is restored
+    // from the durable file and the finalized tag (B1, set just above), and D is handed to the adaptor and the
+    // final state below, so this node's consensus runs on D, not on a provisional canonical head. A reader, or
+    // any node with H_ev unset, gets nothing here and stays exactly as before. The durable D is taken FIRST; the
+    // finalized tag counts at this restart only when it is what a canonical anchor's certificate decides
+    // (AereCertifiedDecision) and it is on the durable D's line. A durable D whose block was lost stays a floor
+    // below which the node neither proposes nor votes. 2026-10-01 (teza Q3, D-470): the head proved by the
+    // restored post-quantum commit seals is NO LONGER taken (sealedHeadEvidence is gone): those seals carry no
+    // round, so a quorum of them never showed a block decided (RF1-4b took an undecided sibling with it).
+    final AereDecidedHead aereDecidedHead =
+        AereD412DecidedWiring.installHead(
+                blockchain,
+                aereD412Hev,
+                AereD412DecidedWiring.configured(aereD412Hev)
+                    && AereD412DecidedWiring.isValidatorNode(
+                        FalconSealSupport.instance().signingEnabled(),
+                        validatorProvider.getValidatorsAtHead(),
+                        localAddress),
+                dataDirectory,
+                AereD412DecidedWiring.alarm(),
+                AereD412DecidedWiring.finalizedProves(
+                    blockchain, aereAnchorConfig, aereCertifiedDecision))
+            .orElse(null);
 
     // AERE GARDA-PRAG (2026-08-02): refuse to start on a seal threshold that STOPS the chain.
     //
@@ -699,7 +748,8 @@ public class QbftBesuControllerBuilder extends BesuControllerBuilder {
                 bftExecutors),
             new BlockTimer(bftEventQueue, qbftForksSchedule, bftExecutors, clock),
             new QbftBlockCreatorFactoryAdaptor(blockCreatorFactory, qbftExtraDataCodec),
-            clock);
+            clock,
+            aereDecidedHead);
 
     final MessageValidatorFactory messageValidatorFactory =
         new MessageValidatorFactory(
@@ -748,13 +798,28 @@ public class QbftBesuControllerBuilder extends BesuControllerBuilder {
 
     final QbftEventHandler qbftController =
         new QbftController(
-            new QbftBlockchainAdaptor(blockchain),
+            new QbftBlockchainAdaptor(blockchain, aereDecidedHead),
             finalState,
             qbftBlockHeightManagerFactory,
             gossiper,
             duplicateMessageTracker,
             futureMessageBuffer,
             blockEncoder);
+    // AERE D-412 rule D (step 3): the wiring (collector, echo, replay, own-round decision, advance of D on its own
+    // executor, NewChainHead(D) into this event queue) becomes the process hook of the controller and the rounds.
+    // The echo goes through the validator peers directly: the gossip multicaster sends a message only once.
+    if (aereDecidedHead != null) {
+      AereD412DecidedWiring.installConsensus(
+          blockchain,
+          aereDecidedHead,
+          validatorProvider,
+          qbftBlockInterface,
+          peers,
+          bftEventQueue,
+          aereAnchorConfig,
+          aereCertifiedDecision,
+          blockEncoder);
+    }
     final BftEventHandler bftEventHandler = new BftEventHandlerAdaptor(qbftController);
 
     final EventMultiplexer eventMultiplexer = new EventMultiplexer(bftEventHandler);
@@ -923,6 +988,69 @@ public class QbftBesuControllerBuilder extends BesuControllerBuilder {
     return exact != null
         ? exact
         : json.aereRawConfigValue(key.toLowerCase(java.util.Locale.ROOT));
+  }
+
+  /**
+   * AERE 1(b): the H_r checks of startup, called by {@code build()} with the anchor configuration it read ONCE and the
+   * genesis chain id; refuses (throws) or returns, and writes the startup lines the gates read.
+   *
+   * <ul>
+   *   <li>ROUND-02 (project section 2.3): with H_fin armed and H_r unset or above it, the round of a commit would be
+   *       bound by ECDSA only between the two; refused unless confirmed with lateAfterFinality EQUAL to H_fin (28001 and
+   *       the rehearsal chains, where H_fin came first). It takes the configuration OBJECT, not its H_r alone, and is
+   *       inert under the anchor brake on this node (1(b) step 11, 2026-10-09, nm-consens-02): under the brake every
+   *       commit seal signs the round-specific ECDSA committed-seal hash, so the gap ROUND-02 guards does not exist
+   *       (the reasoning is written at {@link PqFinalityLayersGuard#roundGapClosedByEcdsaForm}). Until that date a
+   *       braked node with H_fin armed (2800 from T4) was refused here, because the braked configuration carries no
+   *       H_r: the brake could not engage. The exception is the BRAKE only (2026-10-10, review of consensus M1): a node
+   *       with no anchor at all and no brake, H_fin armed, is refused, as in the second client.
+   *   <li>ROUND-03: from H_r the commit seal binds the chain id, which must be the genesis chain id.
+   *   <li>The line {@code AERE PQ COMMIT-ROUND: H_r=...}, the second source the gates read (the first is the live
+   *       process); its text is unchanged since step 3.
+   * </ul>
+   *
+   * <p>All inert without H_fin / H_r (L1).
+   *
+   * @param hFin H_fin as armed on this node ({@code AerePqFinality.finalityBlock()}), or NEVER
+   * @param anchorConfig the anchor configuration build() read once
+   * @param genesisChainId the genesis chain id of this node
+   * @throws IllegalStateException AERE-PQC-ROUND-02 or AERE-PQC-ROUND-03
+   */
+  static void verifyCommitRoundAtStartup(
+      final long hFin, final PqAnchorConfig anchorConfig, final long genesisChainId) {
+    PqFinalityLayersGuard.verifyRoundOrAbort(hFin, anchorConfig, genesisChainId);
+    if (hFin != AerePqIdentity.NEVER && PqFinalityLayersGuard.roundGapClosedByEcdsaForm(anchorConfig)) {
+      // deliberately without the refusal codes in the text: the tools that read this log for a refusal match them
+      LOG.warn(
+          "AERE PQ ANCHOR: not in force on this node (the brake) while H_fin={} is armed: every commit seal signs the"
+              + " round-specific ECDSA committed-seal hash, so the H_fin / H_r order is not checked here. The brake"
+              + " goes on every node: alone on it, this node's seals sign a form the others do not verify.",
+          hFin);
+    } else if (PqFinalityLayersGuard.roundLateConfirmed(
+        hFin,
+        anchorConfig.commitRoundBlock(),
+        PqFinalityLayersGuard.lateAfterFinalityFromSystemConfig(),
+        genesisChainId)) {
+      LOG.warn(
+          "AERE PQ COMMIT-ROUND ({}): H_fin={} came before H_r ({}); between them the round of a commit was bound"
+              + " by the ECDSA commit seal only (history, confirmed with {}).",
+          PqFinalityLayersGuard.CODE_ROUND_02,
+          hFin,
+          anchorConfig.commitRoundBlock() == PqAnchorConfig.NEVER
+              ? "unset"
+              : anchorConfig.commitRoundBlock(),
+          PqFinalityLayersGuard.PROPERTY_ROUND_LATE_AFTER_FINALITY);
+    }
+    final java.util.Optional<String> aereRound03 = anchorConfig.roundChainIdRefusal(genesisChainId);
+    if (aereRound03.isPresent()) {
+      throw new IllegalStateException(aereRound03.get());
+    }
+    final long aereHr = anchorConfig.commitRoundBlock();
+    LOG.info(
+        "AERE PQ COMMIT-ROUND: H_r={}, COMMIT-2 from block {}, certificate v3 from anchor {}",
+        aereHr == PqAnchorConfig.NEVER ? "unset" : Long.toString(aereHr),
+        aereHr == PqAnchorConfig.NEVER ? "never" : Long.toString(aereHr - 1L),
+        aereHr == PqAnchorConfig.NEVER ? "never" : Long.toString(aereHr));
   }
 
   private static MinedBlockObserver blockLogger(

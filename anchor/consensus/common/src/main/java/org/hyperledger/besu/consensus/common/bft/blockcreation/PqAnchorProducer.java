@@ -19,6 +19,7 @@ import org.hyperledger.besu.datatypes.Hash;
 import org.hyperledger.besu.consensus.common.bft.AerePqIdentity;
 import org.hyperledger.besu.consensus.common.bft.BftContext;
 import org.hyperledger.besu.consensus.common.bft.BftExtraData;
+import org.hyperledger.besu.consensus.common.bft.BftHelpers;
 import org.hyperledger.besu.consensus.common.bft.FalconSeal;
 import org.hyperledger.besu.consensus.common.bft.FalconSealSupport;
 import org.hyperledger.besu.consensus.common.bft.HybridSealSupport;
@@ -27,6 +28,7 @@ import org.hyperledger.besu.consensus.common.bft.PqAnchor;
 import org.hyperledger.besu.consensus.common.bft.PqAnchorConfig;
 import org.hyperledger.besu.consensus.common.bft.PqAnchorNotReadyException;
 import org.hyperledger.besu.consensus.common.bft.PqAnchorV2;
+import org.hyperledger.besu.consensus.common.bft.PqAnchorV3;
 import org.hyperledger.besu.consensus.common.bft.PqSealCache;
 import org.hyperledger.besu.consensus.common.bft.PqSignerRegistry;
 import org.hyperledger.besu.consensus.common.bft.SchemeSeal;
@@ -150,7 +152,113 @@ public final class PqAnchorProducer {
    * @return true iff the seal must be over M
    */
   public static boolean sealMessageIsAnchorForm(final long blockNumber) {
-    final PqAnchorConfig cfg = config();
+    // 1(b): only a view of the one decider, commitSealFormAt.
+    return commitSealFormAt(config(), blockNumber) != CommitSealForm.ECDSA_DIGEST;
+  }
+
+  /**
+   * The three forms of the post-quantum commit seal (1(b), section 1.1). Decided ONLY by {@link
+   * #commitSealFormAt}, and only by the height n.
+   */
+  public enum CommitSealForm {
+    /** Below the anchor form ({@code n + 1 < anchorBlock}, or the anchor disarmed): the ECDSA digest. */
+    ECDSA_DIGEST,
+    /** The anchor form without the round (COMMIT-1): H_r unset or {@code n + 1 < H_r}. History, L1. */
+    ROUND_FREE,
+    /** The round-bound form (COMMIT-2): {@code n + 1 >= H_r}. */
+    ROUND_BOUND
+  }
+
+  /**
+   * AERE-R1B-LOC-UNIC: the one decider of the commit-seal form of block n.
+   *
+   * @param cfg the configuration
+   * @param blockNumber the number n of the block being sealed
+   * @return the form
+   */
+  public static CommitSealForm commitSealFormAt(final PqAnchorConfig cfg, final long blockNumber) {
+    if (!anchorFormAt(cfg, blockNumber)) {
+      return CommitSealForm.ECDSA_DIGEST;
+    }
+    return cfg.roundBoundAt(blockNumber) ? CommitSealForm.ROUND_BOUND : CommitSealForm.ROUND_FREE;
+  }
+
+  /**
+   * AERE-R1B-LOC-UNIC: the message an ANCHOR-FORM commit seal of block n signs, for round r. The one
+   * place the producer, R2, the commit enforcement, the seal store, the AIP-21 window and decidedBy
+   * take it from.
+   *
+   * <ul>
+   *   <li>{@code ROUND_BOUND}: M_r (COMMIT-2) for r in 0..{@link PqAnchorV3#MAX_ROUND}; any other r
+   *       gives EMPTY (code {@code AERE-PQ-COMMIT-R-03}), never an exception (decision H11);
+   *   <li>{@code ROUND_FREE}: COMMIT-1, the round ignored: today's bytes, byte for byte (L1);
+   *   <li>{@code ECDSA_DIGEST}: empty, there is no anchor message below the anchor form.
+   * </ul>
+   *
+   * @param cfg the configuration
+   * @param blockNumber n
+   * @param onchainHash the on-chain hash of block n (round 0, seals and certificate excluded)
+   * @param round the round of the commit (or the certificate)
+   * @return the 32 bytes to sign or verify, or empty
+   */
+  public static Optional<Bytes32> anchorSealMessage(
+      final PqAnchorConfig cfg, final long blockNumber, final Bytes onchainHash, final int round) {
+    switch (commitSealFormAt(cfg, blockNumber)) {
+      case ROUND_BOUND:
+        if (round < 0 || round > PqAnchorV3.MAX_ROUND) {
+          return Optional.empty();
+        }
+        return roundBoundMessage(cfg.chainId(), blockNumber, round, onchainHash);
+      case ROUND_FREE:
+        return Optional.of(roundFreeMessage(cfg.chainId(), blockNumber, onchainHash));
+      case ECDSA_DIGEST:
+      default:
+        return Optional.empty();
+    }
+  }
+
+  /**
+   * COMMIT-1 for a record that is round-free BY CONSTRUCTION: a SEALSTORE-1 head file or a SEALWINDOW-1
+   * frame, which carry no round, and whose reader has already asked {@link #commitSealFormAt} that the
+   * height is not round-bound (a form-1 record at a round-bound height is dropped, never reinterpreted
+   * as round 0). With {@link #roundBoundMessage} the only two callers of the primitives outside this
+   * class's own decision, so the gate {@code r1b/locul-unic-besu.py} can demand that nothing else calls
+   * them.
+   *
+   * @param chainId the chain id the record was written for
+   * @param blockNumber n
+   * @param onchainHash hash(n)
+   * @return COMMIT-1
+   */
+  public static Bytes32 roundFreeMessage(
+      final long chainId, final long blockNumber, final Bytes onchainHash) {
+    return PqAnchor.commitMessage(chainId, blockNumber, onchainHash);
+  }
+
+  /**
+   * COMMIT-2 for a record that names its round (SEALSTORE-2, SEALWINDOW-2), with the same range rule as
+   * {@link #anchorSealMessage}: a round outside 0..{@link PqAnchorV3#MAX_ROUND} gives empty, never an
+   * exception.
+   *
+   * @param chainId the chain id the record was written for
+   * @param blockNumber n
+   * @param round r
+   * @param onchainHash hash(n)
+   * @return M_r, or empty
+   */
+  public static Optional<Bytes32> roundBoundMessage(
+      final long chainId, final long blockNumber, final int round, final Bytes onchainHash) {
+    if (round < 0 || round > PqAnchorV3.MAX_ROUND) {
+      return Optional.empty();
+    }
+    return Optional.of(PqAnchor.commitMessageRound(chainId, blockNumber, round, onchainHash));
+  }
+
+  /**
+   * The anchor form of the commit seal, before the round question: one block BEFORE {@link
+   * PqAnchorConfig#activeAt(long)} (see {@link #sealMessageIsAnchorForm}).
+   */
+  private static boolean anchorFormAt(final PqAnchorConfig cfg, final long blockNumber) {
     // DELIBERATELY LEFT UNTOUCHED BY THE INTERVAL, 2026-08-07. With an interval in force,
     // seals made at heights that feed no anchor reach no certificate at all, so they are WASTE.
     // The temptation is to stop signing them. It is not done here, and the reason is that this
@@ -180,35 +288,31 @@ public final class PqAnchorProducer {
    * saw it because its kit runs without the anchor armed. Arming H1 on 2800 with the old
    * verifier would have stopped the live chain.
    *
-   * @param blockNumber the height of the block the commit votes for
-   * @param onchainHash the ROUND-INDEPENDENT on-chain hash of that block (round forced to 0)
-   * @param commitHash the ECDSA committed-seal hash (round-specific)
-   * @return the 32 bytes the Falcon seal (and any hybrid extras) must sign at this height
-   */
-  public static Bytes32 commitSealMessage(
-      final long blockNumber, final Bytes onchainHash, final Hash commitHash) {
-    return commitSealMessage(blockNumber, () -> onchainHash, commitHash);
-  }
-
-  /**
-   * Same as {@link #commitSealMessage(long, Bytes, Hash)}, with the on-chain hash supplied LAZILY:
-   * it is only needed (and only computed) in the anchor form. Below the anchor the ECDSA digest is
-   * the message and no round-0 re-encoding happens, which is also what keeps every upstream test
-   * that mocks {@code QbftBlockInterface} exactly as it was.
+   * <p>1(b), 2026-10-01: the ROUND is now a mandatory argument. The two overloads without it were
+   * DELETED, not kept beside this one, so every caller fell at compile time and was moved
+   * consciously (decision H11: no form can be reached at run time that throws for a missing round).
+   * The on-chain hash is supplied LAZILY: it is only needed (and only computed) in the anchor form.
+   * Below the anchor the ECDSA digest is the message and no round-0 re-encoding happens, which is
+   * also what keeps every upstream test that mocks {@code QbftBlockInterface} exactly as it was.
    *
    * @param blockNumber the height of the block the commit votes for
    * @param onchainHash supplier of the ROUND-INDEPENDENT on-chain hash (round forced to 0)
    * @param commitHash the ECDSA committed-seal hash (round-specific)
-   * @return the 32 bytes the Falcon seal (and any hybrid extras) must sign at this height
+   * @param round the round of the commit
+   * @return the 32 bytes the Falcon seal (and any hybrid extras) must sign at this height; EMPTY only
+   *     at a round-bound height with a round outside 0..{@link PqAnchorV3#MAX_ROUND} (no PQ seal is
+   *     emitted, and one carried is refused with {@code AERE-PQ-COMMIT-R-03})
    */
-  public static Bytes32 commitSealMessage(
+  public static Optional<Bytes32> commitSealMessage(
       final long blockNumber,
       final java.util.function.Supplier<Bytes> onchainHash,
-      final Hash commitHash) {
-    if (sealMessageIsAnchorForm(blockNumber)) {
-      return PqAnchor.commitMessage(config().chainId(), blockNumber, onchainHash.get());
+      final Hash commitHash,
+      final int round) {
+    final PqAnchorConfig cfg = config();
+    if (commitSealFormAt(cfg, blockNumber) == CommitSealForm.ECDSA_DIGEST) {
+      return Optional.of(Bytes32.wrap(commitHash.getBytes()));
     }
-    return Bytes32.wrap(commitHash.getBytes());
+    return anchorSealMessage(cfg, blockNumber, onchainHash.get(), round);
   }
 
   /**
@@ -242,11 +346,27 @@ public final class PqAnchorProducer {
     }
 
     final long parentNumber = parentHeader.getNumber();
-    final Bytes32 message =
-        PqAnchor.commitMessage(cfg.chainId(), parentNumber, parentHeader.getHash().getBytes());
+    if (cfg.certificateFormAt(blockNumber) == PqAnchorConfig.CertificateForm.V3) {
+      // AERE-R1B-PRODUCATOR: from H_r the certificate holds the seals of ONE round (section 3.1 C)
+      return applyV3(cfg, blockNumber, parentHeader, base, protocolContext);
+    }
+    // 1(b): through the one place; below H_r it is COMMIT-1, byte for byte (the round is ignored)
+    final Optional<Bytes32> roundFree =
+        anchorSealMessage(cfg, parentNumber, parentHeader.getHash().getBytes(), 0);
+    if (roundFree.isEmpty()) {
+      throw new PqAnchorNotReadyException(
+          parentNumber,
+          0,
+          cfg.minSealsAt(blockNumber),
+          "no anchor-form commit message exists for the parent (form "
+              + commitSealFormAt(cfg, parentNumber)
+              + "); this cannot happen at an anchor height and is a defect");
+    }
+    final Bytes32 message = roundFree.get();
 
+    // 1(b): the store's API takes the round; below H_r it is ignored (one record per block, as before)
     final List<FalconSeal> heard =
-        PqSealCache.instance().sealsFor(parentNumber, parentHeader.getHash());
+        PqSealCache.instance().sealsFor(parentNumber, parentHeader.getHash(), PqSealCache.ANY_ROUND);
 
     final PqSignerRegistry registry = PqSignerRegistry.falconSealSupport();
     final Set<Address> eligible = validatorsForParent(parentHeader, protocolContext);
@@ -330,7 +450,8 @@ public final class PqAnchorProducer {
               + "refusing to write it. This is a bug in the producer, not a configuration fault.");
     }
 
-    if (cfg.anchorV2AppliesAt(blockNumber)) {
+    // 1(b): the form from the one method; anchorV2AppliesAt now means "v2 or v3" and must not pick the v2 producer
+    if (cfg.certificateFormAt(blockNumber) == PqAnchorConfig.CertificateForm.V2) {
       return applyV2(cfg, blockNumber, parentHeader, base, certificate, message, required, sealCap);
     }
     final Bytes32 digest =
@@ -351,7 +472,9 @@ public final class PqAnchorProducer {
         base.getVote(),
         base.getRound(),
         base.getValidators(),
-        certificate);
+        certificate,
+        List.of(),
+        BftExtraData.NO_CERTIFICATE_ROUND);
   }
 
   /**
@@ -390,7 +513,7 @@ public final class PqAnchorProducer {
             .map(sch -> sch.schemesRequiredForAnchor(blockNumber, cfg.anchorBlock()))
             .orElse(Set.of());
     final List<SchemeSeal> heard =
-        PqSealCache.instance().extrasFor(parentNumber, parentHeader.getHash());
+        PqSealCache.instance().extrasFor(parentNumber, parentHeader.getHash(), PqSealCache.ANY_ROUND);
     for (final String schemeId : schemes) {
       if (SealSchemes.FALCON_512.id().equals(schemeId)) {
         continue;
@@ -482,8 +605,324 @@ public final class PqAnchorProducer {
         base.getRound(),
         base.getValidators(),
         List.of(),
-        v2);
+        v2,
+        BftExtraData.NO_CERTIFICATE_ROUND);
   }
+
+  /**
+   * AERE 1(b), AERE-R1B-PRODUCATOR (section 3.1 C): the v3 certificate, the seals of ONE round of the
+   * parent. The rounds this node holds for (p, hash(p)) are walked by the number of Falcon seals heard
+   * (more first), then by round (smaller first), and verified LAZILY, one round at a time, on the own-head
+   * doors the v1 and v2 producers use: the Falcon seals of distinct eligible members over M_r(p), then the
+   * extras of the SAME round bound to a kept Falcon index, over the same M_r. The first round with Falcon
+   * at least max(K_eff, Q(set(p))) and every required scheme at least K_eff is taken; otherwise the best
+   * round that reaches K_eff (most Falcon, then smallest r). The cap is max(maxSeals, Q), applied AFTER
+   * verification, never below Q. Before it is written the certificate is judged by {@link
+   * PqAnchorV3#judgeSeals}, the function R2 uses; a refusal there is a defect, logged as an ERROR with its
+   * code, and nothing is proposed. No round at K_eff: not ready, with the count of every round in the
+   * message. K_eff = 0 and nothing held: the empty certificate (decision H5).
+   *
+   * <p>Pending D-339 seals (a Commit of round r > 0 heard without the proposal) are moved under their
+   * round when the block they name is imported (the QBFT state machine resolves them with the commit
+   * digest of each round); this method only reads what is held.
+   */
+  private static BftExtraData applyV3(
+      final PqAnchorConfig cfg,
+      final long blockNumber,
+      final BlockHeader parentHeader,
+      final BftExtraData base,
+      final ProtocolContext protocolContext) {
+    final long parentNumber = parentHeader.getNumber();
+    final Bytes parentHash = parentHeader.getHash().getBytes();
+    // section 3.1 C, step 1: the Commits of rounds r > 0 held aside under their digest (D-339, D-227) are moved
+    // under (p, hash(p), r) first, the digest of each round rebuilt here from the parent's header
+    resolvePendingFor(parentHeader);
+    final PqSignerRegistry registry = PqSignerRegistry.falconSealSupport();
+    final Set<Address> eligible = validatorsForParent(parentHeader, protocolContext);
+    final int quorum = BftHelpers.calculateRequiredValidatorQuorum(eligible.size());
+    final int kEff = cfg.minSealsAt(blockNumber);
+    final int cap = Math.max(cfg.maxSealsCarried().orElse(Integer.MAX_VALUE), quorum);
+    final HybridSealSupport hybrid = HybridSealSupport.instance();
+    final Set<String> named = new LinkedHashSet<>();
+    final Set<String> required = new LinkedHashSet<>();
+    hybrid
+        .schedule()
+        .ifPresent(
+            sch -> {
+              named.addAll(sch.schemesAt(parentNumber));
+              required.addAll(sch.schemesRequiredForAnchor(blockNumber, cfg.anchorBlock()));
+            });
+    named.remove(SealSchemes.FALCON_512.id());
+    required.remove(SealSchemes.FALCON_512.id());
+
+    final java.util.NavigableMap<Integer, PqSealCache.RoundSeals> held =
+        PqSealCache.instance().roundsFor(parentNumber, parentHeader.getHash());
+    final List<Integer> order = new ArrayList<>(held.keySet());
+    order.sort(
+        java.util.Comparator.<Integer>comparingInt(r -> -held.get(r).falcon().size())
+            .thenComparingInt(r -> r));
+    final StringBuilder counts = new StringBuilder();
+    int bestRound = -1;
+    List<SchemeSeal> bestRows = null;
+    int bestFalcon = -1;
+    for (final int r : order) {
+      final Optional<Bytes32> message = anchorSealMessage(cfg, parentNumber, parentHash, r);
+      if (message.isEmpty()) {
+        continue;
+      }
+      final List<FalconSeal> falcon = new ArrayList<>();
+      final Set<Address> seen = new LinkedHashSet<>();
+      // gathered on R2's own doors (the HISTORY doors at the parent, second review of step 4): rows chosen on the own-head
+      // doors could be rows R2 refuses at an epoch boundary, and the self-check would then refuse every proposal
+      final PqAnchorV3.Signers doors = PqAnchorV3.historicSigners(registry, parentNumber, () -> eligible);
+      for (final FalconSeal seal : PqAnchor.sortedByIndex(held.get(r).falcon())) {
+        final Address signer = doors.memberAt(seal.getValidatorIndex());
+        if (signer == null || !eligible.contains(signer) || !seen.add(signer)) {
+          continue;
+        }
+        if (doors.verifyFalcon(seal.getValidatorIndex(), message.get(), seal.getSignature())) {
+          falcon.add(seal);
+        }
+      }
+      final Set<Integer> falconIndices = new LinkedHashSet<>();
+      falcon.forEach(f -> falconIndices.add(f.getValidatorIndex()));
+      final List<SchemeSeal> extras = verifiedExtrasOfRound(doors, held.get(r).extras(), falconIndices, required, message.get());
+      final java.util.Map<String, Integer> perScheme = new java.util.HashMap<>();
+      for (final SchemeSeal s : extras) {
+        SealSchemes.byWireId(s.getSchemeWireId()).ifPresent(sc -> perScheme.merge(sc.id(), 1, Integer::sum));
+      }
+      final boolean schemesOk = required.stream().allMatch(id -> perScheme.getOrDefault(id, 0) >= kEff);
+      counts.append(" r").append(r).append(':').append(falcon.size());
+      if (!schemesOk || falcon.size() < kEff) {
+        continue;
+      }
+      final List<SchemeSeal> rows = capped(falcon, extras, required, kEff, cap);
+      if (falcon.size() >= Math.max(kEff, quorum)) {
+        bestRound = r;
+        bestRows = rows;
+        break;
+      }
+      if (falcon.size() > bestFalcon) {
+        bestFalcon = falcon.size();
+        bestRound = r;
+        bestRows = rows;
+      }
+    }
+    // review of step 4 (2026-10-01, HIGH): a round can be "best" with ZERO verified rows at K_eff = 0 (garbage held
+    // under round r > 0); the empty v3 certificate must name round 0 (decision H5), or encode() throws into the QBFT
+    // state machine. An empty certificate is the empty certificate, whatever round was held.
+    if (bestRows != null && bestRows.isEmpty()) {
+      bestRound = 0;
+    }
+    if (bestRows == null) {
+      if (kEff == 0) {
+        bestRound = 0;
+        bestRows = List.of();
+      } else {
+        throw new PqAnchorNotReadyException(
+            parentNumber,
+            Math.max(0, bestFalcon),
+            kEff,
+            "AERE PQ ANCHOR: no single round of parent "
+                + parentNumber
+                + " reaches K="
+                + kEff
+                + (required.isEmpty() ? "" : " with every scheme " + required)
+                + "; rounds"
+                + (counts.length() == 0 ? " none held" : counts.toString())
+                + " (verified Falcon seals per round). Seals of different rounds are never added up.");
+      }
+    }
+    final PqAnchorV3.Certificate certificate = new PqAnchorV3.Certificate(bestRound, bestRows);
+    // the self-check is R2's judgement on R2's doors (the HISTORY doors at the parent, review of step 4): a check on the
+    // own-head doors the rows were gathered with could pass what R2 refuses at an epoch boundary
+    final PqAnchorV3.Verdict self =
+        PqAnchorV3.judgeSeals(
+            cfg,
+            blockNumber,
+            parentHash,
+            certificate,
+            kEff,
+            named,
+            required,
+            PqAnchorV3.historicSigners(registry, parentNumber, () -> eligible));
+    if (!self.accepted()) {
+      LOG.error(
+          "AERE PQ ANCHOR: the v3 certificate this node assembled for block {} is REFUSED by its own R2 judgement ({});"
+              + " not proposing. This must never happen: it is a defect of the producer, not a lost round.",
+          blockNumber,
+          self.describe());
+      throw new PqAnchorNotReadyException(parentNumber, bestRows.size(), kEff, self.describe());
+    }
+    final Bytes32 digest;
+    try {
+      digest = PqAnchorV3.anchorDigestV3(cfg.chainId(), parentNumber, parentHash, certificate);
+    } catch (final RuntimeException e) {
+      // H11: nothing the assembly can throw reaches the QBFT state machine; a refusal to propose instead
+      LOG.error("AERE PQ ANCHOR: the v3 certificate of block {} could not be encoded ({}); not proposing.", blockNumber, e.toString());
+      throw new PqAnchorNotReadyException(parentNumber, bestRows.size(), kEff, PqAnchorV3.V3_03 + ": " + e.getMessage());
+    }
+    LOG.debug(
+        "AERE PQ-ANCHOR V3: block {} carries a {}-row certificate of round {} over parent {} (K={}, Q={}, cap={}), vanity D3={}",
+        blockNumber,
+        bestRows.size(),
+        bestRound,
+        parentNumber,
+        kEff,
+        quorum,
+        cap,
+        digest);
+    return new BftExtraData(
+        digest,
+        base.getSeals(),
+        base.getVote(),
+        base.getRound(),
+        base.getValidators(),
+        List.of(),
+        bestRows,
+        bestRound);
+  }
+
+  /**
+   * 1(b): the extraData codec of the chain, installed once at startup (QbftBesuControllerBuilder), so the producer can
+   * rebuild the digest a Commit of round r names for the parent (the hash of the parent's header with its round set
+   * to r, under the committed-seal header functions). Without it pending seals stay pending: a lost proposer turn at
+   * worst, never a wrong certificate.
+   */
+  private static volatile org.hyperledger.besu.consensus.common.bft.BftExtraDataCodec extraDataCodec;
+
+  /**
+   * Install the chain's extraData codec (1(b), pending seals). For the controller builder and the probes.
+   *
+   * @param codec the codec, or null to forget it
+   */
+  public static void useExtraDataCodec(
+      final org.hyperledger.besu.consensus.common.bft.BftExtraDataCodec codec) {
+    extraDataCodec = codec;
+  }
+
+  /**
+   * 1(b): move the pending round-bound seals of a STORED block (D-339 / D-227 at r &gt; 0, held under the digest their
+   * Commit names) under (n, hash, r), rebuilding the digest of each round from the header with the chain's codec. The
+   * producer calls it for the anchor's parent; the AIP-21 record and the tip gate call it before they read the rounds
+   * (review of step 4: the import path of the node's own round never runs in the D-339 case, which is exactly the case
+   * without a proposal). Never throws; without a codec installed it does nothing.
+   *
+   * @param header the stored block's header
+   */
+  public static void resolvePendingFor(final BlockHeader header) {
+    if (header == null || commitSealFormAt(config(), header.getNumber()) != CommitSealForm.ROUND_BOUND) {
+      return;
+    }
+    resolvePendingOf(header);
+  }
+
+  private static void resolvePendingOf(final BlockHeader parentHeader) {
+    final org.hyperledger.besu.consensus.common.bft.BftExtraDataCodec codec = extraDataCodec;
+    if (codec == null) {
+      return;
+    }
+    try {
+      final org.hyperledger.besu.consensus.common.bft.BftBlockInterface blockInterface =
+          new org.hyperledger.besu.consensus.common.bft.BftBlockInterface(codec);
+      final org.hyperledger.besu.ethereum.core.Block block =
+          new org.hyperledger.besu.ethereum.core.Block(
+              parentHeader, org.hyperledger.besu.ethereum.core.BlockBody.empty());
+      final int moved =
+          PqSealCache.instance()
+              .resolvePending(
+                  parentHeader.getNumber(),
+                  parentHeader.getHash(),
+                  r ->
+                      blockInterface
+                          .replaceRoundInBlock(
+                              block,
+                              r,
+                              org.hyperledger.besu.consensus.common.bft.BftBlockHeaderFunctions
+                                  .forCommittedSeal(codec))
+                          .getHash());
+      if (moved > 0) {
+        LOG.debug("AERE PQ-ANCHOR V3: {} pending Commit(s) of parent {} moved under their round", moved, parentHeader.getNumber());
+      }
+    } catch (final RuntimeException e) {
+      LOG.debug("AERE PQ-ANCHOR V3: pending seals of parent {} not resolved ({})", parentHeader.getNumber(), e.toString());
+    }
+  }
+
+  /** The extras of one round, each bound to a kept Falcon index and verified over the same M_r. */
+  private static List<SchemeSeal> verifiedExtrasOfRound(
+      final PqAnchorV3.Signers doors,
+      final List<SchemeSeal> heard,
+      final Set<Integer> falconIndices,
+      final Set<String> required,
+      final Bytes32 message) {
+    final List<SchemeSeal> out = new ArrayList<>();
+    for (final SchemeSeal s : heard) {
+      final Optional<SealScheme> scheme = SealSchemes.byWireId(s.getSchemeWireId());
+      if (scheme.isEmpty() || !required.contains(scheme.get().id()) || !falconIndices.contains(s.getValidatorIndex())) {
+        continue;
+      }
+      // the key from R2's door (the v3 epoch from H_k, the hybrid registry before it)
+      Optional<byte[]> pk;
+      try {
+        pk = doors.extraKey(s.getValidatorIndex(), scheme.get());
+      } catch (final RuntimeException e) {
+        pk = Optional.empty();
+      }
+      boolean ok;
+      try {
+        ok = pk != null && pk.isPresent() && scheme.get().verifyRaw(pk.get(), message.toArray(), s.getSignature().toArray());
+      } catch (final RuntimeException e) {
+        ok = false;
+      }
+      if (ok) {
+        out.add(s);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * The rows of the chosen round after the cap (max(maxSeals, Q), never below Q): the Falcon indices that
+   * carry every required extra first, then by index, so a cap never drops a scheme below K_eff while a
+   * kept index could have carried it; if it would anyway, the cap is not applied (it is a cost control, the
+   * threshold is not).
+   */
+  private static List<SchemeSeal> capped(
+      final List<FalconSeal> falcon,
+      final List<SchemeSeal> extras,
+      final Set<String> required,
+      final int kEff,
+      final int cap) {
+    final java.util.Map<Integer, Integer> extrasOf = new java.util.HashMap<>();
+    for (final SchemeSeal s : extras) {
+      extrasOf.merge(s.getValidatorIndex(), 1, Integer::sum);
+    }
+    final List<FalconSeal> ordered = new ArrayList<>(falcon);
+    ordered.sort(
+        java.util.Comparator.<FalconSeal>comparingInt(f -> -extrasOf.getOrDefault(f.getValidatorIndex(), 0))
+            .thenComparingInt(FalconSeal::getValidatorIndex));
+    final List<FalconSeal> kept = ordered.size() > cap ? ordered.subList(0, cap) : ordered;
+    final Set<Integer> keptIndices = new LinkedHashSet<>();
+    kept.forEach(f -> keptIndices.add(f.getValidatorIndex()));
+    final List<SchemeSeal> rows = new ArrayList<>();
+    for (final FalconSeal f : kept) {
+      rows.add(new SchemeSeal(SealSchemes.FALCON_512.wireId(), f.getValidatorIndex(), f.getSignature()));
+    }
+    final java.util.Map<String, Integer> perScheme = new java.util.HashMap<>();
+    for (final SchemeSeal s : extras) {
+      if (keptIndices.contains(s.getValidatorIndex())) {
+        rows.add(s);
+        SealSchemes.byWireId(s.getSchemeWireId()).ifPresent(sc -> perScheme.merge(sc.id(), 1, Integer::sum));
+      }
+    }
+    if (kept.size() < falcon.size() && !required.stream().allMatch(id -> perScheme.getOrDefault(id, 0) >= kEff)) {
+      return capped(falcon, extras, required, kEff, Integer.MAX_VALUE);
+    }
+    rows.sort(PqAnchorV2.CANONICAL);
+    return rows;
+  }
+
 
   /**
    * The validator set FOR the parent block: the nodes that were entitled to seal it.

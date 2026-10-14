@@ -329,7 +329,23 @@ public final class PqSealStore {
       return List.of();
     }
 
-    final Bytes32 message = PqAnchor.commitMessage(chainId, blockNumber, blockHash.getBytes());
+    // 1(b) (2026-10-01): a form-1 file names no round. At a height whose commit seals are ROUND-BOUND it cannot be
+    // verified honestly and is never reinterpreted as round 0: dropped with a WARN (the head then restores from a
+    // SEALSTORE-2 file, readVerifiedRounds). Below H_r the reading of before, byte for byte, through the one place.
+    if (org.hyperledger.besu.consensus.common.bft.blockcreation.PqAnchorProducer.commitSealFormAt(
+            org.hyperledger.besu.consensus.common.bft.blockcreation.PqAnchorProducer.config(), blockNumber)
+        == org.hyperledger.besu.consensus.common.bft.blockcreation.PqAnchorProducer.CommitSealForm.ROUND_BOUND) {
+      LOG.warn(
+          "AERE PERSISTENTA-SIGILII: seal file {} is in the round-free form {} for block {}, whose commit seals are"
+              + " bound to their round (H_r); IGNORED, never read as round 0.",
+          file,
+          DOMAIN,
+          blockNumber);
+      return List.of();
+    }
+    final Bytes32 message =
+        org.hyperledger.besu.consensus.common.bft.blockcreation.PqAnchorProducer.roundFreeMessage(
+            chainId, blockNumber, blockHash.getBytes());
     final List<FalconSeal> verified = new ArrayList<>();
     final Set<Integer> seen = new LinkedHashSet<>();
     int rejectedUnknownIndex = 0;
@@ -367,6 +383,264 @@ public final class PqSealStore {
         rejectedUnknownIndex,
         rejectedSignature);
     return verified;
+  }
+
+  /** 1(b) (2026-10-01): the domain of the ROUND-BOUND head file, from H_r - 1. */
+  public static final String DOMAIN_2 = "AERE-PQ-SEALSTORE-2";
+
+  private static final Bytes DOMAIN_2_BYTES = Bytes.wrap(DOMAIN_2.getBytes(StandardCharsets.US_ASCII));
+
+  /**
+   * AERE 1(b), SEALSTORE-2 (section 3.1 G): the head's seals of EVERY round this node holds, extras included
+   * (the gap that stopped 2800 on 2026-09-04: extras were never persisted), as
+   * RLP["AERE-PQ-SEALSTORE-2", chainId, n, hash, [[r, [[scheme, index, signature], ...]], ...]] with the rounds
+   * strictly increasing and every row list canonical. Above {@link #MAX_FILE_BYTES} the rounds with the most
+   * seals are kept and the rest dropped with a WARN: a short file is a lost proposer turn, a missing one the
+   * same, an oversized one nothing a reader accepts.
+   *
+   * @param chainId the chain id
+   * @param blockNumber n
+   * @param blockHash hash(n)
+   * @param rounds round to rows (Falcon and extras), any order
+   * @return the file payload
+   */
+  public static byte[] encodeRounds(
+      final long chainId,
+      final long blockNumber,
+      final Bytes blockHash,
+      final java.util.NavigableMap<Integer, List<SchemeSeal>> rounds) {
+    final java.util.TreeMap<Integer, List<SchemeSeal>> kept = new java.util.TreeMap<>(rounds);
+    while (true) {
+      final byte[] bytes = encodeRoundsOnce(chainId, blockNumber, blockHash, kept);
+      if (bytes.length <= MAX_FILE_BYTES || kept.size() <= 1) {
+        return bytes;
+      }
+      // the same ranking as the store's round cap (review of step 4): the fewest FALCON rows leaves, the larger round
+      // on a tie; extras do not make a round stronger (a SLH-DSA row is ten times a Falcon row, not ten seals)
+      Integer weakest = null;
+      int weakestFalcon = 0;
+      for (final java.util.Map.Entry<Integer, List<SchemeSeal>> e : kept.entrySet()) {
+        final int falcon =
+            (int) e.getValue().stream().filter(s -> s.getSchemeWireId() == SealSchemes.FALCON_512.wireId()).count();
+        if (weakest == null || falcon < weakestFalcon || (falcon == weakestFalcon && e.getKey() > weakest)) {
+          weakest = e.getKey();
+          weakestFalcon = falcon;
+        }
+      }
+      LOG.warn(
+          "AERE PERSISTENTA-SIGILII: the seals of block {} exceed {} bytes; round {} ({} seal(s)) is not written.",
+          blockNumber,
+          MAX_FILE_BYTES,
+          weakest,
+          kept.get(weakest).size());
+      kept.remove(weakest);
+    }
+  }
+
+  private static byte[] encodeRoundsOnce(
+      final long chainId,
+      final long blockNumber,
+      final Bytes blockHash,
+      final java.util.NavigableMap<Integer, List<SchemeSeal>> rounds) {
+    final BytesValueRLPOutput out = new BytesValueRLPOutput();
+    out.startList();
+    out.writeBytes(DOMAIN_2_BYTES);
+    out.writeLongScalar(chainId);
+    out.writeLongScalar(blockNumber);
+    out.writeBytes(blockHash);
+    out.startList();
+    for (final java.util.Map.Entry<Integer, List<SchemeSeal>> e : rounds.entrySet()) {
+      final List<SchemeSeal> rows = new ArrayList<>(e.getValue());
+      rows.sort(PqAnchorV2.CANONICAL);
+      out.startList();
+      out.writeIntScalar(e.getKey());
+      out.writeList(
+          rows,
+          (seal, rlp) -> {
+            rlp.startList();
+            rlp.writeIntScalar(seal.getSchemeWireId() & 0xff);
+            rlp.writeIntScalar(seal.getValidatorIndex());
+            rlp.writeBytes(seal.getSignature());
+            rlp.endList();
+          });
+      out.endList();
+    }
+    out.endList();
+    out.endList();
+    return out.encoded().toArrayUnsafe();
+  }
+
+  /**
+   * AERE 1(b): read a SEALSTORE-2 file for the head and return, per round, ONLY the rows that verify RIGHT NOW
+   * over M_r(head): Falcon seals of distinct bound indices on the own-head door (as the producer), and extras
+   * bound to a Falcon seal of the same index kept in the same round, under the key the producer resolves.
+   * Nothing is believed because it is in the file. Never throws: any fault gives an empty map and a log line.
+   *
+   * @param file the seal file
+   * @param chainId the chain id this node runs
+   * @param blockNumber the head's height
+   * @param blockHash the head's on-chain hash
+   * @param registry the anchored Falcon registry
+   * @return round to verified rows (canonical), possibly empty
+   */
+  public static java.util.NavigableMap<Integer, List<SchemeSeal>> readVerifiedRounds(
+      final Path file,
+      final long chainId,
+      final long blockNumber,
+      final Hash blockHash,
+      final PqSignerRegistry registry) {
+    final java.util.TreeMap<Integer, List<SchemeSeal>> out = new java.util.TreeMap<>();
+    if (file == null || registry == null || blockHash == null) {
+      return out;
+    }
+    final byte[] raw;
+    try {
+      if (!Files.isRegularFile(file)) {
+        return out;
+      }
+      final long size = Files.size(file);
+      if (size <= 0 || size > MAX_FILE_BYTES) {
+        LOG.warn("AERE PERSISTENTA-SIGILII: seal file {} has an implausible size ({} bytes); IGNORED.", file, size);
+        return out;
+      }
+      raw = Files.readAllBytes(file);
+    } catch (final Exception e) {
+      LOG.warn("AERE PERSISTENTA-SIGILII: seal file {} could not be read ({}); IGNORED.", file, e.toString());
+      return out;
+    }
+    final java.util.TreeMap<Integer, List<SchemeSeal>> decoded = new java.util.TreeMap<>();
+    try {
+      final RLPInput in = new BytesValueRLPInput(Bytes.wrap(raw), false);
+      in.enterList();
+      final Bytes domain = in.readBytes();
+      if (!DOMAIN_2_BYTES.equals(domain)) {
+        LOG.info("AERE PERSISTENTA-SIGILII: seal file {} carries domain {} instead of {}; IGNORED.", file, domain, DOMAIN_2);
+        return out;
+      }
+      if (in.readLongScalar() != chainId) {
+        LOG.warn("AERE PERSISTENTA-SIGILII: seal file {} was written for another chain; IGNORED.", file);
+        return out;
+      }
+      final long storedNumber = in.readLongScalar();
+      final Bytes storedHash = in.readBytes();
+      if (storedNumber != blockNumber || !storedHash.equals(blockHash.getBytes())) {
+        LOG.info(
+            "AERE PERSISTENTA-SIGILII: seal file {} holds block {} ({}), the head is {} ({}); IGNORED.",
+            file, storedNumber, storedHash, blockNumber, blockHash);
+        return out;
+      }
+      int total = 0;
+      int previousRound = -1;
+      in.enterList();
+      while (!in.isEndOfCurrentList()) {
+        in.enterList();
+        final int round = in.readIntScalar();
+        if (round <= previousRound) {
+          LOG.warn("AERE PERSISTENTA-SIGILII: seal file {} has rounds out of order; IGNORED.", file);
+          return out;
+        }
+        previousRound = round;
+        final List<SchemeSeal> rows = new ArrayList<>();
+        in.enterList();
+        while (!in.isEndOfCurrentList()) {
+          if (++total > MAX_SEALS) {
+            LOG.warn("AERE PERSISTENTA-SIGILII: seal file {} holds more than {} seals; IGNORED.", file, MAX_SEALS);
+            return out;
+          }
+          in.enterList();
+          final int scheme = in.readIntScalar();
+          final int index = in.readIntScalar();
+          final Bytes signature = in.readBytes();
+          in.leaveList();
+          if (scheme < 0 || scheme > 0xff) {
+            return out;
+          }
+          rows.add(new SchemeSeal((byte) scheme, index, signature));
+        }
+        in.leaveList();
+        in.leaveList();
+        decoded.put(round, rows);
+      }
+      in.leaveList();
+      in.leaveList();
+      if (!in.isDone()) {
+        LOG.warn("AERE PERSISTENTA-SIGILII: seal file {} has bytes after its record; IGNORED.", file);
+        return out;
+      }
+    } catch (final RuntimeException e) {
+      LOG.warn("AERE PERSISTENTA-SIGILII: seal file {} is CORRUPT ({}); IGNORED.", file, e.toString());
+      return out;
+    }
+    int kept = 0;
+    int dropped = 0;
+    for (final java.util.Map.Entry<Integer, List<SchemeSeal>> e : decoded.entrySet()) {
+      final java.util.Optional<Bytes32> message =
+          org.hyperledger.besu.consensus.common.bft.blockcreation.PqAnchorProducer.roundBoundMessage(
+              chainId, blockNumber, e.getKey(), blockHash.getBytes());
+      if (message.isEmpty()) {
+        dropped += e.getValue().size();
+        continue;
+      }
+      final Set<Integer> falconKept = new LinkedHashSet<>();
+      final List<SchemeSeal> rows = new ArrayList<>();
+      for (final SchemeSeal s : e.getValue()) {
+        if (s.getSchemeWireId() != SealSchemes.FALCON_512.wireId()) {
+          continue;
+        }
+        if (s.getValidatorIndex() >= 0
+            && s.getSignature() != null
+            && !falconKept.contains(s.getValidatorIndex())
+            && registry.addressForIndexAtOwnHead(blockNumber, s.getValidatorIndex()) != null
+            && sealVerifiesAgainstAnchoredRegistry(registry, blockNumber, message.get(), s.getValidatorIndex(), s.getSignature())) {
+          falconKept.add(s.getValidatorIndex());
+          rows.add(s);
+        } else {
+          dropped++;
+        }
+      }
+      for (final SchemeSeal s : e.getValue()) {
+        if (s.getSchemeWireId() == SealSchemes.FALCON_512.wireId()) {
+          continue;
+        }
+        if (falconKept.contains(s.getValidatorIndex()) && extraVerifies(blockNumber, s, message.get())) {
+          rows.add(s);
+        } else {
+          dropped++;
+        }
+      }
+      if (!rows.isEmpty()) {
+        rows.sort(PqAnchorV2.CANONICAL);
+        out.put(e.getKey(), rows);
+        kept += rows.size();
+      }
+    }
+    LOG.info(
+        "AERE PERSISTENTA-SIGILII: restored {} seal(s) over {} round(s) for head {} from {} ({}); {} dropped"
+            + " (unbound, repeated, unverified, or an extra without its Falcon seal).",
+        kept,
+        out.size(),
+        blockNumber,
+        file,
+        DOMAIN_2,
+        dropped);
+    return out;
+  }
+
+  /** An extra seal verified under the key the producer resolves (the v3 epoch from H_k, the hybrid registry before). */
+  private static boolean extraVerifies(final long blockNumber, final SchemeSeal s, final Bytes32 message) {
+    try {
+      final java.util.Optional<SealScheme> scheme = SealSchemes.byWireId(s.getSchemeWireId());
+      if (scheme.isEmpty()) {
+        return false;
+      }
+      final java.util.Optional<byte[]> pk =
+          AerePqIdentity.keysFromV3(blockNumber)
+              ? AerePqIdentity.v3KeyAt(blockNumber, s.getValidatorIndex(), scheme.get().id())
+              : HybridSealSupport.instance().registry().flatMap(r -> r.publicKey(s.getValidatorIndex(), scheme.get().id()));
+      return pk.isPresent() && scheme.get().verifyRaw(pk.get(), message.toArray(), s.getSignature().toArray());
+    } catch (final RuntimeException e) {
+      return false;
+    }
   }
 
   /**

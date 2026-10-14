@@ -89,7 +89,7 @@ public class MessageValidatorAnchorFormPlumbingTest {
     when(blockInterface.replaceRoundForCommitBlock(proposalBlock, 0)).thenReturn(roundZeroBlock);
     when(roundZeroBlock.getHash()).thenReturn(onchainHash);
 
-    final Hash handed = build().commitValidatorForTesting().expectedPqSealMessageForTesting();
+    final Hash handed = build().commitValidatorForTesting().expectedPqSealMessageForTesting().orElseThrow();
 
     assertThat(handed)
         .isEqualTo(Hash.wrap(PqAnchor.commitMessage(CHAIN_ID, HEIGHT, onchainHash.getBytes())));
@@ -101,7 +101,7 @@ public class MessageValidatorAnchorFormPlumbingTest {
   public void anchorNeverArmedTheVerifierIsHandedTheCommitDigestAndRoundZeroIsNeverAsked() {
     PqAnchorProducer.useConfigForTesting(PqAnchorConfig.never(CHAIN_ID));
 
-    final Hash handed = build().commitValidatorForTesting().expectedPqSealMessageForTesting();
+    final Hash handed = build().commitValidatorForTesting().expectedPqSealMessageForTesting().orElseThrow();
 
     assertThat(handed).isEqualTo(commitHash);
     verify(blockInterface, never()).replaceRoundForCommitBlock(any(), eq(0));

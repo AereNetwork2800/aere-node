@@ -152,7 +152,7 @@ public class PqAnchorV2RulesTest {
 
   private static Bytes extraDataV2(final Bytes vanity, final List<SchemeSeal> tagged) {
     return CODEC.encode(new BftExtraData(
-        vanity, Collections.emptyList(), Optional.empty(), 0, VALIDATORS, Collections.emptyList(), tagged));
+        vanity, Collections.emptyList(), Optional.empty(), 0, VALIDATORS, Collections.emptyList(), tagged, BftExtraData.NO_CERTIFICATE_ROUND));
   }
 
   private static BlockHeader honestV2(final long number, final BlockHeader parent, final List<SchemeSeal> tagged) {
@@ -305,12 +305,12 @@ public class PqAnchorV2RulesTest {
     // the holder accepts any list; it is the ENCODER that refuses, so no header can carry it
     assertThatThrownBy(() -> CODEC.encode(new BftExtraData(
             Bytes32.ZERO, Collections.emptyList(), Optional.empty(), 0, VALIDATORS,
-            Collections.emptyList(), unsorted)))
+            Collections.emptyList(), unsorted, BftExtraData.NO_CERTIFICATE_ROUND)))
         .isInstanceOf(RuntimeException.class);
     // hand-built non-canonical bytes: the same seals, encoded by hand out of order, do not decode
     final Bytes canonical = PqAnchorV2.encode(tagged);
     final BftExtraData holder = new BftExtraData(
-        Bytes32.ZERO, Collections.emptyList(), Optional.empty(), 0, VALIDATORS, Collections.emptyList(), tagged);
+        Bytes32.ZERO, Collections.emptyList(), Optional.empty(), 0, VALIDATORS, Collections.emptyList(), tagged, BftExtraData.NO_CERTIFICATE_ROUND);
     final Bytes good = CODEC.encode(holder);
     assertThat(good.toHexString()).contains(canonical.toUnprefixedHexString());
     final Bytes swapped = Bytes.fromHexString(good.toHexString().replace(

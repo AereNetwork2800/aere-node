@@ -27,6 +27,7 @@ import static org.hyperledger.besu.consensus.qbft.core.validation.ValidatorUtil.
 import org.hyperledger.besu.consensus.common.bft.ConsensusRoundIdentifier;
 import org.hyperledger.besu.consensus.common.bft.FalconSeal;
 import org.hyperledger.besu.consensus.common.bft.PqSealCache;
+import org.hyperledger.besu.consensus.common.bft.blockcreation.PqAnchorProducer;
 import org.hyperledger.besu.consensus.common.bft.MessageTracker;
 import org.hyperledger.besu.consensus.common.bft.events.BlockTimerExpiry;
 import org.hyperledger.besu.consensus.common.bft.events.RoundExpiry;
@@ -215,6 +216,10 @@ public class QbftController implements QbftEventHandler {
       final Consumer<P> handleMessage,
       final boolean isReplayed) {
     LOG.trace("Received BFT {} message", bftMessage.getClass().getSimpleName());
+    // AERE D-412 rule D (step 3): the decision-evidence collector sees every message of the window
+    // (D, D+W] BEFORE the height guard and the round filters below, so it also holds commits of old
+    // rounds and messages beyond the future-message buffer. Inert below H_ev and without rule D.
+    AereDecidedHook.current().observe(bftMessage, message);
 
     // Discard all messages which target the BLOCKCHAIN height (which SHOULD be 1 less than
     // the currentHeightManager, but CAN be the same directly following import).
@@ -222,6 +227,9 @@ public class QbftController implements QbftEventHandler {
         <= blockchain.getChainHeadBlockNumber()) {
       // AERE D-227: before the message dies here, keep its Falcon seal if it is still useful.
       pqSalvageLateSeal(bftMessage);
+      // AERE D-412 rule D: a RoundChange for a height this node already decided is answered with the
+      // raw commits of that decision (the echo), so validators that missed them can decide too.
+      AereDecidedHook.current().echoIfRoundChange(bftMessage);
       LOG.debug(
           "Discarding a message which targets a height {} not above current chain height {}.",
           bftMessage.getRoundIdentifier().getSequenceNumber(),
@@ -269,20 +277,44 @@ public class QbftController implements QbftEventHandler {
       return;
     }
     final QbftBlockHeader headHeader = blockchain.getChainHeadHeader();
+    final int round = commit.getRoundIdentifier().getRoundNumber();
+    final List<org.hyperledger.besu.consensus.common.bft.SchemeSeal> extras =
+        commit.getExtraSeals();
+    // AERE 1(b) (2026-10-01, section 3.1 F): from H_r - 1 the salvage keeps the late Commit of ANY round. Round 0's
+    // digest is the head's on-chain hash and goes straight under (n, hash, 0); a round r > 0 names the head's digest
+    // AT r, which this controller cannot rebuild from a header, so its seals are held aside under that digest and
+    // moved under (n, hash, r) by the producer of the next block, which rebuilds the digest of each round from the
+    // header (PqAnchorProducer, resolvePending), before it reads the rounds. Below H_r: the salvage of before, round
+    // 0 only, call by call (J17).
+    if (PqAnchorProducer.commitSealFormAt(PqAnchorProducer.config(), head)
+        == PqAnchorProducer.CommitSealForm.ROUND_BOUND) {
+      if (!finalState.getValidators().contains(commit.getAuthor())) {
+        return;
+      }
+      if (round == 0 && commit.getDigest().equals(headHeader.getHash())) {
+        PqSealCache.instance().record(head, headHeader.getHash(), 0, List.of(seal.get()));
+        if (!extras.isEmpty()) {
+          PqSealCache.instance().recordExtras(head, headHeader.getHash(), 0, extras);
+        }
+      } else if (round > 0) {
+        PqSealCache.instance()
+            .recordPendingRound(head, commit.getDigest(), round, commit.getAuthor(), List.of(seal.get()), extras);
+      }
+      LOG.trace("AERE D-227: salvaged a late Falcon seal of round {} for imported block {}", round, head);
+      return;
+    }
     if (!commit.getDigest().equals(headHeader.getHash())) {
       return;
     }
     if (!finalState.getValidators().contains(commit.getAuthor())) {
       return;
     }
-    PqSealCache.instance().record(head, headHeader.getHash(), List.of(seal.get()));
+    PqSealCache.instance().record(head, headHeader.getHash(), round, List.of(seal.get()));
     // D-339 (2026-09-04): the hybrid extras ride the SAME late commits, and until today this path
     // dropped them. The anchor needs K seals of EVERY scheme, so a salvaged Falcon seal without its
     // SLH-DSA twin still left the proposer short and the anchor still lost its round.
-    final List<org.hyperledger.besu.consensus.common.bft.SchemeSeal> extras =
-        commit.getExtraSeals();
     if (!extras.isEmpty()) {
-      PqSealCache.instance().recordExtras(head, headHeader.getHash(), extras);
+      PqSealCache.instance().recordExtras(head, headHeader.getHash(), round, extras);
     }
     LOG.trace("AERE D-227: salvaged a late Falcon seal for imported block {}", head);
   }
@@ -290,6 +322,15 @@ public class QbftController implements QbftEventHandler {
   @Override
   public void handleNewBlockEvent(final QbftNewChainHead newChainHead) {
     final QbftBlockHeader newBlockHeader = newChainHead.newChainHeadHeader();
+    // AERE D-412 rule D: from H_ev only the decided head D starts a height; a canonical head above D
+    // is provisional (it may be a block one key forged) and must not move this node's consensus.
+    if (AereDecidedHook.current().ignoresNewHead(newBlockHeader)) {
+      LOG.debug(
+          "AERE D-412: new chain head {} ({}) is not the decided head; consensus stays where it is",
+          newBlockHeader.getNumber(),
+          newBlockHeader.getHash());
+      return;
+    }
     final QbftBlockHeader currentMiningParent = getCurrentHeightManager().getParentBlockHeader();
     LOG.debug(
         "New chain head detected (block number={})," + " currently mining on top of {}.",
@@ -361,9 +402,12 @@ public class QbftController implements QbftEventHandler {
   private void startNewHeightManager(final QbftBlockHeader parentHeader) {
     createNewHeightManager(parentHeader);
     final long newChainHeight = getCurrentHeightManager().getChainHeight();
-    futureMessageBuffer
-        .retrieveMessagesForHeight(newChainHeight)
-        .forEach(msg -> handleMessage(msg, true));
+    final List<QbftMessage> aereBuffered =
+        futureMessageBuffer.retrieveMessagesForHeight(newChainHeight);
+    aereBuffered.forEach(msg -> handleMessage(msg, true));
+    // AERE D-412 rule D: the future-message buffer keeps only futureMessagesMaxDistance heights; the
+    // messages of this height it did not keep are replayed from the collector's raw store.
+    AereDecidedHook.current().replay(newChainHeight, aereBuffered).forEach(msg -> handleMessage(msg, true));
   }
 
   private boolean processMessage(final BftMessage<?> msg, final QbftMessage rawMsg) {

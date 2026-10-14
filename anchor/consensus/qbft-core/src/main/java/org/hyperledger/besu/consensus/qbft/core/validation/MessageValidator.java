@@ -17,18 +17,17 @@
  * This file was modified by contributors to the Aere Network, as required by section 4(b) of the
  * Apache License 2.0. The copyright header above is the upstream one and is left exactly as it was
  * found, as section 4(c) requires. The change itself is in patches/0003-aere-pq-anchor.patch.
+ * AERE D-412 (2026-09-29): the commit target is computed by AereVoteCounts.Target.of.
  */
 package org.hyperledger.besu.consensus.qbft.core.validation;
 
 import org.hyperledger.besu.consensus.common.bft.ConsensusRoundIdentifier;
-import org.hyperledger.besu.consensus.common.bft.blockcreation.PqAnchorProducer;
 import org.hyperledger.besu.consensus.qbft.core.messagewrappers.Commit;
 import org.hyperledger.besu.consensus.qbft.core.messagewrappers.Prepare;
 import org.hyperledger.besu.consensus.qbft.core.messagewrappers.Proposal;
 import org.hyperledger.besu.consensus.qbft.core.types.QbftBlock;
 import org.hyperledger.besu.consensus.qbft.core.types.QbftBlockInterface;
 import org.hyperledger.besu.datatypes.Address;
-import org.hyperledger.besu.datatypes.Hash;
 
 import java.util.Collection;
 import java.util.Optional;
@@ -60,26 +59,19 @@ public class MessageValidator {
         final ConsensusRoundIdentifier targetRound,
         final QbftBlock proposalBlock,
         final QbftBlockInterface blockInterface) {
-      final QbftBlock commitBlock =
-          blockInterface.replaceRoundForCommitBlock(proposalBlock, targetRound.getRoundNumber());
-      prepareValidator = new PrepareValidator(validators, targetRound, proposalBlock.getHash());
       // AERE D-311 (2026-09-02): the post-quantum seal on a commit signs the message that
       // PqAnchorProducer.commitSealMessage names (the anchor form once the anchor is armed, the
-      // ECDSA committed-seal hash before), computed here exactly as the emitter computes it in
+      // ECDSA committed-seal hash before), computed exactly as the emitter computes it in
       // QbftRound.pqSealMessageFor: same helper, same round-independent on-chain hash.
-      final Hash expectedPqSealMessage =
-          Hash.wrap(
-              PqAnchorProducer.commitSealMessage(
-                  targetRound.getSequenceNumber(),
-                  () -> blockInterface.replaceRoundForCommitBlock(proposalBlock, 0).getHash().getBytes(),
-                  commitBlock.getHash()));
+      // AERE D-412 (2026-09-29): that computation now lives in AereVoteCounts.Target.of, the one
+      // place the decision-evidence collector also uses; the calls and their order are unchanged.
+      final AereVoteCounts.Target target =
+          AereVoteCounts.Target.of(blockInterface, proposalBlock, targetRound);
+      prepareValidator = new PrepareValidator(validators, targetRound, proposalBlock.getHash());
+      // 1(b) (2026-10-01, H9): the validator receives the TARGET itself, the object the emitter signs
+      // from; enforcement self-wired from the system configuration, exactly as before
       commitValidator =
-          new CommitValidator(
-              validators,
-              targetRound,
-              proposalBlock.getHash(),
-              commitBlock.getHash(),
-              expectedPqSealMessage);
+          new CommitValidator(validators, target, PqCommitEnforcement.fromSystemConfig());
     }
 
     /**

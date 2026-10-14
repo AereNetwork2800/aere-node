@@ -79,6 +79,18 @@ public final class PqSealWindowStore {
 
   private static final Bytes DOMAIN_BYTES = Bytes.wrap(DOMAIN.getBytes(StandardCharsets.US_ASCII));
 
+  /**
+   * 1(b) (2026-10-01): the domain of a ROUND-BOUND frame, one per (n, r, hash), for the heights whose commit seals
+   * name their round: RLP["AERE-PQ-SEALWINDOW-2", chainId, n, r, hash, [[index, signature], ...]]. Below H_r the
+   * frames are form 1, byte for byte as before; the reader drops a frame whose form is wrong for its height.
+   */
+  public static final String DOMAIN_2 = "AERE-PQ-SEALWINDOW-2";
+
+  private static final Bytes DOMAIN_2_BYTES = Bytes.wrap(DOMAIN_2.getBytes(StandardCharsets.US_ASCII));
+
+  /** The round of a form-1 frame: none. */
+  public static final int NO_ROUND = -1;
+
   /** Heights per segment file. */
   public static final long SEGMENT_BLOCKS = 64L;
 
@@ -102,10 +114,22 @@ public final class PqSealWindowStore {
    * One heard block as the journal holds it. Unverified: the caller verifies.
    *
    * @param blockNumber the height
+   * @param round the round the seals were given in (form 2), or {@link #NO_ROUND} (form 1)
    * @param blockHash the round-independent on-chain hash the seals were heard for
    * @param seals the heard seals, index-sorted
    */
-  public record Heard(long blockNumber, Bytes blockHash, List<FalconSeal> seals) {}
+  public record Heard(long blockNumber, int round, Bytes blockHash, List<FalconSeal> seals) {
+    /**
+     * A form-1 frame (no round), as before 1(b).
+     *
+     * @param blockNumber the height
+     * @param blockHash the on-chain hash
+     * @param seals the heard seals
+     */
+    public Heard(final long blockNumber, final Bytes blockHash, final List<FalconSeal> seals) {
+      this(blockNumber, NO_ROUND, blockHash, seals);
+    }
+  }
 
   /**
    * Whether the journal is enabled for this process.
@@ -147,9 +171,13 @@ public final class PqSealWindowStore {
   public static byte[] encode(final long chainId, final Heard heard) {
     final BytesValueRLPOutput out = new BytesValueRLPOutput();
     out.startList();
-    out.writeBytes(DOMAIN_BYTES);
+    final boolean form2 = heard.round() != NO_ROUND;
+    out.writeBytes(form2 ? DOMAIN_2_BYTES : DOMAIN_BYTES);
     out.writeLongScalar(chainId);
     out.writeLongScalar(heard.blockNumber());
+    if (form2) {
+      out.writeIntScalar(heard.round());
+    }
     out.writeBytes(heard.blockHash());
     PqAnchor.writeCertificate(out, heard.seals());
     out.endList();
@@ -330,13 +358,19 @@ public final class PqSealWindowStore {
     try {
       final RLPInput in = new BytesValueRLPInput(Bytes.wrap(payload), false);
       in.enterList();
-      if (!DOMAIN_BYTES.equals(in.readBytes())) {
+      final Bytes domain = in.readBytes();
+      final boolean form2 = DOMAIN_2_BYTES.equals(domain);
+      if (!form2 && !DOMAIN_BYTES.equals(domain)) {
         return null;
       }
       if (in.readLongScalar() != chainId) {
         return null;
       }
       final long blockNumber = in.readLongScalar();
+      final int round = form2 ? in.readIntScalar() : NO_ROUND;
+      if (form2 && (round < 0 || round > PqAnchorV3.MAX_ROUND)) {
+        return null;
+      }
       final Bytes blockHash = in.readBytes();
       if (blockNumber < 0 || blockHash.size() != 32) {
         return null;
@@ -355,7 +389,7 @@ public final class PqSealWindowStore {
       }
       in.leaveList();
       in.leaveList();
-      return new Heard(blockNumber, blockHash, seals);
+      return new Heard(blockNumber, round, blockHash, seals);
     } catch (final RuntimeException e) {
       return null;
     }
@@ -383,5 +417,19 @@ public final class PqSealWindowStore {
   public static Heard heard(
       final long blockNumber, final Bytes blockHash, final Collection<FalconSeal> seals) {
     return new Heard(blockNumber, blockHash, PqAnchor.sortedByIndex(new ArrayList<>(seals)));
+  }
+
+  /**
+   * A form-2 frame value: the seals of ONE round of a round-bound height (1(b)).
+   *
+   * @param blockNumber the height
+   * @param round the round
+   * @param blockHash the on-chain hash
+   * @param seals the heard seals of that round
+   * @return the frame value, seals index-sorted
+   */
+  public static Heard heardRound(
+      final long blockNumber, final int round, final Bytes blockHash, final Collection<FalconSeal> seals) {
+    return new Heard(blockNumber, round, blockHash, PqAnchor.sortedByIndex(new ArrayList<>(seals)));
   }
 }

@@ -166,7 +166,7 @@ public class PqSealWindowPersistenceTest {
     // one begins, so after hearing HEAD the journal holds HEAD-9 .. HEAD-1 and the head file HEAD.
     for (long n = HEAD - 9L; n <= HEAD; n++) {
       for (int i = 0; i < 3; i++) {
-        PqSealCache.instance().record(n, header(n).getHash(), List.of(genuineSeal(i, header(n))));
+        PqSealCache.instance().record(n, header(n).getHash(), 0, List.of(genuineSeal(i, header(n))));
       }
     }
     // and one losing proposal at HEAD-4: heard, journaled, NOT canonical
@@ -201,7 +201,7 @@ public class PqSealWindowPersistenceTest {
     assertThat(PqSealCache.instance().sealCount(loser.getHash()))
         .describedAs("a frame for a hash that is not canonical at its height never comes back")
         .isZero();
-    assertThat(PqSealCache.instance().sealsFor(HEAD - 2L, header(HEAD - 2L).getHash()))
+    assertThat(PqSealCache.instance().sealsFor(HEAD - 2L, header(HEAD - 2L).getHash(), 0))
         .extracting(FalconSeal::getValidatorIndex)
         .containsExactly(0, 1, 2);
   }
@@ -240,7 +240,7 @@ public class PqSealWindowPersistenceTest {
                 + "verifier out of restoreWindowFromDisk and this line goes red, which is what the "
                 + "build-time negative control proves.")
         .isEqualTo(2);
-    assertThat(PqSealCache.instance().sealsFor(block.getNumber(), block.getHash()))
+    assertThat(PqSealCache.instance().sealsFor(block.getNumber(), block.getHash(), 0))
         .extracting(FalconSeal::getValidatorIndex)
         .containsExactly(0, 1);
   }
@@ -323,7 +323,7 @@ public class PqSealWindowPersistenceTest {
     final long heights = window + 5L * PqSealWindowStore.SEGMENT_BLOCKS;
     final FalconSeal one = new FalconSeal(0, Bytes.wrap(new byte[650]));
     for (long n = HEAD; n < HEAD + heights; n++) {
-      PqSealCache.instance().record(n, Hash.hash(Bytes.ofUnsignedLong(n)), List.of(one));
+      PqSealCache.instance().record(n, Hash.hash(Bytes.ofUnsignedLong(n)), 0, List.of(one));
     }
     final Path journal = PqSealWindowStore.directoryIn(dataDirectory);
     final long highest = HEAD + heights - 1L;
@@ -344,7 +344,7 @@ public class PqSealWindowPersistenceTest {
     final Path journal = PqSealWindowStore.directoryIn(dataDirectory);
     // persistence never enabled: memory only, exactly as before this class existed
     for (long n = HEAD; n < HEAD + 3L; n++) {
-      PqSealCache.instance().record(n, header(n).getHash(), List.of(genuineSeal(0, header(n))));
+      PqSealCache.instance().record(n, header(n).getHash(), 0, List.of(genuineSeal(0, header(n))));
     }
     assertThat(journal).doesNotExist();
 
@@ -352,7 +352,7 @@ public class PqSealWindowPersistenceTest {
     System.setProperty(PqSealWindowStore.PROPERTY_PERSIST, "false");
     PqSealCache.instance().enablePersistence(dataDirectory, CHAIN_ID);
     for (long n = HEAD + 3L; n < HEAD + 6L; n++) {
-      PqSealCache.instance().record(n, header(n).getHash(), List.of(genuineSeal(0, header(n))));
+      PqSealCache.instance().record(n, header(n).getHash(), 0, List.of(genuineSeal(0, header(n))));
     }
     assertThat(journal).doesNotExist();
     assertThat(PqSealStore.fileIn(dataDirectory))
@@ -363,7 +363,7 @@ public class PqSealWindowPersistenceTest {
     System.clearProperty(PqSealWindowStore.PROPERTY_PERSIST);
     PqSealCache.instance().enablePersistence(dataDirectory, CHAIN_ID);
     for (long n = HEAD + 6L; n < HEAD + 9L; n++) {
-      PqSealCache.instance().record(n, header(n).getHash(), List.of(genuineSeal(0, header(n))));
+      PqSealCache.instance().record(n, header(n).getHash(), 0, List.of(genuineSeal(0, header(n))));
     }
     assertThat(journal).isDirectory();
     assertThat(PqSealWindowStore.frameCount(journal, CHAIN_ID)).isGreaterThanOrEqualTo(2);
@@ -373,7 +373,7 @@ public class PqSealWindowPersistenceTest {
   public void aRestoredWindowIsNotAppendedASecondTime() {
     PqSealCache.instance().enablePersistence(dataDirectory, CHAIN_ID);
     for (long n = HEAD - 4L; n <= HEAD; n++) {
-      PqSealCache.instance().record(n, header(n).getHash(), List.of(genuineSeal(0, header(n))));
+      PqSealCache.instance().record(n, header(n).getHash(), 0, List.of(genuineSeal(0, header(n))));
     }
     final Path journal = PqSealWindowStore.directoryIn(dataDirectory);
     assertThat(PqSealWindowStore.frameCount(journal, CHAIN_ID)).isEqualTo(4);
@@ -385,7 +385,7 @@ public class PqSealWindowPersistenceTest {
 
     // the chain moves on: exactly ONE new frame (the head, which was only in the head file)
     PqSealCache.instance()
-        .record(HEAD + 1L, header(HEAD + 1L).getHash(), List.of(genuineSeal(0, header(HEAD + 1L))));
+        .record(HEAD + 1L, header(HEAD + 1L).getHash(), 0, List.of(genuineSeal(0, header(HEAD + 1L))));
     assertThat(PqSealWindowStore.frameCount(journal, CHAIN_ID))
         .describedAs("four restored heights are not written again; the head is written once")
         .isEqualTo(5);

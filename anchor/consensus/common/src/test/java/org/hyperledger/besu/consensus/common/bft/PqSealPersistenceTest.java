@@ -178,7 +178,7 @@ public class PqSealPersistenceTest {
             Optional.empty(),
             0,
             validators,
-            Collections.emptyList());
+            Collections.emptyList(), java.util.List.of(), BftExtraData.NO_CERTIFICATE_ROUND);
   }
 
   @AfterEach
@@ -208,7 +208,7 @@ public class PqSealPersistenceTest {
     PqSealCache.instance().enablePersistence(dataDirectory, CHAIN_ID);
     final Path file = PqSealStore.fileIn(dataDirectory);
     for (int i = 0; i < K; i++) {
-      PqSealCache.instance().record(head.getNumber(), head.getHash(), List.of(genuineSeal(i)));
+      PqSealCache.instance().record(head.getNumber(), head.getHash(), 0, List.of(genuineSeal(i)));
     }
     assertThat(file).exists();
     assertThat(PqSealCache.instance().sealCount(head.getHash())).isEqualTo(K);
@@ -310,7 +310,7 @@ public class PqSealPersistenceTest {
         .isEqualTo(3);
 
     final List<FalconSeal> inCache =
-        PqSealCache.instance().sealsFor(head.getNumber(), head.getHash());
+        PqSealCache.instance().sealsFor(head.getNumber(), head.getHash(), 0);
     assertThat(inCache).hasSize(3);
     assertThat(inCache.stream().map(FalconSeal::getValidatorIndex))
         .describedAs("no forged index may reach the cache at all")
@@ -521,7 +521,7 @@ public class PqSealPersistenceTest {
     PqSealCache.instance().disablePersistence();
     PqSealCache.instance().enablePersistence(null, CHAIN_ID);
     assertThat(PqSealCache.instance().persistenceFile()).isNull();
-    PqSealCache.instance().record(head.getNumber(), head.getHash(), List.of(genuineSeal(0)));
+    PqSealCache.instance().record(head.getNumber(), head.getHash(), 0, List.of(genuineSeal(0)));
     assertThat(PqSealCache.instance().sealCount(head.getHash()))
         .describedAs("with persistence off the cache still works exactly as before")
         .isEqualTo(1);
@@ -630,7 +630,7 @@ public class PqSealPersistenceTest {
   public void theSealsOfTheHeadSurviveTheStoreMovingToALaterHeightThatNeverImported() {
     PqSealCache.instance().enablePersistence(dataDirectory, CHAIN_ID);
     for (int i = 0; i < K; i++) {
-      PqSealCache.instance().record(head.getNumber(), head.getHash(), List.of(genuineSeal(i)));
+      PqSealCache.instance().record(head.getNumber(), head.getHash(), 0, List.of(genuineSeal(i)));
     }
     // the fleet now hears commits for a NEXT block that will never import
     final BlockHeader next = new BlockHeaderTestFixture().number(head.getNumber() + 1L).buildHeader();
@@ -638,7 +638,7 @@ public class PqSealPersistenceTest {
     final FalconSigner signer = new FalconSigner();
     signer.init(true, privateKeys.get(0));
     PqSealCache.instance()
-        .record(next.getNumber(), next.getHash(),
+        .record(next.getNumber(), next.getHash(), 0,
             List.of(new FalconSeal(0, Bytes.wrap(signer.generateSignature(mNext.toArray())))));
     assertThat(PqSealStore.previousFileIn(dataDirectory)).describedAs("the previous slot exists after the rotation").exists();
     // restart: memory gone, the main file holds the never-imported height

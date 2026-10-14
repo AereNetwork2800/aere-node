@@ -225,7 +225,7 @@ class PqAnchorV2ProducerTest {
     for (int i = K; i < N; i++) {
       extras.add(new SchemeSeal(SealSchemes.SLH_DSA_128S.wireId(), i, Bytes.wrap(slhSign(i, m))));
     }
-    PqSealCache.instance().recordExtras(parent.getNumber(), parent.getHash(), extras);
+    PqSealCache.instance().recordExtras(parent.getNumber(), parent.getHash(), 0, extras);
     assertThatThrownBy(() -> PqAnchorProducer.apply(base(), parent, contextWith(validators)))
         .isInstanceOf(PqAnchorNotReadyException.class)
         .hasMessageContaining("bound to a Falcon-certified index");
@@ -250,16 +250,16 @@ class PqAnchorV2ProducerTest {
     final BlockHeader parent = parentOf(V2 + 9L);
     hearFalcon(parent, N);
     hearExtras(parent, N);
-    assertThat(PqSealCache.instance().sealsFor(parent.getNumber(), parent.getHash())).hasSize(N);
-    final List<SchemeSeal> extras = PqSealCache.instance().extrasFor(parent.getNumber(), parent.getHash());
+    assertThat(PqSealCache.instance().sealsFor(parent.getNumber(), parent.getHash(), 0)).hasSize(N);
+    final List<SchemeSeal> extras = PqSealCache.instance().extrasFor(parent.getNumber(), parent.getHash(), 0);
     assertThat(extras).hasSize(N);
     assertThat(extras).isSortedAccordingTo(PqAnchorV2.CANONICAL);
     // a Falcon-tagged seal offered to the extras slot is dropped: Falcon has its own slot
-    PqSealCache.instance().recordExtras(parent.getNumber(), parent.getHash(),
+    PqSealCache.instance().recordExtras(parent.getNumber(), parent.getHash(), 0,
         List.of(new SchemeSeal(SealSchemes.FALCON_512.wireId(), 0, Bytes.of(1, 2, 3))));
-    assertThat(PqSealCache.instance().extrasFor(parent.getNumber(), parent.getHash())).hasSize(N);
+    assertThat(PqSealCache.instance().extrasFor(parent.getNumber(), parent.getHash(), 0)).hasSize(N);
     // and a different hash under the same height is a different entry
-    assertThat(PqSealCache.instance().extrasFor(parent.getNumber(), parentOf(V2 + 8L).getHash())).isEmpty();
+    assertThat(PqSealCache.instance().extrasFor(parent.getNumber(), parentOf(V2 + 8L).getHash(), 0)).isEmpty();
   }
 
   // ------------------------------------------------------------------------------------ helpers
@@ -275,7 +275,7 @@ class PqAnchorV2ProducerTest {
 
   private BftExtraData base() {
     return new BftExtraData(
-        Bytes32.ZERO, Collections.emptyList(), Optional.empty(), 0, validators, Collections.emptyList());
+        Bytes32.ZERO, Collections.emptyList(), Optional.empty(), 0, validators, Collections.emptyList(), java.util.List.of(), BftExtraData.NO_CERTIFICATE_ROUND);
   }
 
   private void hearFalcon(final BlockHeader parent, final int howMany) {
@@ -284,7 +284,7 @@ class PqAnchorV2ProducerTest {
     for (int i = 0; i < howMany; i++) {
       heard.add(new FalconSeal(i, Bytes.wrap(falconSign(falconKeys.get(i), m))));
     }
-    PqSealCache.instance().record(parent.getNumber(), parent.getHash(), heard);
+    PqSealCache.instance().record(parent.getNumber(), parent.getHash(), 0, heard);
   }
 
   private void hearExtras(final BlockHeader parent, final int howMany) {
@@ -293,7 +293,7 @@ class PqAnchorV2ProducerTest {
     for (int i = 0; i < howMany; i++) {
       extras.add(new SchemeSeal(SealSchemes.SLH_DSA_128S.wireId(), i, Bytes.wrap(slhSign(i, m))));
     }
-    PqSealCache.instance().recordExtras(parent.getNumber(), parent.getHash(), extras);
+    PqSealCache.instance().recordExtras(parent.getNumber(), parent.getHash(), 0, extras);
   }
 
   private byte[] slhSign(final int index, final Bytes32 m) {

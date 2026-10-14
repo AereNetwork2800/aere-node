@@ -118,6 +118,9 @@ public class BftBlockInterface implements BlockInterface {
             // this line every v2 header lost its certificate at the round substitution and the fleet
             // refused its own first v2 anchor (testnet 28001, block 168032, 3 hours stalled).
             prevExtraData.getHybridSeals(),
+            // AERE 1(b) (2026-10-01): and the round of a v3 certificate, for the same reason: D3 binds it,
+            // so a substitution that dropped it would leave a header whose vanity no longer matches
+            prevExtraData.getCertificateRound().orElse(BftExtraData.NO_CERTIFICATE_ROUND),
             // AERE AIP-22 stage 5: and the proposer's seal (element 6), for the same reason; it sits outside
             // both hash pre-images, so carrying it changes no hash
             prevExtraData.getPqProposerSeal());

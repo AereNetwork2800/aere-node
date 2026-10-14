@@ -135,7 +135,7 @@ public class PqLateSealSalvageTest {
   }
 
   private List<FalconSeal> cached() {
-    return PqSealCache.instance().sealsFor(HEAD, HEAD_HASH);
+    return PqSealCache.instance().sealsFor(HEAD, HEAD_HASH, 0);
   }
 
   @Test

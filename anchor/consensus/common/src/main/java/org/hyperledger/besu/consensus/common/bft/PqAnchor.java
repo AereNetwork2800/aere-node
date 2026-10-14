@@ -68,10 +68,23 @@ import org.apache.tuweni.bytes.Bytes32;
  * .sol line 194 and the second client's decoder). Versioning is by ACTIVATION HEIGHT, not by an
  * in-band version byte, because any format change needs a governance-decided height anyway.
  *
- * <p>M is deliberately NOT the ECDSA commit hash. The commit hash includes the ROUND, which is not
- * in the block-hash pre-image, and rounds above zero do occur on this chain (measured 1 in 307).
- * Defining M over the block HASH makes the message reconstructible by any node holding the parent
- * header: no state, no round, no local memory.
+ * <p>HISTORY (the reasoning of 2026-08-01, kept as written for COMMIT-1): M is deliberately NOT the
+ * ECDSA commit hash. The commit hash includes the ROUND, which is not in the block-hash pre-image,
+ * and rounds above zero do occur on this chain (measured 1 in 307). Defining M over the block HASH
+ * makes the message reconstructible by any node holding the parent header: no state, no round, no
+ * local memory.
+ *
+ * <p>CORRECTED 2026-10-01 (D-470, project 1(b)): leaving the round out was the defect, not the
+ * feature. Without it a post-quantum commit seal given honestly in one round can be pasted under a
+ * forged ECDSA commit of another round (an adversary that breaks ECDSA, A_q), and a certificate can
+ * add seals from different rounds into one "quorum" that no single round ever reached. From the
+ * configured height {@code aere.pq.commitRoundBlock} (H_r) the commit seal signs {@link
+ * #commitMessageRound}: M_r = keccak256(RLP["AERE-PQ-COMMIT-2", chainId, n, r, hash]), the field
+ * order of PREPARE-1 and PROPOSAL-1, and the certificate carries that single r ({@link
+ * PqAnchorV3}). The round still comes from the COMMIT message (or the certificate), never from a
+ * stored header, whose element 3 differs legitimately between nodes. Below H_r nothing changes:
+ * {@link #commitMessage} stays, byte for byte, for the history. Which form applies to a block is
+ * decided in exactly one place, {@code PqAnchorProducer.commitSealFormAt}.
  *
  * <p>The domain labels are what stops a Falcon signature produced for another subsystem (the
  * AerePQCTxAccount rail, ML-KEM intents, any application message) from being reinterpreted as a
@@ -97,6 +110,17 @@ public final class PqAnchor {
   /** The commit domain label as raw bytes. */
   public static final Bytes COMMIT_DOMAIN_BYTES =
       Bytes.wrap(COMMIT_DOMAIN.getBytes(StandardCharsets.US_ASCII));
+
+  /**
+   * Domain label of the ROUND-BOUND commit message M_r (D-470, 1(b), 2026-10-01). Exactly 16 ASCII
+   * bytes, like COMMIT-1, so the two can never collide and a COMMIT-1 seal never verifies as a
+   * COMMIT-2 one.
+   */
+  public static final String COMMIT_DOMAIN_2 = "AERE-PQ-COMMIT-2";
+
+  /** The round-bound commit domain label as raw bytes. */
+  public static final Bytes COMMIT_DOMAIN_2_BYTES =
+      Bytes.wrap(COMMIT_DOMAIN_2.getBytes(StandardCharsets.US_ASCII));
 
   /**
    * The PREPARE domain label. AERE PQ (2026-08-28).
@@ -278,27 +302,93 @@ public final class PqAnchor {
    */
   public static Bytes32 prepareMessage(
       final long chainId, final long blockNumber, final int round, final Bytes digest) {
+    return roundedMessage(
+        "AERE PQ PREPARE", "digest", PREPARE_DOMAIN_BYTES, chainId, blockNumber, round, digest);
+  }
+
+  /**
+   * The ROUND-BOUND commit message M_r that a validator's post-quantum commit seal signs from the
+   * height {@code aere.pq.commitRoundBlock} (D-470, 1(b), 2026-10-01):
+   *
+   * <pre>
+   *   M_r = keccak256( RLP[ "AERE-PQ-COMMIT-2", chainId, n, r, hash ] )
+   * </pre>
+   *
+   * <p>The field order is the PREPARE-1 / PROPOSAL-1 order (decision H1 of the project), produced by
+   * the same private builder, so there is one shape for "a round-scoped statement about a block".
+   * {@code hash} is the ON-CHAIN hash (round set to 0, seals and certificate excluded), never the
+   * ECDSA commit digest; {@code r} is the round of the COMMIT that carries the seal, written as a
+   * minimal scalar (round 0 is {@code 0x80}, the empty string).
+   *
+   * <p>This is a primitive. Production code never calls it directly: it goes through {@code
+   * PqAnchorProducer.anchorSealMessage}, the single place that decides the form by height and
+   * refuses a round outside 0..{@link PqAnchorV3#MAX_ROUND} with an empty result (code {@code
+   * AERE-PQ-COMMIT-R-03}) before this method can see it. The range check here is a second guard for
+   * a programming error, not a path a peer can reach.
+   *
+   * @param chainId the chain id
+   * @param blockNumber the number of the block being sealed
+   * @param round the round of the commit, 0..{@link PqAnchorV3#MAX_ROUND}
+   * @param blockHash the on-chain hash of the block being sealed
+   * @return the 32-byte message M_r that Falcon (and every extra scheme) signs
+   */
+  public static Bytes32 commitMessageRound(
+      final long chainId, final long blockNumber, final int round, final Bytes blockHash) {
+    if (round > PqAnchorV3.MAX_ROUND) {
+      throw new IllegalArgumentException(
+          "AERE PQ COMMIT-2: round must be at most "
+              + PqAnchorV3.MAX_ROUND
+              + " (got "
+              + round
+              + ")");
+    }
+    return roundedMessage(
+        "AERE PQ COMMIT-2",
+        "blockHash",
+        COMMIT_DOMAIN_2_BYTES,
+        chainId,
+        blockNumber,
+        round,
+        blockHash);
+  }
+
+  /**
+   * The one builder of every round-scoped message: keccak256(RLP[domain, chainId, n, round, x32]).
+   * PREPARE-1, PROPOSAL-1 and COMMIT-2 differ ONLY by the domain (decision H1, 1(b)); one function
+   * means the three cannot drift apart in field order or scalar encoding.
+   */
+  private static Bytes32 roundedMessage(
+      final String label,
+      final String what,
+      final Bytes domain,
+      final long chainId,
+      final long blockNumber,
+      final int round,
+      final Bytes x32) {
     if (blockNumber < 0) {
       throw new IllegalArgumentException(
-          "AERE PQ PREPARE: blockNumber must not be negative (got " + blockNumber + ")");
+          label + ": blockNumber must not be negative (got " + blockNumber + ")");
     }
     if (round < 0) {
       throw new IllegalArgumentException(
-          "AERE PQ PREPARE: round must not be negative (got " + round + ")");
+          label + ": round must not be negative (got " + round + ")");
     }
-    if (digest == null || digest.size() != 32) {
+    if (x32 == null || x32.size() != 32) {
       throw new IllegalArgumentException(
-          "AERE PQ PREPARE: digest must be 32 bytes (got "
-              + (digest == null ? "null" : digest.size() + " bytes")
+          label
+              + ": "
+              + what
+              + " must be 32 bytes (got "
+              + (x32 == null ? "null" : x32.size() + " bytes")
               + ")");
     }
     final BytesValueRLPOutput out = new BytesValueRLPOutput();
     out.startList();
-    out.writeBytes(PREPARE_DOMAIN_BYTES);
+    out.writeBytes(domain);
     out.writeLongScalar(chainId);
     out.writeLongScalar(blockNumber);
     out.writeLongScalar(round);
-    out.writeBytes(digest);
+    out.writeBytes(x32);
     out.endList();
     return Hash.keccak256(out.encoded());
   }
@@ -318,29 +408,8 @@ public final class PqAnchor {
    */
   public static Bytes32 proposalMessage(
       final long chainId, final long blockNumber, final int round, final Bytes digest) {
-    if (blockNumber < 0) {
-      throw new IllegalArgumentException(
-          "AERE PQ PROPOSAL: blockNumber must not be negative (got " + blockNumber + ")");
-    }
-    if (round < 0) {
-      throw new IllegalArgumentException(
-          "AERE PQ PROPOSAL: round must not be negative (got " + round + ")");
-    }
-    if (digest == null || digest.size() != 32) {
-      throw new IllegalArgumentException(
-          "AERE PQ PROPOSAL: digest must be 32 bytes (got "
-              + (digest == null ? "null" : digest.size() + " bytes")
-              + ")");
-    }
-    final BytesValueRLPOutput out = new BytesValueRLPOutput();
-    out.startList();
-    out.writeBytes(PROPOSAL_DOMAIN_BYTES);
-    out.writeLongScalar(chainId);
-    out.writeLongScalar(blockNumber);
-    out.writeLongScalar(round);
-    out.writeBytes(digest);
-    out.endList();
-    return Hash.keccak256(out.encoded());
+    return roundedMessage(
+        "AERE PQ PROPOSAL", "digest", PROPOSAL_DOMAIN_BYTES, chainId, blockNumber, round, digest);
   }
 
   /**

@@ -21,6 +21,7 @@ import org.hyperledger.besu.consensus.common.bft.PqAnchor;
 import org.hyperledger.besu.consensus.common.bft.PqAnchorConfig;
 import org.hyperledger.besu.consensus.common.bft.PqAnchorLapse;
 import org.hyperledger.besu.consensus.common.bft.PqAnchorV2;
+import org.hyperledger.besu.consensus.common.bft.PqAnchorV3;
 import org.hyperledger.besu.consensus.common.bft.SchemeSeal;
 import org.hyperledger.besu.consensus.qbft.QbftExtraDataCodec;
 import org.hyperledger.besu.ethereum.core.BlockHeader;
@@ -86,6 +87,10 @@ import org.slf4j.LoggerFactory;
  * <p><b>Inactive below H.</b> The height gate is the FIRST statement, before any decode. Below H this
  * rule does not even parse the header, so a binary carrying it behaves exactly as today on the whole
  * existing chain. That is the condition under which such a binary can be warmed on a live node.
+ * CORRECTED 2026-10-01 (1(b)): one structural look now comes before the gate, at every height: does
+ * element 6 open with the v3 version scalar? A binary without v3 refused such bytes everywhere, at the
+ * decode, so refusing them wherever the form is not v3 is what keeps the verdict of today on every
+ * header; no real header carries one, and nothing else is decoded.
  *
  * <p><b>Fail-closed above H.</b> At or above H, anything that prevents the digest from being computed
  * and matched is a REJECT: a non-canonical or undecodable extraData, a vanity field that is not 32
@@ -119,6 +124,24 @@ public class PqAnchorDigestRule implements DetachedBlockHeaderValidationRule {
   public boolean validate(final BlockHeader header, final BlockHeader parent) {
     final long number = header.getNumber();
 
+    // AERE 1(b) (2026-10-01): A v3 CERTIFICATE IS VALID ONLY AT A v3 ANCHOR HEIGHT, and this is asked at EVERY height,
+    // BEFORE the height gate. Why here and not only below: a binary without v3 refused such bytes everywhere, at the
+    // decode, while this codec decodes them; without this line a v3 element 6 at a non-anchor height, below H, or in a
+    // lapse window would be accepted by the new binary and refused by the old one, a fork during a rolling deployment
+    // (found by the adversarial review of step 3). The cost is one structural look at element 6, nothing decoded. Inert
+    // only on a node under the emergency brake, where every anchor rule is inert by design and the brake is uniform.
+    if (!config.disabled()
+        && config.certificateFormAt(number) != PqAnchorConfig.CertificateForm.V3
+        && QbftExtraDataCodec.carriesV3Certificate(header.getExtraData())) {
+      LOG.warn(
+          "AERE PQ ANCHOR (R1): block {} REJECTED - {}: carries a v3 certificate where the form is {} (H_r={}).",
+          number,
+          PqAnchorV3.V3_01,
+          config.certificateFormAt(number),
+          config.commitRoundBlock() == PqAnchorConfig.NEVER ? "unset" : config.commitRoundBlock());
+      return false;
+    }
+
     // HEIGHT GATE FIRST. Below H nothing at all happens: no decode, no allocation, no log. This is
     // the property that lets a binary built from this code run on a live node before activation and
     // behave bit-for-bit as today. From 2026-08-07 the gate also covers the interval: at a height
@@ -136,7 +159,11 @@ public class PqAnchorDigestRule implements DetachedBlockHeaderValidationRule {
     // at a height the whole network holds. See PqAnchorLapse for what happened, how the bounds were
     // measured, and why an exception written anywhere other than validation moves the error instead
     // of ending it.
-    if (PqAnchorLapse.isDisarmed(config.chainId(), number)) {
+    // AERE 1(b): the form this height demands, from the ONE method R2, the producer and decidedBy ask.
+    // The lapse windows are all historical, below any H_r: they never apply to a v3 height.
+    final PqAnchorConfig.CertificateForm form = config.certificateFormAt(number);
+    if (form != PqAnchorConfig.CertificateForm.V3
+        && PqAnchorLapse.isDisarmed(config.chainId(), number)) {
       return acceptAsWrittenInsideLapse(header, number);
     }
 
@@ -154,10 +181,29 @@ public class PqAnchorDigestRule implements DetachedBlockHeaderValidationRule {
         return false;
       }
 
+      // AERE 1(b) (2026-10-01): the v3 form, both directions (01: a v3 below H_r; 02: no v3 from H_r),
+      // the shape (03) and D3 (04), judged by the one pure function the producer's self-check uses.
+      final PqAnchorV3.Verdict v3 =
+          PqAnchorV3.judgeForm(
+              form,
+              extraData.getCertificateRound(),
+              extraData.getHybridSeals(),
+              vanity,
+              config.chainId(),
+              number,
+              header.getParentHash().getBytes());
+      if (!v3.accepted()) {
+        LOG.warn("AERE PQ ANCHOR (R1): block {} REJECTED - {}", number, v3.describe());
+        return false;
+      }
+      if (form == PqAnchorConfig.CertificateForm.V3) {
+        return true;
+      }
+
       // AERE ANCHOR V2 (2026-09-03): from the v2 height the ONLY accepted form is the scheme-tagged
       // certificate under the v2 digest; below it a v2 certificate is refused. Both directions
       // are checked so the switch is a clean fork and never a header two nodes read differently.
-      if (config.anchorV2AppliesAt(number)) {
+      if (form == PqAnchorConfig.CertificateForm.V2) {
         return judgeV2(number, header, extraData, vanity);
       }
       if (!extraData.getHybridSeals().isEmpty()) {

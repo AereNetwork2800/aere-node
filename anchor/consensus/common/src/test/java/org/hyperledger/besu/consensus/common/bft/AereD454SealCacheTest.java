@@ -205,7 +205,7 @@ public class AereD454SealCacheTest {
     PqSealCache.instance()
         .recordExtras(
             parent.getNumber(),
-            parent.getHash(),
+            parent.getHash(), 0,
             List.of(new SchemeSeal(SealSchemes.SLH_DSA_128S.wireId(), 0, garbage(7856, (byte) 0x33))));
     hearSlh(parent, 0, K);
     final List<SchemeSeal> tagged =
@@ -276,10 +276,10 @@ public class AereD454SealCacheTest {
     PqSealCache.instance()
         .recordExtras(
             parent.getNumber(),
-            parent.getHash(),
+            parent.getHash(), 0,
             List.of(new SchemeSeal(SealSchemes.SLH_DSA_128S.wireId(), 0, garbage(7856, (byte) 0x39))));
     hearSlh(parent, 0, K);
-    final List<SchemeSeal> held = PqSealCache.instance().extrasFor(parent.getNumber(), parent.getHash());
+    final List<SchemeSeal> held = PqSealCache.instance().extrasFor(parent.getNumber(), parent.getHash(), 0);
     assertThat(held).describedAs("one SLH-DSA slot per index, K indices").hasSize(K);
     assertThat(held)
         .filteredOn(s -> s.getValidatorIndex() == 0)
@@ -353,7 +353,7 @@ public class AereD454SealCacheTest {
 
   private BftExtraData base() {
     return new BftExtraData(
-        Bytes32.ZERO, Collections.emptyList(), Optional.empty(), 0, validators, Collections.emptyList());
+        Bytes32.ZERO, Collections.emptyList(), Optional.empty(), 0, validators, Collections.emptyList(), java.util.List.of(), BftExtraData.NO_CERTIFICATE_ROUND);
   }
 
   private static Bytes32 message(final BlockHeader parent) {
@@ -377,12 +377,12 @@ public class AereD454SealCacheTest {
       genuine.put(i, sig);
       heard.add(new FalconSeal(i, sig));
     }
-    PqSealCache.instance().record(parent.getNumber(), parent.getHash(), heard);
+    PqSealCache.instance().record(parent.getNumber(), parent.getHash(), 0, heard);
   }
 
   private void hearGarbageFalcon(final BlockHeader parent, final byte fill) {
     PqSealCache.instance()
-        .record(parent.getNumber(), parent.getHash(), List.of(new FalconSeal(0, garbage(666, fill))));
+        .record(parent.getNumber(), parent.getHash(), 0, List.of(new FalconSeal(0, garbage(666, fill))));
   }
 
   private void hearSlh(final BlockHeader parent, final int from, final int to) {
@@ -397,11 +397,11 @@ public class AereD454SealCacheTest {
                       .sign(slhKeys.get(i).privateKey(), message(parent).toArray())
                       .orElseThrow())));
     }
-    PqSealCache.instance().recordExtras(parent.getNumber(), parent.getHash(), extras);
+    PqSealCache.instance().recordExtras(parent.getNumber(), parent.getHash(), 0, extras);
   }
 
   private static Bytes heldFalcon(final BlockHeader parent, final int index) {
-    return PqSealCache.instance().sealsFor(parent.getNumber(), parent.getHash()).stream()
+    return PqSealCache.instance().sealsFor(parent.getNumber(), parent.getHash(), 0).stream()
         .filter(s -> s.getValidatorIndex() == index)
         .map(FalconSeal::getSignature)
         .findFirst()

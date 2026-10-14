@@ -136,7 +136,7 @@ public class PqHeaderSealStage5Test {
 
   private BftExtraData extra(final int round, final List<SECPSignature> seals, final Optional<FalconSeal> ps) {
     return new BftExtraData(
-        Bytes.wrap(new byte[32]), seals, Optional.empty(), round, ids, Collections.emptyList(), Collections.emptyList(), ps);
+        Bytes.wrap(new byte[32]), seals, Optional.empty(), round, ids, Collections.emptyList(), Collections.emptyList(), BftExtraData.NO_CERTIFICATE_ROUND, ps);
   }
 
   private static BlockHeader header(final long h, final Address coinbase, final BftExtraData ed) {
@@ -256,12 +256,12 @@ public class PqHeaderSealStage5Test {
     final BftExtraData bare =
         new BftExtraData(
             Bytes.wrap(new byte[32]), List.of(), Optional.empty(), round, sorted, Collections.emptyList(),
-            Collections.emptyList(), Optional.empty());
+            Collections.emptyList(), BftExtraData.NO_CERTIFICATE_ROUND, Optional.empty());
     final BlockHeader unsealed = header(h, coinbase, bare);
     final BftExtraData sealed =
         new BftExtraData(
             Bytes.wrap(new byte[32]), List.of(), Optional.empty(), round, sorted, Collections.emptyList(),
-            Collections.emptyList(), sealOver(unsealed, round, index, signer));
+            Collections.emptyList(), BftExtraData.NO_CERTIFICATE_ROUND, sealOver(unsealed, round, index, signer));
     return header(h, coinbase, sealed);
   }
 
@@ -318,10 +318,10 @@ public class PqHeaderSealStage5Test {
     final List<Address> s2 = sortedIds();
     final BlockHeader atRound0 =
         header(h, builder, new BftExtraData(Bytes.wrap(new byte[32]), List.of(), Optional.empty(), 0, s2,
-            Collections.emptyList(), Collections.emptyList(), Optional.empty()));
+            Collections.emptyList(), Collections.emptyList(), BftExtraData.NO_CERTIFICATE_ROUND, Optional.empty()));
     final BlockHeader wrongRound =
         header(h, builder, new BftExtraData(Bytes.wrap(new byte[32]), List.of(), Optional.empty(), r, s2,
-            Collections.emptyList(), Collections.emptyList(), sealOver(atRound0, 0, rp, rp)));
+            Collections.emptyList(), Collections.emptyList(), BftExtraData.NO_CERTIFICATE_ROUND, sealOver(atRound0, 0, rp, rp)));
     assertThat(rule.refusal(wrongRound, parentWithCoinbase(h, prev))).get().asString().contains("does not verify");
   }
 
@@ -443,7 +443,7 @@ public class PqHeaderSealStage5Test {
 
   private BlockHeader cuVanity(final long h, final Bytes vanity) {
     final BftExtraData ed =
-        new BftExtraData(vanity, List.of(), Optional.empty(), 0, ids, Collections.emptyList(), Collections.emptyList(), Optional.empty());
+        new BftExtraData(vanity, List.of(), Optional.empty(), 0, ids, Collections.emptyList(), Collections.emptyList(), BftExtraData.NO_CERTIFICATE_ROUND, Optional.empty());
     return new BlockHeaderTestFixture().number(h).coinbase(ids.get(0)).extraData(CODEC.encode(ed)).buildHeader();
   }
 

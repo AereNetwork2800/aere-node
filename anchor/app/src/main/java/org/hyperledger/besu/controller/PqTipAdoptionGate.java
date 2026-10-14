@@ -28,7 +28,6 @@ import org.hyperledger.besu.ethereum.eth.sync.PropagatedBlockAdoptionGate;
 
 import java.util.Collection;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Set;
 
 import org.apache.tuweni.bytes.Bytes;
@@ -54,6 +53,10 @@ import org.slf4j.LoggerFactory;
  *   <li>The sync downloader is a different code path and does not consult this gate, so a validator that
  *       fell behind catches up freely and only rejoins the gated tip once it hears commits again.
  * </ul>
+ *
+ * <p>The set is the one that decides the block being adopted, set(h), from its own header; the quorum and the
+ * question whether this node is a validator at all are asked of that set (corrected 2026-10-09: the set of the
+ * parent's height was read until then, one block off after every vote).
  *
  * <p>The quorum proof is cryptographic: each cached seal is re-verified with Falcon over {@link
  * PqAnchor#commitMessage} (the exact message a commit seal signs from the anchor form, which holds at
@@ -133,6 +136,7 @@ public class PqTipAdoptionGate implements PropagatedBlockAdoptionGate.Gate {
   private final SealVerifier verifier;
   private final boolean enforce;
   private final java.util.function.LongPredicate stage5Active;
+  private final java.util.function.BiFunction<Long, Integer, Address> memberAt;
   private final java.util.concurrent.atomic.AtomicLong wouldRefuse =
       new java.util.concurrent.atomic.AtomicLong();
 
@@ -175,6 +179,38 @@ public class PqTipAdoptionGate implements PropagatedBlockAdoptionGate.Gate {
       final SealVerifier verifier,
       final boolean enforce,
       final java.util.function.LongPredicate stage5Active) {
+    this(
+        validatorProvider,
+        localEcdsaAddress,
+        chainId,
+        cache,
+        verifier,
+        enforce,
+        stage5Active,
+        (n, i) -> PqSignerRegistry.falconSealSupport().addressForIndexAtHistoric(n, i));
+  }
+
+  /**
+   * Full wiring with the member door (1(b), review of step 4), for tests.
+   *
+   * @param validatorProvider the validator provider
+   * @param localEcdsaAddress this node's ECDSA address
+   * @param chainId the chain id
+   * @param cache the seal cache to read
+   * @param verifier the seal verifier
+   * @param enforce true to refuse (ENFORCE), false to log and adopt (OBSERVE)
+   * @param stage5Active whether a height is at or above H_hdr
+   * @param memberAt the member a registry index is bound to at a height (from H_r - 1 a round counts members)
+   */
+  PqTipAdoptionGate(
+      final ValidatorProvider validatorProvider,
+      final Address localEcdsaAddress,
+      final long chainId,
+      final PqSealCache cache,
+      final SealVerifier verifier,
+      final boolean enforce,
+      final java.util.function.LongPredicate stage5Active,
+      final java.util.function.BiFunction<Long, Integer, Address> memberAt) {
     this.validatorProvider = validatorProvider;
     this.localEcdsaAddress = localEcdsaAddress;
     this.chainId = chainId;
@@ -182,6 +218,7 @@ public class PqTipAdoptionGate implements PropagatedBlockAdoptionGate.Gate {
     this.verifier = verifier;
     this.enforce = enforce;
     this.stage5Active = stage5Active;
+    this.memberAt = memberAt;
   }
 
   /**
@@ -211,7 +248,15 @@ public class PqTipAdoptionGate implements PropagatedBlockAdoptionGate.Gate {
     if (!stage5Active.test(h)) {
       return true;
     }
-    final Collection<Address> validators = validatorProvider.getValidatorsForBlock(parent);
+    // 1(b) step 11 (2026-10-09, besu-consens/R1): the set, the quorum and "is this node a validator" are those of the
+    // block BEING ADOPTED, set(h), read from its own header (the block reaches the gate already validated, and the QBFT
+    // validators rule binds that list to getValidatorsAfterBlock(parent)); AereGetPqFinality reads the block it
+    // describes the same way. getValidatorsForBlock(parent) is set(p), the set of the height BELOW: until this date the
+    // gate read it, so after a decisive vote in p (on 2800: 18,083,403 voted 0xd38cb62a in, 9 -> 10) it judged h with
+    // the old Q (6 instead of 7, or 7 instead of 6 after a removal) and gated the node that left instead of the one
+    // that joined. Measured by PqTipAdoptionGateSetTest with a provider that answers by the header's number; the
+    // mocks with any() could not tell the two sets apart.
+    final Collection<Address> validators = validatorProvider.getValidatorsForBlock(header);
     if (validators == null || validators.isEmpty()) {
       return true;
     }
@@ -232,20 +277,59 @@ public class PqTipAdoptionGate implements PropagatedBlockAdoptionGate.Gate {
     if (quorum <= 0) {
       return true;
     }
-    final Bytes32 message = PqAnchor.commitMessage(chainId, h, header.getHash().getBytes());
-    final List<FalconSeal> heard = cache.sealsFor(h, header.getHash());
-    final Set<Integer> verified = new HashSet<>();
-    for (final FalconSeal seal : heard) {
-      if (seal == null || seal.getValidatorIndex() < 0 || seal.getSignature() == null) {
+    // AERE 1(b) (2026-10-01, section 3.1 I): each round on its own, over the message of that round, and the
+    // MAXIMUM over rounds is compared with the quorum; seals of different rounds are never added up. Below H_r the
+    // store holds one record per block and the message is COMMIT-1, as before (through the one place).
+    final boolean roundBound =
+        org.hyperledger.besu.consensus.common.bft.blockcreation.PqAnchorProducer.commitSealFormAt(
+                org.hyperledger.besu.consensus.common.bft.blockcreation.PqAnchorProducer.config(), h)
+            == org.hyperledger.besu.consensus.common.bft.blockcreation.PqAnchorProducer.CommitSealForm.ROUND_BOUND;
+    if (roundBound) {
+      // review of step 4: Commits of rounds r > 0 heard without the proposal are moved under their round first
+      org.hyperledger.besu.consensus.common.bft.blockcreation.PqAnchorProducer.resolvePendingFor(header);
+    }
+    Set<Integer> verified = new HashSet<>();
+    for (final java.util.Map.Entry<Integer, org.hyperledger.besu.consensus.common.bft.PqSealCache.RoundSeals> round :
+        cache.roundsFor(h, header.getHash()).entrySet()) {
+      final java.util.Optional<Bytes32> message =
+          roundBound
+              ? org.hyperledger.besu.consensus.common.bft.blockcreation.PqAnchorProducer.roundBoundMessage(
+                  chainId, h, round.getKey(), header.getHash().getBytes())
+              : java.util.Optional.of(
+                  org.hyperledger.besu.consensus.common.bft.blockcreation.PqAnchorProducer.roundFreeMessage(
+                      chainId, h, header.getHash().getBytes()));
+      if (message.isEmpty()) {
         continue;
       }
-      try {
-        if (verifier.verify(h, seal.getValidatorIndex(), message, seal.getSignature())) {
-          verified.add(seal.getValidatorIndex());
+      final Set<Integer> ofRound = new HashSet<>();
+      final Set<Address> membersOfRound = new HashSet<>();
+      for (final FalconSeal seal : round.getValue().falcon()) {
+        if (seal == null || seal.getValidatorIndex() < 0 || seal.getSignature() == null) {
+          continue;
         }
-      } catch (final RuntimeException e) {
-        // a seal this node cannot judge is not counted; never a pass
-        LOG.debug("AERE D-412: seal of index {} for block {} could not be verified ({})", seal.getValidatorIndex(), h, e.toString());
+        try {
+          // review of step 4: from H_r - 1 a round counts DISTINCT ELIGIBLE MEMBERS of the set (as R2 and decidedBy);
+          // below H_r the count of before, call by call (L1)
+          Address who = null;
+          if (roundBound) {
+            who = memberAt.apply(h, seal.getValidatorIndex());
+            if (who == null || !validators.contains(who) || membersOfRound.contains(who)) {
+              continue;
+            }
+          }
+          if (verifier.verify(h, seal.getValidatorIndex(), message.get(), seal.getSignature())) {
+            ofRound.add(seal.getValidatorIndex());
+            if (who != null) {
+              membersOfRound.add(who);
+            }
+          }
+        } catch (final RuntimeException e) {
+          // a seal this node cannot judge is not counted; never a pass
+          LOG.debug("AERE D-412: seal of index {} for block {} could not be verified ({})", seal.getValidatorIndex(), h, e.toString());
+        }
+      }
+      if (ofRound.size() > verified.size()) {
+        verified = ofRound;
       }
     }
     final boolean ok = verified.size() >= quorum;

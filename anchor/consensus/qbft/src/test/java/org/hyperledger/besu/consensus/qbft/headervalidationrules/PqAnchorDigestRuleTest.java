@@ -353,7 +353,7 @@ public class PqAnchorDigestRuleTest {
                 Optional.empty(),
                 original.getRound(),
                 original.getValidators(),
-                certificate));
+                certificate, java.util.List.of(), BftExtraData.NO_CERTIFICATE_ROUND));
     return header(honest.getNumber(), honest.getParentHash(), tampered);
   }
 }

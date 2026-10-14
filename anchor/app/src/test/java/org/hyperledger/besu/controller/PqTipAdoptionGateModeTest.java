@@ -90,7 +90,7 @@ class PqTipAdoptionGateModeTest {
         java.util.stream.IntStream.range(0, count)
             .mapToObj(i -> new FalconSeal(i, Bytes.of(i + 1)))
             .toList();
-    PqSealCache.instance().record(h.getNumber(), h.getHash(), seals);
+    PqSealCache.instance().record(h.getNumber(), h.getHash(), 0, seals);
   }
 
   @Test

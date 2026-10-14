@@ -140,7 +140,9 @@ public class CommitValidatorAnchorFormTest {
 
   /** Exactly what the emitter (QbftRound.pqSealMessageFor) signs at HEIGHT. */
   private Bytes32 emitterMessage() {
-    return PqAnchorProducer.commitSealMessage(HEIGHT, onchainHash.getBytes(), commitDigest);
+    return PqAnchorProducer.commitSealMessage(
+            HEIGHT, onchainHash::getBytes, commitDigest, round.getRoundNumber())
+        .orElseThrow();
   }
 
   /** The fixed production shape: the verifier is handed the same message the emitter signs. */

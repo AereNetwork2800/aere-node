@@ -524,7 +524,9 @@ public class PqAnchorDisarmedWindowTest {
   /** An honest header for ANY chain: the digest and the seals are computed for that chain (D-428). */
   private BlockHeader honestBlockOn(
       final long chain, final long number, final BlockHeader parent, final List<Integer> indices) {
-    final Bytes32 message = PqAnchor.commitMessage(chain, parent.getNumber(), parent.getHash().getBytes());
+    final Bytes32 message =
+        org.hyperledger.besu.consensus.common.bft.blockcreation.PqAnchorProducer.roundFreeMessage(
+            chain, parent.getNumber(), parent.getHash().getBytes());
     final List<FalconSeal> seals = new ArrayList<>();
     for (final int index : indices) {
       seals.add(new FalconSeal(index, LocalRegistry.sign(index, message)));

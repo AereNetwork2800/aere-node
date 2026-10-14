@@ -278,7 +278,7 @@ public class PqForkValidatorSetChangeTest {
             Optional.empty(),
             0,
             keyedValidators,
-            Collections.emptyList());
+            Collections.emptyList(), java.util.List.of(), BftExtraData.NO_CERTIFICATE_ROUND);
 
     // (a) nothing heard, because nothing was attached: the proposer cannot propose.
     assertThatThrownBy(() -> PqAnchorProducer.apply(base, parent, context))
@@ -292,7 +292,7 @@ public class PqForkValidatorSetChangeTest {
     for (int i = 0; i < K; i++) {
       heard.add(new FalconSeal(i, Bytes.wrap(falconSign(privateKeys.get(i), m))));
     }
-    PqSealCache.instance().record(parent.getNumber(), parent.getHash(), heard);
+    PqSealCache.instance().record(parent.getNumber(), parent.getHash(), 0, heard);
 
     final BftExtraData produced = PqAnchorProducer.apply(base, parent, context);
     assertThat(produced.getFalconSeals()).hasSize(K);

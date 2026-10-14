@@ -122,6 +122,23 @@ public class QbftRound {
   // Those are retried exactly as before, so a node whose first attempt failed keeps its second chance.
   private Hash pqSealedCommitHash;
   private Optional<FalconSeal> pqSealedFalcon = Optional.empty();
+
+  // AERE 1(b), AERE-R1B-OWNTARGET (decision H9): THE ONE TARGET of this node's own vote in this round. The ECDSA
+  // commit seal signs its commitDigest, the post-quantum seals sign its pqSealMessage (M_r of THIS round from
+  // H_r - 1), and the verifier judges every Commit against the same object (MessageValidator through
+  // AereVoteCounts.Target.of), so the emitter and the verifier cannot compute the message in two ways. Memoised
+  // per round on the block it was computed for.
+  private org.hyperledger.besu.consensus.qbft.core.validation.AereVoteCounts.Target pqOwnTarget;
+  private Hash pqOwnTargetBlock;
+
+  // AERE 1(b), H8: whether this node's Commit of this round has been SENT. From H_r - 1 the node's own seal enters
+  // the seal store only then: a node that merely accepted the proposal (and never got prepared) holds a seal it
+  // never gave, and counting it would let the store reach Q for a round that never had Q Commits (judgement 1,
+  // C1). Below H_r the store is the one of before (the own seal enters at acceptance), call by call.
+  private boolean pqOwnCommitSent = false;
+  // AERE 1(b): this node's Commit of this round, created at acceptance; from H_r - 1 handed to the decided-head
+  // evidence only once sent (H8)
+  private Commit pqLocalCommit;
   private java.util.List<org.hyperledger.besu.consensus.common.bft.SchemeSeal> pqSealedExtras =
       java.util.List.of();
 
@@ -443,7 +460,7 @@ public class QbftRound {
       final Hash commitHash;
       final SECPSignature commitSeal;
       try {
-        commitHash = commitHashFor(block);
+        commitHash = ownTarget(block).commitDigest();
         commitSeal = nodeKey.sign(Bytes32.wrap(commitHash.getBytes()));
       } catch (final SecurityModuleException e) {
         LOG.warn("Failed to construct commit seal; {}", e.getMessage());
@@ -467,6 +484,7 @@ public class QbftRound {
         } else {
           transmitter.multicastCommit(getRoundIdentifier(), block.getHash(), commitSeal);
         }
+        pqOwnCommitSent = true; // AERE 1(b), H8
       }
 
       // can automatically add _our_ commit message to the roundState
@@ -484,6 +502,16 @@ public class QbftRound {
                 : messageFactory.createCommit(
                     roundState.getRoundIdentifier(), msg.getBlock().getHash(), commitSeal);
         roundState.addCommitMessage(localCommitMessage);
+        // AERE D-412 rule D: kept aside by the decided-head wiring; it becomes evidence only if this
+        // round commits (a commit of a node that never got prepared is never counted).
+        // AERE 1(b), H8 for the evidence (review of step 4, 2026-10-01): from H_r - 1 the own Commit carries a seal
+        // over M_r, and the decided-head proof re-sends what it keeps (the echo on a round change); a Commit that was
+        // never SENT must not leave the node that way either. So from H_r - 1 it is handed over only once sent (here
+        // when the proposal already made the node prepared, else in peerIsPrepared). Below H_r: as before (L1).
+        pqLocalCommit = localCommitMessage;
+        if (!pqRoundBound(block.getHeader().getNumber()) || pqOwnCommitSent) {
+          AereDecidedHook.current().ownCommit(localCommitMessage);
+        }
       } catch (final SecurityModuleException e) {
         LOG.warn("Failed to create signed Commit message; {}", e.getMessage());
         return true;
@@ -507,7 +535,7 @@ public class QbftRound {
       LOG.debug("Sending commit message. round={}", roundState.getRoundIdentifier());
       final QbftBlock block = roundState.getProposedBlock().get();
       try {
-        final Hash commitHash = commitHashFor(block);
+        final Hash commitHash = ownTarget(block).commitDigest();
         final SECPSignature commitSeal = nodeKey.sign(Bytes32.wrap(commitHash.getBytes()));
         // AERE HIBRID: aceleasi sigilii si pe drumul tarziu, ca cele doua locuri sa nu divearga; D-337:
         // chiar ACELEASI, semnate o data la acceptarea propunerii, nu o a doua semnare SLH-DSA aici.
@@ -522,6 +550,15 @@ public class QbftRound {
           transmitter.multicastCommit(getRoundIdentifier(), block.getHash(), commitSeal, falconSeal);
         } else {
           transmitter.multicastCommit(getRoundIdentifier(), block.getHash(), commitSeal);
+        }
+        // AERE 1(b), H8: the Commit is sent now; from H_r - 1 this is when the node's own seal enters the store
+        pqOwnCommitSent = true;
+        if (pqRoundBound(block.getHeader().getNumber())) {
+          pqCacheHeardSeals(block);
+          // H8 for the evidence: the own Commit kept at acceptance becomes evidence now that it was sent
+          if (pqLocalCommit != null) {
+            AereDecidedHook.current().ownCommit(pqLocalCommit);
+          }
         }
         // Note: the local-node's commit message was added to RoundState on block acceptance
         // and thus does not need to be done again here.
@@ -629,13 +666,46 @@ public class QbftRound {
           blockToImport.getHeader());
     } else {
       blockImported = true;
+      // AERE 1(b): Commits of rounds r > 0 heard without the proposal were held aside under their digest; now that the
+      // block is known, each one whose digest is this block's digest at its round moves under (n, hash, r)
+      if (pqRoundBound(blockNumber)) {
+        PqSealCache.instance()
+            .resolvePending(
+                blockNumber,
+                pqOnchainHashOf(blockToImport),
+                rr ->
+                    org.hyperledger.besu.consensus.qbft.core.validation.AereVoteCounts.Target.atRound(
+                            blockInterface, blockToImport, blockNumber, rr)
+                        .digest());
+      }
+      // AERE D-412 rule D: this node's own round committed and its block is in the chain: Q1 of the
+      // own round moves the decided head (on the wiring's own executor, not on this thread). The round
+      // is the one that committed: only this round's own commit becomes a vote.
+      AereDecidedHook.current().ownRoundDecided(blockToImport, getRoundIdentifier().getRoundNumber());
       notifyNewBlockListeners(blockToImport);
     }
   }
 
-  private Hash commitHashFor(final QbftBlock block) {
-    final QbftBlock commitBlock = createCommitBlock(block);
-    return commitBlock.getHash();
+  /**
+   * AERE 1(b): the target of this node's own vote for {@code block} in this round, computed
+   * once per round by {@code AereVoteCounts.Target.of}, the function the verifier uses. Replaces the deleted
+   * commitHashFor and pqSealMessageFor (decision H9).
+   */
+  private org.hyperledger.besu.consensus.qbft.core.validation.AereVoteCounts.Target ownTarget(
+      final QbftBlock block) {
+    if (pqOwnTarget == null || !block.getHash().equals(pqOwnTargetBlock)) {
+      pqOwnTarget =
+          org.hyperledger.besu.consensus.qbft.core.validation.AereVoteCounts.Target.of(
+              blockInterface, block, getRoundIdentifier());
+      pqOwnTargetBlock = block.getHash();
+    }
+    return pqOwnTarget;
+  }
+
+  /** AERE 1(b): whether the commit seals of height n are round-bound (the one decider, PqAnchorProducer). */
+  private static boolean pqRoundBound(final long blockNumber) {
+    return PqAnchorProducer.commitSealFormAt(PqAnchorProducer.config(), blockNumber)
+        == PqAnchorProducer.CommitSealForm.ROUND_BOUND;
   }
 
   /**
@@ -664,30 +734,56 @@ public class QbftRound {
    */
   private void pqCacheSealsOfCommitWithoutProposal(final Commit msg) {
     final long height = roundState.getRoundIdentifier().getSequenceNumber();
+    final int r = msg.getRoundIdentifier().getRoundNumber();
+    final java.util.List<org.hyperledger.besu.consensus.common.bft.SchemeSeal> extras =
+        msg.getExtraSeals();
+    // AERE 1(b): from H_r - 1, at a round r > 0 the digest the Commit names is not the on-chain hash; the seals are
+    // held aside under it and moved under (n, hash, r) when the block is imported (resolvePending). At r = 0, and
+    // below H_r at every round, the store of before, call by call (the round is ignored below H_r).
+    if (r > 0 && pqRoundBound(height)) {
+      PqSealCache.instance()
+          .recordPendingRound(
+              height,
+              msg.getDigest(),
+              r,
+              msg.getAuthor(),
+              msg.getFalconSeal().map(java.util.List::of).orElse(java.util.List.of()),
+              extras);
+      return;
+    }
     msg.getFalconSeal()
         .ifPresent(
             seal ->
                 PqSealCache.instance()
-                    .record(height, msg.getDigest(), java.util.List.of(seal)));
-    final java.util.List<org.hyperledger.besu.consensus.common.bft.SchemeSeal> extras =
-        msg.getExtraSeals();
+                    .record(height, msg.getDigest(), r, java.util.List.of(seal)));
     if (!extras.isEmpty()) {
-      PqSealCache.instance().recordExtras(height, msg.getDigest(), extras);
+      PqSealCache.instance().recordExtras(height, msg.getDigest(), r, extras);
     }
   }
 
   private void pqCacheHeardSeals(final QbftBlock block) {
-    final Collection<FalconSeal> seals = roundState.getFalconSeals();
+    Collection<FalconSeal> seals = roundState.getFalconSeals();
     if (seals.isEmpty()) {
       return;
     }
-    final Hash onchain = pqOnchainHashOf(block);
-    PqSealCache.instance().record(block.getHeader().getNumber(), onchain, seals);
-    // AERE ANCHOR V2: the extra scheme seals ride the same commits and go under the same key.
-    final java.util.List<org.hyperledger.besu.consensus.common.bft.SchemeSeal> extras =
+    final long n = block.getHeader().getNumber();
+    final int r = getRoundIdentifier().getRoundNumber();
+    java.util.List<org.hyperledger.besu.consensus.common.bft.SchemeSeal> extras =
         roundState.getExtraSeals();
+    // AERE 1(b), H8: from H_r - 1 the node's OWN seal is kept out of the store until its Commit was sent
+    if (pqRoundBound(n) && !pqOwnCommitSent && pqSealedFalcon.isPresent()) {
+      final int own = pqSealedFalcon.get().getValidatorIndex();
+      seals = seals.stream().filter(s -> s.getValidatorIndex() != own).toList();
+      extras = extras.stream().filter(s -> s.getValidatorIndex() != own).toList();
+      if (seals.isEmpty()) {
+        return;
+      }
+    }
+    final Hash onchain = pqOnchainHashOf(block);
+    PqSealCache.instance().record(n, onchain, r, seals);
+    // AERE ANCHOR V2: the extra scheme seals ride the same commits and go under the same key.
     if (!extras.isEmpty()) {
-      PqSealCache.instance().recordExtras(block.getHeader().getNumber(), onchain, extras);
+      PqSealCache.instance().recordExtras(n, onchain, r, extras);
     }
   }
 
@@ -721,7 +817,11 @@ public class QbftRound {
     if (!pqExtrasApplyAt(number)) {
       return java.util.List.of();
     }
-    return hybridExtrasOrEmpty(number, pqSealMessageFor(block, commitHash));
+    // 1(b): no message (a round outside 0..1024 at a round-bound height) means no extras (R-03)
+    return ownTarget(block)
+        .pqSealMessage()
+        .map(message -> hybridExtrasOrEmpty(number, Bytes32.wrap(message.getBytes())))
+        .orElse(java.util.List.of());
   }
 
   /** The anchor-parent predicate of {@link #extraSealsFor}, in one place for it and the D-337 reuse. */
@@ -782,15 +882,6 @@ public class QbftRound {
     }
   }
 
-  /** The exact bytes a PQ seal over this block signs; shared by Falcon and the hybrid extras,
-   * so the two halves of a hybrid certificate can never drift onto different messages. */
-  private Bytes32 pqSealMessageFor(final QbftBlock block, final Hash commitHash) {
-    // AERE D-311 (2026-09-02): the form is decided in ONE place, shared with the verifier
-    // (MessageValidator.SubsequentMessageValidator). A second copy of this rule drifted once and
-    // stopped a chain; see PqAnchorProducer.commitSealMessage.
-    return PqAnchorProducer.commitSealMessage(
-        block.getHeader().getNumber(), () -> pqOnchainHashOf(block).getBytes(), commitHash);
-  }
 
   Optional<FalconSeal> falconSealFor(final QbftBlock block, final Hash commitHash) {
     // FalconSealSupport.sign never throws (any fault is swallowed and logged), and returns empty
@@ -810,14 +901,26 @@ public class QbftRound {
     // not rebuild it. Every node flips at the same height, since the height is a pure function of
     // the same configured H; a node configured with a different H emits seals nobody can use, and
     // the producer drops them on verification rather than carrying them into a header.
-    // AERE HIBRID (2026-08-25): mesajul se calculeaza acum intr-UN singur loc, pqSealMessageFor,
-    // impartit cu extrasele hibride; doua copii ale acestei logici ar fi divergat intr-o zi.
+    // AERE HIBRID (2026-08-25): mesajul se calcula intr-UN singur loc, pqSealMessageFor, impartit cu extrasele
+    // hibride; din 1(b) (2026-10-01) locul acela e tinta unica ownTarget, aceeasi pe care o judeca verificatorul.
     final long blockNumber = block.getHeader().getNumber();
-    return FalconSealSupport.instance().sign(blockNumber, pqSealMessageFor(block, commitHash));
+    // AERE 1(b): the message of the one target (H9); empty at a round outside 0..1024 (AERE-PQ-COMMIT-R-03)
+    return ownTarget(block)
+        .pqSealMessage()
+        .flatMap(message -> pqSign(blockNumber, Bytes32.wrap(message.getBytes())));
   }
 
-  private QbftBlock createCommitBlock(final QbftBlock block) {
-    return blockInterface.replaceRoundForCommitBlock(block, getRoundIdentifier().getRoundNumber());
+  /**
+   * The one call that signs this node's Falcon commit seal, over the message {@link #falconSealFor} took from the one
+   * target. Package-private so the emitter probe (AereRoundBoundEmitterTest) can see WHICH message is signed, on the
+   * real state machine, instead of stubbing the whole seal (review of step 4).
+   *
+   * @param blockNumber the height being committed
+   * @param message the message to sign
+   * @return the seal, or empty when this node holds no Falcon key or the attachment gate is closed
+   */
+  Optional<FalconSeal> pqSign(final long blockNumber, final Bytes32 message) {
+    return FalconSealSupport.instance().sign(blockNumber, message);
   }
 
   private void notifyNewBlockListeners(final QbftBlock block) {

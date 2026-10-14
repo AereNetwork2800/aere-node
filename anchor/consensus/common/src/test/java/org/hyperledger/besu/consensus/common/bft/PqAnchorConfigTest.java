@@ -246,7 +246,9 @@ public class PqAnchorConfigTest {
     // anchor means nothing, and it is better for it to shout than to keep quiet.
     // 16 since 2026-09-03: the v2 activation height (property + environment) joined the names
     // 18 since 2026-09-04: the interval SCHEDULE (D-336, disk) joined them, between the interval and the v2 height
-    assertThat(reader.accesses).hasSize(18);
+    // 20 since 2026-10-01: H_r of 1(b), aere.pq.commitRoundBlock (D-470), between the v2 height and the disarm; this
+    // test went red on the first run of the 1(b) harness exactly as it was written to, and is raised here, not weakened
+    assertThat(reader.accesses).hasSize(20);
     assertThat(reader.accesses)
         .containsExactly(
             "property:" + PqAnchorConfig.PROPERTY_ANCHOR_BLOCK,
@@ -269,6 +271,9 @@ public class PqAnchorConfigTest {
             // between the interval and the disarm, as in ANCHOR_NAMES
             "property:" + PqAnchorConfig.PROPERTY_ANCHOR_V2_BLOCK,
             "environment:" + PqAnchorConfig.ENV_ANCHOR_V2_BLOCK,
+            // added 2026-10-01 with 1(b): H_r, between the v2 height and the disarm, as in ANCHOR_NAMES
+            "property:" + PqAnchorConfig.PROPERTY_COMMIT_ROUND_BLOCK,
+            "environment:" + PqAnchorConfig.ENV_COMMIT_ROUND_BLOCK,
             "property:" + PqAnchorConfig.PROPERTY_DISABLE,
             "environment:" + PqAnchorConfig.ENV_DISABLE);
   }

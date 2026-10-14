@@ -225,6 +225,55 @@ public final class PqCommitEnforcement {
   }
 
   /**
+   * A refusal, and whether it could change with the state of the registries this enforcement reads.
+   *
+   * <p>AERE D-412 (2026-09-30). The decision-evidence collector memoizes verdicts so a re-gossiped
+   * message is verified once. A refusal that comes from the MESSAGE (no seal, an index bound to
+   * another author, a missing scheme) is the same forever; a refusal that comes from the REGISTRY
+   * (nothing bound to the index yet, no key, a verifier that threw, a signature that does not verify
+   * under whatever key is held now) is not: a late-anchor registry stays PENDING, with every Commit
+   * refused, until it activates at run time (D-358 held one PENDING for 55 minutes on 2800). "Does
+   * not verify" is counted as registry-dependent on purpose: a missing key and a bad signature give
+   * the same answer from outside, and taking a registry fault for a final verdict is the worse error.
+   * The texts are exactly those {@link #refusal} has always returned.
+   */
+  public static final class Refusal {
+    private final String text;
+    private final boolean dependsOnRegistryState;
+
+    private Refusal(final String text, final boolean dependsOnRegistryState) {
+      this.text = text;
+      this.dependsOnRegistryState = dependsOnRegistryState;
+    }
+
+    private static Optional<Refusal> ofMessage(final String text) {
+      return Optional.of(new Refusal(text, false));
+    }
+
+    private static Optional<Refusal> ofRegistry(final String text) {
+      return Optional.of(new Refusal(text, true));
+    }
+
+    /**
+     * The refusal text, unchanged.
+     *
+     * @return the text
+     */
+    public String text() {
+      return text;
+    }
+
+    /**
+     * Whether the same message could be judged differently once the registry state changes.
+     *
+     * @return true for a registry-dependent refusal
+     */
+    public boolean dependsOnRegistryState() {
+      return dependsOnRegistryState;
+    }
+  }
+
+  /**
    * Decide whether a Commit may count toward quorum.
    *
    * @param height the block height the commit targets (the round's sequence number)
@@ -257,7 +306,27 @@ public final class PqCommitEnforcement {
       final Hash commitDigest,
       final Optional<FalconSeal> seal,
       final List<SchemeSeal> extraSeals) {
-    final Optional<String> falconVerdict = falconRefusal(height, author, commitDigest, seal);
+    return judge(height, author, commitDigest, seal, extraSeals).map(Refusal::text);
+  }
+
+  /**
+   * The same decision as {@link #refusal(long, Address, Hash, Optional, List)}, with the kind of each
+   * refusal (AERE D-412): the one place both answers come from, so the text and the kind cannot drift.
+   *
+   * @param height the block height the commit targets
+   * @param author the RECOVERED author of the signed Commit message
+   * @param commitDigest the commit digest every seal must have signed
+   * @param seal the Falcon seal carried in its own slot
+   * @param extraSeals the non-Falcon scheme seals carried alongside it
+   * @return empty when the commit counts; otherwise the refusal and whether it depends on the registry
+   */
+  public Optional<Refusal> judge(
+      final long height,
+      final Address author,
+      final Hash commitDigest,
+      final Optional<FalconSeal> seal,
+      final List<SchemeSeal> extraSeals) {
+    final Optional<Refusal> falconVerdict = falconRefusal(height, author, commitDigest, seal);
     if (falconVerdict.isPresent()
         || !armedAt(height)
         || schemeSchedule == null
@@ -273,7 +342,7 @@ public final class PqCommitEnforcement {
    * are those the anchor at {@code height + 1} requires: with per-scheme intervals (AIP-22 stage
    * 2) a commit at the parent of a Falcon-only anchor counts without an SLH-DSA seal.
    */
-  private Optional<String> hybridRefusal(
+  private Optional<Refusal> hybridRefusal(
       final long height,
       final Address author,
       final Hash commitDigest,
@@ -287,7 +356,7 @@ public final class PqCommitEnforcement {
       }
       final Optional<SealScheme> scheme = SealSchemes.byId(schemeId);
       if (scheme.isEmpty()) {
-        return Optional.of(
+        return Refusal.ofRegistry(
             "AERE HIBRID: the schedule requires scheme '" + schemeId + "' at height " + height
                 + " and this binary does not implement it - refusing rather than ignoring it");
       }
@@ -300,14 +369,14 @@ public final class PqCommitEnforcement {
         }
       }
       if (found == null) {
-        return Optional.of(
+        return Refusal.ofMessage(
             "AERE HIBRID: commit at height " + height + " carries no " + schemeId
                 + " seal, which the schedule requires - the vote does not count");
       }
       // One identity per message: the hybrid seal must speak for the same validator as the Falcon
       // seal, and that index must be THIS author in the hybrid registry. Neither is assumed.
       if (found.getValidatorIndex() != falconSeal.getValidatorIndex()) {
-        return Optional.of(
+        return Refusal.ofMessage(
             "AERE HIBRID: " + schemeId + " seal is index " + found.getValidatorIndex()
                 + " but the Falcon seal on the same commit is index "
                 + falconSeal.getValidatorIndex() + " - one commit, one signer");
@@ -325,17 +394,19 @@ public final class PqCommitEnforcement {
                   .address(found.getValidatorIndex())
                   .map(a -> AerePqIdentity.author(Address.wrap(Bytes.wrap(a)), height));
       if (boundId.isEmpty() || !boundId.get().equals(author)) {
-        return Optional.of(
+        final String text =
             "AERE HIBRID: index " + found.getValidatorIndex()
                 + " is not bound to the commit author " + author
-                + (v3 ? " in the v3 epoch in force" : " in the hybrid registry"));
+                + (v3 ? " in the v3 epoch in force" : " in the hybrid registry");
+        // AERE D-412: nothing bound yet is the registry's state; bound to someone else is the message's
+        return boundId.isEmpty() ? Refusal.ofRegistry(text) : Refusal.ofMessage(text);
       }
       final Optional<byte[]> publicKey =
           v3
               ? AerePqIdentity.v3KeyAt(height, found.getValidatorIndex(), schemeId)
               : hybridRegistry.publicKey(found.getValidatorIndex(), schemeId);
       if (publicKey.isEmpty()) {
-        return Optional.of(
+        return Refusal.ofRegistry(
             "AERE HIBRID: the hybrid registry holds no " + schemeId + " key for index "
                 + found.getValidatorIndex());
       }
@@ -349,13 +420,14 @@ public final class PqCommitEnforcement {
                     commitDigest.getBytes().toArray(),
                     found.getSignature().toArray());
       } catch (final RuntimeException e) {
-        return Optional.of(
+        return Refusal.ofRegistry(
             "AERE HIBRID: " + schemeId + " verification threw at height " + height + ": "
                 + e.getMessage());
       }
       if (!valid) {
-        return Optional.of(
-            "AERE HIBRID: the " + schemeId + " seal of index " + found.getValidatorIndex()
+        return Refusal.ofRegistry(
+            roundBoundCode(height)
+                + "AERE HIBRID: the " + schemeId + " seal of index " + found.getValidatorIndex()
                 + " does NOT verify over the commit digest at height " + height
                 + " - the vote does not count");
       }
@@ -363,7 +435,7 @@ public final class PqCommitEnforcement {
     return Optional.empty();
   }
 
-  private Optional<String> falconRefusal(
+  private Optional<Refusal> falconRefusal(
       final long height,
       final Address author,
       final Hash commitDigest,
@@ -372,7 +444,7 @@ public final class PqCommitEnforcement {
       return Optional.empty();
     }
     if (seal == null || seal.isEmpty()) {
-      return Optional.of(
+      return Refusal.ofMessage(
           "AERE FULL-PQ: commit at height " + height + " carries NO post-quantum seal and "
               + "enforcement is armed from " + armedFromBlock + " - the vote does not count");
     }
@@ -381,15 +453,18 @@ public final class PqCommitEnforcement {
     try {
       bound = registry.addressForIndexAtOwnHead(height, fs.getValidatorIndex());
     } catch (final RuntimeException e) {
-      return Optional.of(
+      return Refusal.ofRegistry(
           "AERE FULL-PQ: registry refused index " + fs.getValidatorIndex() + " at height "
               + height + ": " + e.getMessage());
     }
     if (bound == null || !bound.equals(author)) {
-      return Optional.of(
+      final String text =
           "AERE FULL-PQ: seal index " + fs.getValidatorIndex() + " is bound to "
               + bound + " but the commit was authored by " + author
-              + " - a seal cannot vouch for someone else's vote");
+              + " - a seal cannot vouch for someone else's vote";
+      // AERE D-412: an index bound to nobody is a registry that has not activated (D-358 PENDING); one
+      // bound to another author is the message claiming someone else's index, the same under any state
+      return bound == null ? Refusal.ofRegistry(text) : Refusal.ofMessage(text);
     }
     final boolean valid;
     try {
@@ -397,16 +472,41 @@ public final class PqCommitEnforcement {
           registry.verifyAtOwnHead(
               height, fs.getValidatorIndex(), commitDigest.getBytes(), fs.getSignature());
     } catch (final RuntimeException e) {
-      return Optional.of(
+      return Refusal.ofRegistry(
           "AERE FULL-PQ: verification threw for index " + fs.getValidatorIndex() + " at height "
               + height + ": " + e.getMessage());
     }
     if (!valid) {
-      return Optional.of(
-          "AERE FULL-PQ: post-quantum seal of index " + fs.getValidatorIndex()
+      return Refusal.ofRegistry(
+          roundBoundCode(height)
+              + "AERE FULL-PQ: post-quantum seal of index " + fs.getValidatorIndex()
               + " does NOT verify over the commit digest at height " + height
               + " - the vote does not count");
     }
     return Optional.empty();
+  }
+
+  /**
+   * AERE 1(b) (2026-10-01): from H_r - 1 the "commit digest" a seal is checked against is M_r, the
+   * round-bound message of the round the Commit names (the caller hands it in, from the one target
+   * object). A seal copied from another round, or given over COMMIT-1, does not verify, and the refusal
+   * carries in front the code {@code AERE-PQ-COMMIT-R-01} that the r1b vectors name for this refusal. Below
+   * that height the text is today's, byte for byte (L1).
+   *
+   * <p>CORRECTED 2026-10-09 (1(b) step 11, consumatori/R3): this comment said "the same string as the
+   * second client". On that date the second client refused these commits WITHOUT the code (its
+   * {@code PqAnchorV3.CommitR01} was defined and used nowhere), a divergence the r1b vectors carried as
+   * declared on the four VL-C vectors. Whether both clients write the code is what the r1b conformity
+   * judge measures ({@code aips/aip22-conformitate/r1b/judeca-conformitatea-r1b.mjs}); a comment here
+   * cannot promise it.
+   */
+  private static String roundBoundCode(final long height) {
+    return org.hyperledger.besu.consensus.common.bft.blockcreation.PqAnchorProducer.commitSealFormAt(
+                org.hyperledger.besu.consensus.common.bft.blockcreation.PqAnchorProducer.config(),
+                height)
+            == org.hyperledger.besu.consensus.common.bft.blockcreation.PqAnchorProducer.CommitSealForm
+                .ROUND_BOUND
+        ? org.hyperledger.besu.consensus.common.bft.PqAnchorV3.COMMIT_R_01 + ": "
+        : "";
   }
 }

@@ -27,6 +27,7 @@ import org.hyperledger.besu.consensus.common.bft.BftExtraData;
 import org.hyperledger.besu.consensus.common.bft.BftExtraDataCodec;
 import org.hyperledger.besu.consensus.common.bft.FalconSeal;
 import org.hyperledger.besu.consensus.common.bft.PqAnchorV2;
+import org.hyperledger.besu.consensus.common.bft.PqAnchorV3;
 import org.hyperledger.besu.consensus.common.bft.SchemeSeal;
 import org.hyperledger.besu.consensus.common.bft.Vote;
 import org.hyperledger.besu.consensus.common.validator.VoteType;
@@ -96,6 +97,39 @@ public class QbftExtraDataCodec extends BftExtraDataCodec {
     return encodeFromAddresses(validators).toString();
   }
 
+  /**
+   * AERE 1(b) (2026-10-01): whether element 6 of this extraData is a v3 certificate, a list whose first item is the
+   * scalar 3, read structurally without decoding anything else. A binary without v3 refused such bytes at ANY height
+   * (its v2 decoder says "unknown certificate version 3"), while this codec decodes them; R1 asks this question at
+   * every height, so a v3 is refused wherever the form is not v3, exactly as before (L1). Malformed bytes answer
+   * false: the decode refuses them anyway.
+   *
+   * @param extraData the header's extraData
+   * @return true when element 6 opens with the version scalar 3
+   */
+  public static boolean carriesV3Certificate(final Bytes extraData) {
+    try {
+      final RLPInput in = new BytesValueRLPInput(extraData, false);
+      in.enterList();
+      for (int i = 0; i < 5; i++) {
+        if (in.isEndOfCurrentList()) {
+          return false;
+        }
+        in.skipNext();
+      }
+      if (in.isEndOfCurrentList() || !in.nextIsList()) {
+        return false;
+      }
+      in.enterList();
+      if (in.isEndOfCurrentList() || in.nextIsList()) {
+        return false;
+      }
+      return in.readIntScalar() == PqAnchorV3.VERSION;
+    } catch (final RuntimeException e) {
+      return false;
+    }
+  }
+
   @Override
   public BftExtraData decodeRaw(final Bytes input) {
     if (input.isEmpty()) {
@@ -139,6 +173,8 @@ public class QbftExtraDataCodec extends BftExtraDataCodec {
     // empty list.
     final List<FalconSeal> falconSeals;
     final List<SchemeSeal> hybridSeals;
+    // AERE 1(b) (2026-10-01): the round of a v3 certificate, or NO_CERTIFICATE_ROUND
+    int certificateRound = BftExtraData.NO_CERTIFICATE_ROUND;
     if (!rlpInput.isEndOfCurrentList()) {
       // AERE ANCHOR V2 (2026-09-03): the sixth element is EITHER the v1 Falcon list
       // RLP[[idx,sig],...] OR the scheme-tagged v2 certificate RLP[2,[[scheme,idx,sig],...]].
@@ -148,16 +184,50 @@ public class QbftExtraDataCodec extends BftExtraDataCodec {
       final Bytes certificateRaw = rlpInput.readAsRlp().raw();
       final RLPInput probe = new BytesValueRLPInput(certificateRaw, false);
       probe.enterList();
-      final boolean v2 = !probe.isEndOfCurrentList() && !probe.nextIsList();
-      if (v2) {
-        falconSeals = Collections.emptyList();
+      final boolean tagged = !probe.isEndOfCurrentList() && !probe.nextIsList();
+      if (tagged) {
+        // AERE 1(b): a DISPATCHER on the version scalar, named both ways. The scalar 2 is v2 (exactly
+        // two elements, which PqAnchorV2.decode enforces), the scalar 3 is v3 (exactly three, enforced by
+        // PqAnchorV3.decode, which also checks the round explicitly and the canonical round trip); any
+        // other version is refused here by name, never handed to a decoder that might misread it. The
+        // height decides which of them is VALID (rules R1/R2, codes AERE-PQ-V3-01/02); this codec only
+        // decides which of them is WELL-FORMED, and its refusal is the AERE-PQ-V3-03 verdict.
+        final int version;
         try {
-          hybridSeals = PqAnchorV2.decode(certificateRaw);
+          version = probe.readIntScalar();
         } catch (final RuntimeException e) {
           throw new RLPException(
-              "AERE ANCHOR V2: the header's certificate does not decode as a canonical v2"
-                  + " certificate: "
+              "AERE ANCHOR: the header's certificate opens with an unreadable version scalar: "
                   + e.getMessage());
+        }
+        falconSeals = Collections.emptyList();
+        if (version == PqAnchorV2.VERSION) {
+          try {
+            hybridSeals = PqAnchorV2.decode(certificateRaw);
+          } catch (final RuntimeException e) {
+            throw new RLPException(
+                "AERE ANCHOR V2: the header's certificate does not decode as a canonical v2"
+                    + " certificate: "
+                    + e.getMessage());
+          }
+        } else if (version == PqAnchorV3.VERSION) {
+          final PqAnchorV3.Certificate v3;
+          try {
+            v3 = PqAnchorV3.decode(certificateRaw);
+          } catch (final RuntimeException e) {
+            throw new RLPException(
+                "AERE ANCHOR V3: the header's certificate does not decode as a canonical v3"
+                    + " certificate: "
+                    + e.getMessage());
+          }
+          hybridSeals = v3.seals();
+          certificateRound = v3.round();
+        } else {
+          throw new RLPException(
+              PqAnchorV3.V3_03
+                  + ": the header's certificate names version "
+                  + version
+                  + "; this build understands the v1 list, 2 and 3");
         }
       } else {
         hybridSeals = Collections.emptyList();
@@ -205,7 +275,15 @@ public class QbftExtraDataCodec extends BftExtraDataCodec {
 
     final BftExtraData decoded =
         new BftExtraData(
-            vanityData, seals, vote, round, validators, falconSeals, hybridSeals, proposerSeal);
+            vanityData,
+            seals,
+            vote,
+            round,
+            validators,
+            falconSeals,
+            hybridSeals,
+            certificateRound,
+            proposerSeal);
 
     // AERE FIX-MALEABILITATE-BLOC (2026-08-01), gate 2 of 2: CANONICAL ROUND TRIP.
     //
@@ -259,7 +337,16 @@ public class QbftExtraDataCodec extends BftExtraDataCodec {
         // committed-seal hash and the on-chain block hash are byte-identical to upstream Besu, and a
         // header with no certificate is byte-identical to upstream too, so the Falcon seals are
         // never part of any signed pre-image and never disturb the block hash.
-        if (!bftExtraData.getHybridSeals().isEmpty()) {
+        if (bftExtraData.getCertificateRound().isPresent()) {
+          // AERE 1(b): the v3 certificate, canonical bytes, in the same slot. Written whenever a round is
+          // named, EMPTY included ([3, 0, []] at K_eff = 0, decision H5), so the slot is never omitted
+          // for a v3 and the round trip stays unique.
+          encoder.writeRaw(
+              PqAnchorV3.encode(
+                  new PqAnchorV3.Certificate(
+                      bftExtraData.getCertificateRound().getAsInt(),
+                      bftExtraData.getHybridSeals())));
+        } else if (!bftExtraData.getHybridSeals().isEmpty()) {
           // AERE ANCHOR V2: the scheme-tagged certificate, canonical bytes, in the same slot.
           encoder.writeRaw(PqAnchorV2.encode(bftExtraData.getHybridSeals()));
         } else if (!bftExtraData.getFalconSeals().isEmpty()) {

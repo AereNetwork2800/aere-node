@@ -24,6 +24,7 @@ import org.hyperledger.besu.plugin.data.AddedBlockContext.EventType;
 
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Function;
 import java.util.function.Predicate;
 
 import org.slf4j.Logger;
@@ -43,24 +44,32 @@ import org.slf4j.LoggerFactory;
  * {@code safe} - the tags bridges, exchanges and rollups use - received, on every node of chain 2800 and
  * 28001 measured 2026-09-26, the error {@code Unknown block}: QBFT never sets them.
  *
- * <p><b>The rule.</b> {@code finalized} and {@code safe} name the last block COVERED BY A VALID ANCHOR
- * CERTIFICATE: when a canonical head at an anchor height carries a certificate, the anchor's PARENT
- * becomes finalized (the certificate's K seals sign the parent's commit message, AIP-15, and R1/R2 have
- * already refused the header if that certificate does not bind or does not verify). Between anchors
- * the tags do not move. A forged between-anchor block can therefore never be reported final: it is
- * never an anchor's certified parent. This is exactly the finality AIP-22 section 1 defines ("the
- * finality of the block is established only by the covering anchor"), exposed on the API the world
- * already reads.
+ * <p><b>The rule.</b> {@code finalized} and {@code safe} name the last block that a canonical anchor's
+ * certificate DECIDES, as {@link AereCertifiedDecision#decidedBy} answers it (the one place, read by
+ * the decided head too). Below H_hdr that is the anchor's PARENT (the anchor's header carries the ECDSA
+ * committed seals of one round, checked at import). From H_hdr it is the anchor's GRANDPARENT, and only
+ * on f + 1 re-verified seals of distinct members of the set that decides the parent, with the parent at
+ * or above H_ev (AERE-Q3-BUNIC, teza Q3, D-470, 2026-10-01): the post-quantum commit seal carries no
+ * round, so K seals over the parent never showed that the parent was decided (Teorema 1, measured by
+ * AereRoundFreeCertificateTest), and until that day this rule named the parent above H_hdr too.
+ * From H_r (1(b), 2026-10-01) the v3 certificate binds the round, and a quorum of one round over the
+ * parent names the PARENT again (AERE-R1B-PARINTE-Q, {@link AereCertifiedDecision}).
+ * Between anchors the tags do not move. A forged between-anchor block can therefore never be reported
+ * final. On a chain where H_hdr is below H_ev (28001, rep28098) the tags do not move on anchors between
+ * the two, since nothing there proves the grandparent.
  *
  * <p><b>What it deliberately does NOT do.</b> It does not touch fork-choice, block validity or import:
  * nothing here can stop the chain or refuse a block, and a node that lags still catches up exactly as
  * before. It only writes the two tags, monotonically: a later event can only move them forward. If a
- * canonical reorg ever drops below the finalized block (which would mean K validators signed two
- * conflicting anchors, outside this rule's adversary), it is logged as {@code AERE-PQC-FIN-01} at
- * ERROR and the tags are left where they were, never moved back in silence.
+ * canonical reorg ever drops below the finalized block (which would mean that a block this rule took
+ * as decided was not: more than f faulty validators, outside this rule's adversary; NOT "K validators
+ * signed twice": an honest validator may sign the round-free seal of two blocks at one height; from
+ * H_r the seal names its round, and an honest validator commits at most one block per round, so a
+ * quorum of one round over two blocks at one height means more than f equivocators), it is logged as
+ * {@code AERE-PQC-FIN-01} at ERROR and the tags are left where they were, never moved back in silence.
  *
  * <p><b>At startup</b> the tags are initialised by scanning back from the head to the most recent
- * anchor height that carries a certificate (at most two intervals), so a freshly started node answers
+ * anchor whose certificate decides a block (at most two intervals), so a freshly started node answers
  * {@code finalized} before it imports its next anchor.
  *
  * <p>Inert on a chain where the anchor was never active (the node never installs it); inert below
@@ -76,20 +85,22 @@ public final class AerePqFinalityTags {
 
   private final PqAnchorConfig config;
   private final MutableBlockchain blockchain;
-  private final Predicate<BlockHeader> carriesCertificate;
+  private final Function<BlockHeader, Optional<AereDecidedHead.Decided>> decision;
   private final AtomicLong finalizedNumber = new AtomicLong(-1L);
 
   AerePqFinalityTags(
       final PqAnchorConfig config,
       final MutableBlockchain blockchain,
-      final Predicate<BlockHeader> carriesCertificate) {
+      final Function<BlockHeader, Optional<AereDecidedHead.Decided>> decision) {
     this.config = config;
     this.blockchain = blockchain;
-    this.carriesCertificate = carriesCertificate;
+    this.decision = decision;
   }
 
   /**
-   * Install the tags on a blockchain: initialise from the current head, then follow every block added.
+   * Install the tags on a blockchain, the PARENT of a certified anchor taken as decided: the form below
+   * H_hdr, kept for the step-2 proofs of the rule's mechanics. A node installs {@link #installDecided}
+   * with {@link AereCertifiedDecision} (teza Q3, 2026-10-01).
    *
    * @param config the anchor configuration (activation height, interval schedule)
    * @param blockchain the chain whose finalized/safe tags are written
@@ -100,7 +111,30 @@ public final class AerePqFinalityTags {
       final PqAnchorConfig config,
       final MutableBlockchain blockchain,
       final Predicate<BlockHeader> carriesCertificate) {
-    final AerePqFinalityTags tags = new AerePqFinalityTags(config, blockchain, carriesCertificate);
+    return installDecided(
+        config,
+        blockchain,
+        h ->
+            carriesCertificate.test(h)
+                ? Optional.of(new AereDecidedHead.Decided(h.getNumber() - 1L, h.getParentHash()))
+                : Optional.empty());
+  }
+
+  /**
+   * Install the tags on a blockchain: initialise from the current head, then follow every block added.
+   * The tag is what {@code decision} answers for a canonical anchor (AERE-Q3-BUNIC: the node passes
+   * {@link AereCertifiedDecision#over}, the same answer the decided head takes for Q3).
+   *
+   * @param config the anchor configuration (activation height, interval schedule)
+   * @param blockchain the chain whose finalized/safe tags are written
+   * @param decision the block a stored anchor's certificate decides, empty when none
+   * @return the installed instance, for inspection
+   */
+  public static AerePqFinalityTags installDecided(
+      final PqAnchorConfig config,
+      final MutableBlockchain blockchain,
+      final Function<BlockHeader, Optional<AereDecidedHead.Decided>> decision) {
+    final AerePqFinalityTags tags = new AerePqFinalityTags(config, blockchain, decision);
     tags.initialiseFromHead();
     blockchain.observeBlockAdded(tags::onBlockAdded);
     return tags;
@@ -120,14 +154,20 @@ public final class AerePqFinalityTags {
    * ran past certified anchors 1920 and 1952. Both fields are checked here, in one place both the
    * controller and the test read, so the two cannot drift.
    *
+   * <p>From H_r (1(b), 2026-10-01) the v3 certificate keeps its rows in the same scheme-tagged list
+   * (the round lives in {@link BftExtraData#getCertificateRound()}), so this predicate sees it with no
+   * new branch; the EMPTY v3 certificate (K_eff = 0, decision H5) answers false, which is right: it
+   * proves nothing. Probed on a decoded v3 header by {@code AerePqFinalityTagsV3Test}, so a future
+   * change of where the v3 rows live cannot make B1 go silent unseen (D-398).
+   *
    * @param extraData the decoded BFT extra data of the header
-   * @return true when the header carries a (v1 or v2) anchor certificate
+   * @return true when the header carries a non-empty (v1, v2 or v3) anchor certificate
    */
   public static boolean carriesCertificate(final BftExtraData extraData) {
     return !extraData.getFalconSeals().isEmpty() || !extraData.getHybridSeals().isEmpty();
   }
 
-  /** Scan back from the head, at most two anchor intervals, to the last certified anchor. */
+  /** Scan back from the head, at most two anchor intervals, to the last anchor that decides a block. */
   void initialiseFromHead() {
     final BlockHeader head = blockchain.getChainHeadHeader();
     if (head == null) {
@@ -140,13 +180,15 @@ public final class AerePqFinalityTags {
         continue;
       }
       final Optional<BlockHeader> header = blockchain.getBlockHeader(h);
-      if (header.isPresent() && carriesCertificate.test(header.get())) {
-        set(header.get().getParentHash(), h - 1L, "startup scan");
+      final Optional<AereDecidedHead.Decided> decided =
+          header.isPresent() ? decision.apply(header.get()) : Optional.empty();
+      if (decided.isPresent()) {
+        set(decided.get().hash(), decided.get().number(), "startup scan, anchor " + h);
         return;
       }
     }
     LOG.info(
-        "AERE PQ FINALITY (B1): no certified anchor between {} and the head {}; finalized/safe stay "
+        "AERE PQ FINALITY (B1): no anchor that decides a block between {} and the head {}; finalized/safe stay "
             + "unset until the next anchor is imported.",
         floor,
         top);
@@ -172,8 +214,8 @@ public final class AerePqFinalityTags {
       if (ancestor.isPresent() && ancestor.get().getNumber() < finalizedNumber.get()) {
         LOG.error(
             "{}: a canonical reorg to {} (common ancestor {}) went BELOW the finalized block {}. "
-                + "Finality tags are NOT moved back. Under the anchor rules this needs K validators to "
-                + "have certified two conflicting anchors; investigate before anything else.",
+                + "Finality tags are NOT moved back. A block taken as decided by a certificate was not: "
+                + "that needs more than f faulty validators; investigate before anything else.",
             CODE_REORG_BELOW_FINALIZED,
             header.getNumber(),
             ancestor.get().getNumber(),
@@ -181,8 +223,12 @@ public final class AerePqFinalityTags {
       }
     }
     final long h = header.getNumber();
-    if (config.anchorAppliesAt(h) && carriesCertificate.test(header)) {
-      set(header.getParentHash(), h - 1L, "anchor " + h);
+    if (config.anchorAppliesAt(h)) {
+      // AERE-Q3-BUNIC (teza Q3, D-470, 2026-10-01): what the certificate decides, not its parent
+      final Optional<AereDecidedHead.Decided> decided = decision.apply(header);
+      if (decided.isPresent()) {
+        set(decided.get().hash(), decided.get().number(), "anchor " + h);
+      }
     }
   }
 
@@ -194,7 +240,7 @@ public final class AerePqFinalityTags {
     blockchain.setSafeBlock(finalHash);
     finalizedNumber.set(finalNumber);
     LOG.info(
-        "AERE PQ FINALITY (B1): finalized/safe = {} ({}), covered by the certificate of {}.",
+        "AERE PQ FINALITY (B1): finalized/safe = {} ({}), decided by the certificate of {}.",
         finalNumber,
         finalHash,
         why);

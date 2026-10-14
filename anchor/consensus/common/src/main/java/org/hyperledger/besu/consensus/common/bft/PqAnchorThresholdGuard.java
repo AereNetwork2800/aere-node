@@ -20,9 +20,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * AERE GARDA-PRAG (2026-08-02). Refuse to start when the staged Falcon seal threshold K is set to a
- * value that STOPS THE CHAIN, instead of letting the node boot quietly and discover it one block
- * later.
+ * AERE GARDA-PRAG (2026-08-02; doctrine revised 2026-08-20, see THE BOUND below). Refuse to start when
+ * the staged Falcon seal threshold K is set to a value that STOPS THE ANCHORS, instead of letting the
+ * node boot quietly and discover it one block later.
  *
  * <p><b>The hole this closes, measured before it was written.</b> Searched across the whole fork
  * tree, {@code grep -rn "minSeals" --include=*.java consensus app} filtered for any of {@code
@@ -33,37 +33,55 @@ import org.slf4j.LoggerFactory;
  * activation height itself), reaches only {@code LOG.error}, and returns. A halting threshold was
  * therefore a configuration a node accepted in silence.
  *
- * <p><b>THE BOUND, AND WHERE THE ARITHMETIC COMES FROM.</b> The refusal is {@code K >= quorum(N)},
- * i.e. the highest value that may be configured is {@code quorum(N) - 1}.
+ * <p><b>THE BOUND (doctrine of 2026-08-20, after the late-seal salvage D-227), AND WHERE THE
+ * ARITHMETIC COMES FROM.</b> THRESHOLD-01 ({@value #CODE}) refuses a schedule in which any effective
+ * step is above {@code N - f}, with {@code f = floor((N-1)/3)} ({@link #byzantineBudget(int)}): the
+ * highest value that may be configured is {@link #maxConfigurableThreshold(int)} {@code = N - f}.
  *
  * <ul>
- *   <li>{@code quorum(N)} is Besu's own {@link BftHelpers#calculateRequiredValidatorQuorum(int)},
- *       {@code ceil(2N/3)}. At N=7 that is {@code ceil(14/3) = 5}, so the highest configurable
- *       threshold on chain 2800 as it stands is <b>4</b>.
- *   <li>{@code K = quorum} is a GUARANTEED HALT, and that is measured, not argued. A proposer
- *       assembles its certificate out of the Falcon seals it heard on Commit messages, and the block
- *       is IMPORTED at the quorum-th Commit; after the import {@code QbftController.consumeMessage}
- *       discards every message that targets a height not above the chain head, so the Commits that
- *       arrive afterwards never reach the seal cache. A proposer can therefore gather at most {@code
- *       quorum} seals, at ANY N. Measured on an isolated N=4 network (quorum 3): {@code k = 3} on
- *       EVERY header above the activation height, never 4, with all four nodes keyed and healthy.
- *       Requiring K=quorum thus requires that ALL of the first {@code quorum} Commits carry a valid,
- *       eligible Falcon seal: one validator without a key among them, or one seal that does not
- *       verify, and no proposer can ever propose again.
- *   <li><b>{@code K > N - f} is the WRONG bound and this guard deliberately does not use it.</b> At
- *       N=7 the two agree by coincidence, because {@code N - f = 7 - 2 = 5} equals {@code quorum} and
- *       both reject 5. They part company as soon as the set grows: at N=9, {@code quorum = 6} while
- *       {@code N - f = 7}, so {@code K > N - f} would happily accept K=7, which is two rungs above
- *       what a proposer can physically gather. Growing the validator set does not buy quorum margin;
- *       that was measured too, and it is asserted in the test.
+ *   <li>Why {@code N - f}. Since D-227 (2026-08-14) the Falcon seal of a Commit is taken BEFORE the
+ *       height gate discards the message, so the seal cache keeps the seals of every ALIVE keyed
+ *       validator, not only those of the first quorum Commits; measured on mainnet 2800 across 5,400
+ *       anchor blocks (2026-08-18..20): 8 and 9 seals per certificate at N=9. With f validators
+ *       Byzantine or down, the design's own fault budget, at most {@code N - f} seals can ever exist,
+ *       so a K above {@code N - f} makes anchor blocks unreachable inside the tolerated fault model.
+ *       That is a halt bought by configuration, and it is refused.
+ *   <li>The arithmetic, with Besu's own quorum {@code Q = ceil(2N/3)} ({@link
+ *       BftHelpers#calculateRequiredValidatorQuorum(int)}): at N=7, Q=5 and N-f=5; at N=9, Q=6 and
+ *       N-f=7, so K=7 starts; at N=10, Q=7 and N-f=7. Which N a chain runs is read from the set at
+ *       startup, never written here.
+ *   <li>{@code K >= Q} is a LIVENESS TAX, not a halt: anchors wait for late seals. It gets a loud WARN
+ *       and the node starts; it is the operator's explicit choice of a quorum-grade certificate.
+ *   <li>From H_r (1(b), 2026-10-01) a certificate holds the seals of ONE round, so every effective
+ *       step that applies at an anchor at or above H_r must also be at most Q: THRESHOLD-02
+ *       ({@value #CODE_ROUND_BOUND}), a refusal; below Q there, ROUND-05, a warning; a proposer cap
+ *       below Q, ROUND-06, a warning (the v3 producer carries {@code max(cap, Q)}).
  * </ul>
  *
  * <p><b>What is a refusal and what is only a shout.</b> Above {@code quorum - f} the schedule is
  * still reachable but has no margin against f silent or keyless signers, which is the measured A10
  * and A13 exposure. That is a deliberate operator choice with a real cost, so it gets a loud WARN and
- * the node starts. At or above {@code quorum} the schedule is not reachable at all, so it gets a
- * refusal. A guard that refused both would take the emergency ladder away; a guard that shouted for
- * both would be the log line this class exists to replace.
+ * the node starts; so does a schedule at or above the quorum (the liveness tax above). Above {@code
+ * N - f} the schedule is not reachable inside the fault model at all, so it gets a refusal. A guard
+ * that refused all of these would take the emergency ladder away; a guard that shouted for all of
+ * them would be the log line this class exists to replace.
+ *
+ * <p><b>HISTORY, until 2026-08-20 (kept dated, not rewritten; retired by D-227).</b> As written on
+ * 2026-08-02, before the late-seal salvage, this guard refused at {@code K >= quorum(N)} and allowed
+ * at most {@code quorum(N) - 1}, which was 4 on chain 2800 at N=7 then. The mechanics of that date:
+ * the block was IMPORTED at the quorum-th Commit and {@code QbftController.consumeMessage} discarded
+ * every later message for a height not above the head, so a proposer could gather at most {@code
+ * quorum} seals at any N; measured on an isolated N=4 network (quorum 3): {@code k = 3} on every
+ * header above the activation height, never 4, with all four nodes keyed and healthy. Requiring
+ * K=quorum then required every one of the first quorum Commits to carry a valid, eligible Falcon
+ * seal. The text of that date also named {@code N - f} the wrong bound, because at N=9 it accepts
+ * K=7, two rungs above what a proposer could then gather. D-227 made the gathering continue past the
+ * quorum, and on 2026-08-20 the refusal moved to {@code N - f} (the threshold plan of 2026-08-19,
+ * section 7, test {@code
+ * atNineValidatorsTheQuorumIsReachableAndAboveNMinusFIsNot}). The loop, the refusal message and the
+ * doc of {@link #maxConfigurableThreshold(int)} were revised then; this class doc, the doc of {@link
+ * #verifyThresholdAgainstQuorumOrAbort} and the fail-closed message kept the old doctrine in the
+ * present tense until 2026-10-09 (1(b) step 11, consumatori/R9).
  *
  * <p><b>The verdict is computed from the SAME code path enforcement reads.</b> Every step is scored
  * with {@link PqAnchorConfig#minSealsAt(long)}, the exact method the producer calls, not with a
@@ -76,8 +94,10 @@ import org.slf4j.LoggerFactory;
  * count the validators" is not "the threshold is probably fine".
  *
  * <p><b>Inert when the anchor is not armed.</b> With no {@code aere.pq.anchorBlock}, or with the
- * anchor emergency-disarmed, this method returns before it computes anything, so a binary carrying it
- * behaves exactly as today on chain 2800, where the anchor is armed on no node.
+ * anchor emergency-disarmed, this method returns before it computes anything, so a node without the
+ * anchor starts exactly as one without this guard. (Corrected 2026-10-09: written on 2026-08-02, this
+ * paragraph added "on chain 2800, where the anchor is armed on no node", which was true that day; on
+ * 2800 the anchor is armed from block 13,014,000.)
  */
 public final class PqAnchorThresholdGuard {
 
@@ -94,7 +114,8 @@ public final class PqAnchorThresholdGuard {
    * <p>REVISED 2026-08-20, and the revision is a measurement, not an opinion. Until D-227
    * (2026-08-14) a proposer could gather at most {@code quorum} seals: the block imported at the
    * quorum-th Commit and {@code QbftController.consumeMessage} discarded every later Commit, so this
-   * method returned {@code quorum - 1} and the class doc below carries that history. D-227 (the
+   * method returned {@code quorum - 1} and the class doc above carries that history (its HISTORY
+   * paragraph). D-227 (the
    * late-seal salvage, {@code PqLateSealSalvageTest}) extracts the Falcon seal BEFORE the height
    * gate discards the message, so the cache now accumulates seals from every ALIVE keyed validator.
    * Measured on mainnet 2800 across 5,400 anchor blocks (2026-08-18..20): certificates carry 8 and 9
@@ -124,7 +145,11 @@ public final class PqAnchorThresholdGuard {
   }
 
   /**
-   * Refuse to start when any step of the staged threshold schedule is at or above the QBFT quorum.
+   * Refuse to start when any effective step of the staged threshold schedule is above {@code N - f}
+   * (THRESHOLD-01), or, from H_r, when a step that applies at an anchor at or above H_r is above the
+   * QBFT quorum (THRESHOLD-02). A schedule at or above the quorum below H_r starts with a loud WARN
+   * (the liveness tax of the class doc). Until 2026-10-09 this doc said the refusal was at the quorum,
+   * the doctrine retired on 2026-08-20 (class doc, HISTORY).
    *
    * <p>Call this exactly once during node startup, from a point where the validator set is already
    * known and before the network and the consensus state machine are started, so that a refusal is a
@@ -135,7 +160,8 @@ public final class PqAnchorThresholdGuard {
    * @param validatorCount the size of the validator set this node is starting into; zero or less
    *     aborts
    * @throws FalconSealSupport.ActivationConfigException when the anchor is armed and any step of the
-   *     effective threshold schedule reaches the quorum, or when the validator set size is unknown
+   *     effective threshold schedule is above {@code N - f}, or, from H_r, above the quorum, or when
+   *     the validator set size is unknown
    */
   public static void verifyThresholdAgainstQuorumOrAbort(
       final PqAnchorConfig anchorConfig, final int validatorCount) {
@@ -154,9 +180,9 @@ public final class PqAnchorThresholdGuard {
               + anchorConfig.anchorBlock()
               + " but this node counted "
               + validatorCount
-              + " validators, so the QBFT quorum cannot be computed and the configured seal "
-              + "threshold cannot be checked against it. A threshold at or above the quorum stops "
-              + "the chain, and a guard that treated an uncountable validator set as safe would be "
+              + " validators, so the QBFT quorum and N - f cannot be computed and the configured seal "
+              + "threshold cannot be checked against them. A threshold above N - f stops the "
+              + "anchors, and a guard that treated an uncountable validator set as safe would be "
               + "exactly the silence this guard exists to remove. WHAT TO DO: start this node "
               + "without aere.pq.anchorBlock to diagnose, or fix whatever prevented the validator "
               + "set from being read.");
@@ -229,6 +255,8 @@ public final class PqAnchorThresholdGuard {
               + ".");
     }
 
+    verifyRoundBoundThresholdsOrAbort(anchorConfig, validatorCount, quorum);
+
     if (highest >= quorum) {
       LOG.warn(
           "AERE PQ ANCHOR: threshold guard PASSED at a QUORUM-OR-ABOVE threshold. K reaches {} at "
@@ -278,5 +306,102 @@ public final class PqAnchorThresholdGuard {
         maxConfigurable,
         noMarginAbove - highest,
         f);
+  }
+
+  /** 1(b): K_eff above the quorum at an anchor a >= H_r. */
+  public static final String CODE_ROUND_BOUND = "AERE-PQC-THRESHOLD-02";
+
+  /** 1(b): K_eff below the quorum at an anchor a >= H_r (a warning, not a refusal). */
+  public static final String CODE_ROUND_05 = "AERE-PQC-ROUND-05";
+
+  /** 1(b): the proposer cap below the quorum (a warning; the producer carries max(maxSeals, Q)). */
+  public static final String CODE_ROUND_06 = "AERE-PQC-ROUND-06";
+
+  /**
+   * AERE 1(b) (2026-10-01): from H_r a certificate holds the seals of ONE round, so the arithmetic of
+   * "what a proposer can gather" is per round, not over all the seals heard. A round decided with
+   * exactly Q Commit messages gives exactly Q seals of that round; with K_eff above Q the anchor can stay
+   * unreachable although its parent was decided. So every effective step that applies to an anchor at
+   * or above H_r (the step in force AT H_r, and every step above it) must be at most Q(N) of the set
+   * this node starts into: THRESHOLD-02, a refusal at startup (D-334: never at first use). Below Q the
+   * anchors do not prove their parent decided (decidedBy needs Q of one round): ROUND-05, a warning.
+   * A proposer cap below Q would cut a deciding round short: ROUND-06, a warning (the producer carries
+   * max(maxSeals, Q) anyway). Like THRESHOLD-01 this judges the set at startup; a vote that later
+   * lowers N is held off by the voting tool and by the gate {@code pragul-k-cel-mult-cvorumul}.
+   */
+  private static void verifyRoundBoundThresholdsOrAbort(
+      final PqAnchorConfig anchorConfig, final int validatorCount, final int quorum) {
+    final long hr = anchorConfig.commitRoundBlock();
+    if (hr == PqAnchorConfig.NEVER) {
+      return;
+    }
+    // the steps that apply at a >= H_r: the one in force at H_r, and every one above it
+    final java.util.NavigableMap<Long, Integer> from = new java.util.TreeMap<>();
+    from.put(hr, anchorConfig.minSealsAt(hr));
+    for (final Map.Entry<Long, Integer> step :
+        anchorConfig.minSealsSchedule().tailMap(hr, false).entrySet()) {
+      from.put(step.getKey(), anchorConfig.minSealsAt(step.getKey()));
+    }
+    int lowest = Integer.MAX_VALUE;
+    long lowestAt = hr;
+    for (final Map.Entry<Long, Integer> step : from.entrySet()) {
+      final int effective = step.getValue();
+      if (effective > quorum) {
+        throw new FalconSealSupport.ActivationConfigException(
+            FalconSealSupport.ActivationConfigException.Kind.UNSAFE,
+            CODE_ROUND_BOUND,
+            "AERE PQ ANCHOR: REFUSING TO START (fail-closed). From H_r="
+                + hr
+                + " a certificate carries the seals of ONE round, and the effective threshold reaches "
+                + effective
+                + " at height "
+                + step.getKey()
+                + ", above the quorum "
+                + quorum
+                + " of the "
+                + validatorCount
+                + " validators this node starts into. A round decided with exactly "
+                + quorum
+                + " Commit messages gives "
+                + quorum
+                + " seals of that round, so such an anchor can stay unreachable over a decided parent."
+                + " WHAT TO DO: a step of at most "
+                + quorum
+                + " at or below H_r, or the emergency ceiling --Xaere-pq-anchor-min-seals-max="
+                + quorum
+                + ", put on every node.");
+      }
+      if (effective < lowest) {
+        lowest = effective;
+        lowestAt = step.getKey();
+      }
+    }
+    if (lowest < quorum) {
+      LOG.warn(
+          "{}: from H_r={} the effective threshold is {} at height {}, below the quorum {}: the anchors"
+              + " there are valid but do not prove their parent decided (decidedBy and B1 need {} seals"
+              + " of one round), so the decided head advances only where a certificate carries a quorum.",
+          CODE_ROUND_05,
+          hr,
+          lowest,
+          lowestAt,
+          quorum,
+          quorum);
+    }
+    if (anchorConfig.maxSealsCarried().isPresent()
+        && anchorConfig.maxSealsCarried().getAsInt() < quorum) {
+      // 1(b) step 11 (2026-10-09, besu-consens/R2): until this date the line ended by saying that this build's
+      // producer wrote no v3 certificate at all, true of the step-3 build only; step 4 (0f58e00c, 2026-10-02)
+      // brought PqAnchorProducer.applyV3, which carries cap' = max(maxSeals, Q). The second client's ROUND-06
+      // line says the same (AereCommitRoundConfig: "the producer carries max(cap, Q)").
+      LOG.warn(
+          "{}: the proposer cap {} is below the quorum {}; from H_r={} the v3 producer carries"
+              + " max(cap, quorum) = {} seals of one round, never fewer than the quorum (1(b) section 3.1 C).",
+          CODE_ROUND_06,
+          anchorConfig.maxSealsCarried().getAsInt(),
+          quorum,
+          hr,
+          quorum);
+    }
   }
 }

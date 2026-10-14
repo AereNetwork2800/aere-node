@@ -25,6 +25,8 @@ import org.hyperledger.besu.consensus.common.bft.PqAnchor;
 import org.hyperledger.besu.consensus.common.bft.PqAnchorConfig;
 import org.hyperledger.besu.consensus.common.bft.PqAnchorLapse;
 import org.hyperledger.besu.consensus.common.bft.PqAnchorV2;
+import org.hyperledger.besu.consensus.common.bft.PqAnchorV3;
+import org.hyperledger.besu.consensus.common.bft.blockcreation.PqAnchorProducer;
 import org.hyperledger.besu.consensus.common.bft.PqSignerRegistry;
 import org.hyperledger.besu.consensus.common.bft.SchemeSeal;
 import org.hyperledger.besu.consensus.common.bft.SealScheme;
@@ -143,7 +145,10 @@ public class PqAnchorSealsRule implements AttachedBlockHeaderValidationRule {
     // by one and refused by the other would be a chain break. Inside a named window the threshold
     // was not in force when the header was written and the indices were written in arrival order,
     // so neither can be required of it now.
-    if (PqAnchorLapse.isDisarmed(config.chainId(), number)) {
+    // AERE 1(b): the lapse windows are all historical, below any H_r; they never apply to a v3 height
+    final PqAnchorConfig.CertificateForm form = config.certificateFormAt(number);
+    if (form != PqAnchorConfig.CertificateForm.V3
+        && PqAnchorLapse.isDisarmed(config.chainId(), number)) {
       return acceptAsWrittenInsideLapse(header, number);
     }
 
@@ -182,8 +187,21 @@ public class PqAnchorSealsRule implements AttachedBlockHeaderValidationRule {
       observeValidatorsForDiagnostics(parent, protocolContext);
 
       final BftExtraData extraData = extraDataCodec.decodeRaw(header.getExtraData());
+      // AERE 1(b) (2026-10-01): the v3 form. A v3 below H_r is refused here too (R1 refuses it first,
+      // with the same code), so the two rules never read one header two ways.
+      if (form == PqAnchorConfig.CertificateForm.V3) {
+        return judgeV3(number, parent, extraData, protocolContext);
+      }
+      if (extraData.getCertificateRound().isPresent()) {
+        LOG.warn(
+            "AERE PQ ANCHOR (R2): block {} REJECTED - {}: carries a v3 certificate below H_r ({}).",
+            number,
+            PqAnchorV3.V3_01,
+            config.commitRoundBlock() == PqAnchorConfig.NEVER ? "unset" : config.commitRoundBlock());
+        return false;
+      }
       // AERE ANCHOR V2 (2026-09-03): one form per height, both directions refused (see R1).
-      if (config.anchorV2AppliesAt(number)) {
+      if (form == PqAnchorConfig.CertificateForm.V2) {
         return judgeV2(number, parent, extraData, protocolContext);
       }
       if (!extraData.getHybridSeals().isEmpty()) {
@@ -263,9 +281,8 @@ public class PqAnchorSealsRule implements AttachedBlockHeaderValidationRule {
       }
       final Set<Address> eligible = new HashSet<>(parentValidators);
 
-      final Bytes32 message =
-          PqAnchor.commitMessage(
-              config.chainId(), parent.getNumber(), parent.getHash().getBytes());
+      // 1(b): through the one place; below H_r this is COMMIT-1, byte for byte
+      final Bytes32 message = roundFreeMessage(parent);
 
       if (!falconSealsVerify(number, parent, eligible, message, certificate)) {
         return false;
@@ -418,8 +435,8 @@ public class PqAnchorSealsRule implements AttachedBlockHeaderValidationRule {
       return false;
     }
     final Set<Address> eligible = new HashSet<>(parentValidators);
-    final Bytes32 message =
-        PqAnchor.commitMessage(config.chainId(), parent.getNumber(), parent.getHash().getBytes());
+    // 1(b): through the one place; below H_r this is COMMIT-1, byte for byte
+    final Bytes32 message = roundFreeMessage(parent);
     if (!falcon.isEmpty() && !falconSealsVerify(number, parent, eligible, message, falcon)) {
       return false;
     }
@@ -522,6 +539,95 @@ public class PqAnchorSealsRule implements AttachedBlockHeaderValidationRule {
         seals.size(),
         parent.getNumber(),
         required,
+        requiredSchemes);
+    return true;
+  }
+
+  /**
+   * The message a v1 or v2 certificate's seals sign (COMMIT-1 over the parent), from the one place.
+   * Only reached at v1/v2 anchors, whose parent is in the round-free anchor form; an empty answer
+   * there would be a configuration this rule cannot judge, and it refuses (fail closed) by throwing
+   * into the rule's own catch.
+   */
+  private Bytes32 roundFreeMessage(final BlockHeader parent) {
+    return PqAnchorProducer.anchorSealMessage(
+            config, parent.getNumber(), parent.getHash().getBytes(), 0)
+        .orElseThrow(
+            () ->
+                new IllegalStateException(
+                    "no anchor-form commit message for parent " + parent.getNumber()));
+  }
+
+  /**
+   * AERE 1(b) (2026-10-01): R2 for the v3 (one-round) certificate, through {@link
+   * PqAnchorV3#judgeSeals}, the same pure function the producer's self-check and decidedBy call. R2
+   * demands K_eff from the schedule (decision H6: not Q; Q is asked by the consumers that claim
+   * "decided"). The empty v3 is valid only where K_eff = 0 (H5). The round is not compared with
+   * element 3 of the parent or of this header: it is bound by the message (M_r).
+   */
+  private boolean judgeV3(
+      final long number,
+      final BlockHeader parent,
+      final BftExtraData extraData,
+      final ProtocolContext protocolContext) {
+    if (extraData.getCertificateRound().isEmpty()) {
+      LOG.warn(
+          "AERE PQ ANCHOR (R2): block {} REJECTED - {}: at or above H_r={} the header carries no v3"
+              + " certificate.",
+          number,
+          PqAnchorV3.V3_02,
+          config.commitRoundBlock());
+      return false;
+    }
+    final PqAnchorV3.Certificate certificate =
+        new PqAnchorV3.Certificate(
+            extraData.getCertificateRound().getAsInt(), extraData.getHybridSeals());
+    final HybridSealSupport hybrid = HybridSealSupport.instance();
+    final Set<String> namedSchemes = new HashSet<>();
+    final Set<String> requiredSchemes = new HashSet<>();
+    hybrid
+        .schedule()
+        .ifPresent(
+            sch -> {
+              namedSchemes.addAll(sch.schemesAt(parent.getNumber()));
+              requiredSchemes.addAll(sch.schemesRequiredForAnchor(number, config.anchorBlock()));
+            });
+    namedSchemes.remove(SealSchemes.FALCON_512.id());
+    requiredSchemes.remove(SealSchemes.FALCON_512.id());
+    final long p = parent.getNumber();
+    // D2: the HISTORY doors at the parent's height, as in v1 and v2; one factory shared with the producer's
+    // self-check and with decidedBy (1(b), review of step 4)
+    final PqAnchorV3.Signers signers =
+        PqAnchorV3.historicSigners(
+            registry,
+            p,
+            () ->
+                protocolContext
+                    .getConsensusContext(BftContext.class)
+                    .getValidatorProvider()
+                    .getValidatorsForBlock(parent));
+    final PqAnchorV3.Verdict verdict =
+        PqAnchorV3.judgeSeals(
+            config,
+            number,
+            parent.getHash().getBytes(),
+            certificate,
+            config.minSealsAt(number),
+            namedSchemes,
+            requiredSchemes,
+            signers);
+    if (!verdict.accepted()) {
+      LOG.warn("AERE PQ ANCHOR (R2): block {} REJECTED - {}", number, verdict.describe());
+      return false;
+    }
+    LOG.debug(
+        "AERE PQ ANCHOR (R2): block {} accepted with a v3 certificate of round {} over parent {}"
+            + " ({} verified Falcon member(s), K={}, schemes={}).",
+        number,
+        certificate.round(),
+        p,
+        verdict.falconMembers(),
+        config.minSealsAt(number),
         requiredSchemes);
     return true;
   }

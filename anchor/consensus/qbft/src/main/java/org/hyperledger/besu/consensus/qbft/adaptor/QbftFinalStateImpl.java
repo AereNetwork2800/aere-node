@@ -16,10 +16,11 @@
  *
  * This file was modified by contributors to the Aere Network, as required by section 4(b) of the
  * Apache License 2.0. The copyright header above is the upstream one and is left exactly as it was
- * found, as section 4(c) requires. The change itself is in patches/0008-aere-pq-aip22.patch.
+ * found, as section 4(c) requires. The change itself is in patches/0010-aere-pq-round-bound-commit-seal.patch.
  */
 package org.hyperledger.besu.consensus.qbft.adaptor;
 
+import org.hyperledger.besu.consensus.common.bft.AereDecidedHead;
 import org.hyperledger.besu.consensus.common.bft.AerePqIdentity;
 import org.hyperledger.besu.consensus.common.bft.BftHelpers;
 import org.hyperledger.besu.consensus.common.bft.BlockTimer;
@@ -32,9 +33,11 @@ import org.hyperledger.besu.consensus.qbft.core.types.QbftBlockCreatorFactory;
 import org.hyperledger.besu.consensus.qbft.core.types.QbftFinalState;
 import org.hyperledger.besu.cryptoservices.NodeKey;
 import org.hyperledger.besu.datatypes.Address;
+import org.hyperledger.besu.ethereum.core.BlockHeader;
 
 import java.time.Clock;
 import java.util.Collection;
+import java.util.Optional;
 
 /** Besu implementation of QbftFinalState for maintaining the state of a QBFT network. */
 public class QbftFinalStateImpl implements QbftFinalState {
@@ -47,6 +50,7 @@ public class QbftFinalStateImpl implements QbftFinalState {
   private final BlockTimer blockTimer;
   private final QbftBlockCreatorFactory blockCreatorFactory;
   private final Clock clock;
+  private final AereDecidedHead aereDecided;
 
   /**
    * Constructs a new QBFT final state.
@@ -71,6 +75,47 @@ public class QbftFinalStateImpl implements QbftFinalState {
       final BlockTimer blockTimer,
       final QbftBlockCreatorFactory blockCreatorFactory,
       final Clock clock) {
+    this(
+        validatorProvider,
+        nodeKey,
+        localAddress,
+        proposerSelector,
+        validatorMulticaster,
+        roundTimer,
+        blockTimer,
+        blockCreatorFactory,
+        clock,
+        null);
+  }
+
+  /**
+   * Constructs a new QBFT final state for a validator with AERE rule D (D-412, the decided head):
+   * while the next height's decided block needs a proof (D + 1 >= max(1, H_ev - 1)), the validator set
+   * is the set AFTER the decided head D, the set that decides D + 1, not the set at the provisional
+   * canonical head; and below the durable floor of the decided head this node is no voter.
+   *
+   * @param validatorProvider the validator provider
+   * @param nodeKey the node key
+   * @param localAddress the local address
+   * @param proposerSelector the proposer selector
+   * @param validatorMulticaster the validator multicaster
+   * @param roundTimer the round timer
+   * @param blockTimer the block timer
+   * @param blockCreatorFactory the block creator factory
+   * @param clock the clock
+   * @param aereDecided the node's decided head, or null for upstream behaviour
+   */
+  public QbftFinalStateImpl(
+      final ValidatorProvider validatorProvider,
+      final NodeKey nodeKey,
+      final Address localAddress,
+      final ProposerSelector proposerSelector,
+      final ValidatorMulticaster validatorMulticaster,
+      final RoundTimer roundTimer,
+      final BlockTimer blockTimer,
+      final QbftBlockCreatorFactory blockCreatorFactory,
+      final Clock clock,
+      final AereDecidedHead aereDecided) {
     this.validatorProvider = validatorProvider;
     this.nodeKey = nodeKey;
     this.localAddress = localAddress;
@@ -80,6 +125,7 @@ public class QbftFinalStateImpl implements QbftFinalState {
     this.blockTimer = blockTimer;
     this.blockCreatorFactory = blockCreatorFactory;
     this.clock = clock;
+    this.aereDecided = aereDecided;
   }
 
   /**
@@ -89,6 +135,13 @@ public class QbftFinalStateImpl implements QbftFinalState {
    */
   @Override
   public Collection<Address> getValidators() {
+    // AERE D-412 rule D: the set that decides D + 1 is the set after D, not the set at the canonical head
+    if (aereDecided != null && aereDecided.provable(aereDecided.decided().number() + 1)) {
+      final Optional<BlockHeader> aereHead = aereDecided.decidedHeader();
+      if (aereHead.isPresent()) {
+        return validatorProvider.getValidatorsAfterBlock(aereHead.get());
+      }
+    }
     return validatorProvider.getValidatorsAtHead();
   }
 
@@ -129,6 +182,11 @@ public class QbftFinalStateImpl implements QbftFinalState {
    */
   @Override
   public boolean isLocalNodeValidator() {
+    // AERE D-412 rule D: below the durable floor (a decision this node wrote durably and whose block it does
+    // not hold since its restart) it neither proposes nor votes, so it can never decide those heights twice
+    if (aereDecided != null && aereDecided.belowFloor()) {
+      return false;
+    }
     return getValidators().stream().anyMatch(a -> AerePqIdentity.isLocal(a, localAddress));
   }
 

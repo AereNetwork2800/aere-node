@@ -204,7 +204,7 @@ class AerePqFinalityTagsTest {
 
   private static BftExtraData extraWith(final List<FalconSeal> v1, final List<SchemeSeal> v2) {
     return new BftExtraData(
-        Bytes.EMPTY, Collections.emptyList(), Optional.empty(), 0, Collections.emptyList(), v1, v2);
+        Bytes.EMPTY, Collections.emptyList(), Optional.empty(), 0, Collections.emptyList(), v1, v2, BftExtraData.NO_CERTIFICATE_ROUND);
   }
 
   @Test

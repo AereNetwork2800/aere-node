@@ -133,9 +133,9 @@ public class PqSealsWithoutProposalTest {
             Optional.of(falcon),
             List.of(slh)));
 
-    assertThat(PqSealCache.instance().sealsFor(roundIdentifier.getSequenceNumber(), digest))
+    assertThat(PqSealCache.instance().sealsFor(roundIdentifier.getSequenceNumber(), digest, 0))
         .containsExactly(falcon);
-    assertThat(PqSealCache.instance().extrasFor(roundIdentifier.getSequenceNumber(), digest))
+    assertThat(PqSealCache.instance().extrasFor(roundIdentifier.getSequenceNumber(), digest, 0))
         .containsExactly(slh);
   }
 
@@ -146,9 +146,9 @@ public class PqSealsWithoutProposalTest {
     round.handleCommitMessage(
         peerFactory.createCommit(roundIdentifier, digest, peerKey.sign(org.apache.tuweni.bytes.Bytes32.ZERO)));
 
-    assertThat(PqSealCache.instance().sealsFor(roundIdentifier.getSequenceNumber(), digest))
+    assertThat(PqSealCache.instance().sealsFor(roundIdentifier.getSequenceNumber(), digest, 0))
         .isEmpty();
-    assertThat(PqSealCache.instance().extrasFor(roundIdentifier.getSequenceNumber(), digest))
+    assertThat(PqSealCache.instance().extrasFor(roundIdentifier.getSequenceNumber(), digest, 0))
         .isEmpty();
     assertThat(PqSealCache.instance().entryCount()).isZero();
   }
@@ -163,6 +163,6 @@ public class PqSealsWithoutProposalTest {
             roundIdentifier, digest, peerKey.sign(org.apache.tuweni.bytes.Bytes32.ZERO), Optional.of(falcon), List.of(slh)));
 
     final Hash altul = Hash.hash(Bytes.fromHexString("0xfeedface"));
-    assertThat(PqSealCache.instance().sealsFor(roundIdentifier.getSequenceNumber(), altul)).isEmpty();
+    assertThat(PqSealCache.instance().sealsFor(roundIdentifier.getSequenceNumber(), altul, 0)).isEmpty();
   }
 }

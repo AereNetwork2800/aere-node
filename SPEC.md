@@ -17,6 +17,15 @@ yet set on chain 2800; section 2.6 also said that on testnet 28001 all four enfo
 active since 2 September 2026, which holds for its Besu-derived validators only; corrected in place
 with dated notes; nothing removed).
 
+Amended 2026-10-14 (patch 0010, AIP-22 stage R: the round-bound post-quantum commit seal and the v3
+anchor certificate, inert on chain 2800 until its height `aere.pq.commitRoundBlock` (`H_r`) is set,
+which has not happened and which `run-node.sh` does not do; active on testnet 28001 from block
+6,157,024 since 2026-10-14. Sections 2.3 (the certificate element is now defined in one place, in
+its three forms by height), 2.6, 2.7, 3.1 (the sealed-sibling fixture is described as measured, six
+honest validators and one Byzantine; the rewrite bound from `H_r` is stated separately for a
+validator and for the published follower), 3.3, 3.4, 3.5, 6.4, 7, 8 (D13) and 9 (G11) carry dated
+notes; nothing removed).
+
 ## 0. Conventions, and how every statement here is grounded
 
 Every normative statement in this document carries one of three markers:
@@ -46,7 +55,7 @@ Primary sources in this bundle:
 |---|---|
 | Genesis, byte for byte as the fleet runs it | `genesis.json` |
 | Operator instructions, follower configuration | `RUN-A-NODE.md` |
-| Client changes vs upstream Besu | `patches/0001..0005`, `precompiles/`, `anchor/` |
+| Client changes vs upstream Besu | `patches/0001..0010` (0002 testnet only), `precompiles/`, `anchor/` |
 | Falcon validator registries | `registries/` |
 | NIST test vectors for the precompiles | `vectors/` |
 | From-genesis import proof and its measured boundaries | `IMPORT-PROOF-STARE-2026-08-15.md` |
@@ -217,7 +226,7 @@ negative control shows a majority quorum forks) (source:
 | 2 | `vote` | empty RLP list when no vote; else `RLP[recipient(20 bytes), voteValue]` with the add/drop byte values defined in upstream Besu's `Vote` class |
 | 3 | `round` | int scalar |
 | 4 | `committedSeals` | RLP list of ECDSA (secp256k1) commit signatures |
-| 5 | `falconSeals` (Aere, optional) | RLP list of `[validatorIndex intScalar, signature bytes]` pairs; present ONLY in the stored-header encoding and ONLY when non-empty |
+| 5 | the anchor certificate (Aere, optional; carried only at anchor heights) | present ONLY in the stored-header encoding and ONLY when non-empty. Its form is chosen by height alone and is defined HERE, once (rewritten 2026-10-14; until then this row named only the first form): **v1**, from block 13,014,000: RLP list of `[validatorIndex intScalar, falconSignature bytes]` pairs, indices strictly increasing; **v2**, from block 17,047,600 (`aere.pq.anchorV2Block`): `RLP[2, [[scheme intScalar, validatorIndex intScalar, signature bytes], ...]]`, scheme 1 = Falcon-512, 2 = SLH-DSA-SHA2-128s, rows in canonical order; **v3**, from `H_r` (`aere.pq.commitRoundBlock`, AIP-22 stage R, patch 0010; NOT set on chain 2800 as of 2026-10-14; 6,157,024 on testnet 28001 since 2026-10-14): `RLP[3, round intScalar, [[scheme, validatorIndex, signature], ...]]`, every seal over the commit message of that one round (section 2.6), the round written once, before the list, so that a v2 reader refuses a v3 certificate instead of counting its seals. The digest of the carried certificate, under the block hash, is element 0 (section 3.3) |
 
 Three encodings exist, and which elements they carry is consensus-critical (source: same file,
 `encode(...)`):
@@ -335,6 +344,25 @@ hash])` whenever the anchor is armed at that height (`height + 1 >= aere.pq.anch
 carried into the next anchor header's certificate (section 3.3); the round-independent hash is the
 on-chain hash with the round forced to 0 in the committed-seal encoding.
 
+*Note added 2026-10-14 (patch 0010, AIP-22 stage R; source: `anchor/consensus/common/.../PqAnchor.java`,
+`commitMessageRound`, `COMMIT_DOMAIN_2`; `PqAnchorConfig.java`, `PROPERTY_COMMIT_ROUND_BLOCK`).* The
+anchor form above is the message for every block `n` with `n + 1 < H_r`, where `H_r` is the per-node
+height `aere.pq.commitRoundBlock` (environment `AERE_PQ_COMMIT_ROUND_BLOCK`), an anchor height. From
+`H_r`, that is for every block `n` with `n + 1 >= H_r`, the commit seal (Falcon-512, and the SLH-DSA
+extra seal on an anchor's parent) signs `M_r = keccak256(RLP["AERE-PQ-COMMIT-2", chainId, n, r,
+block hash])` with `r` the round of the commit that carries the seal (`0 <= r <= 1024`, minimal RLP
+scalar; the field order is that of the prepare and proposal messages), computed in the same single
+place and verified over it by the commit enforcement of that height; seals given in different rounds
+of one height therefore stop being interchangeable, which is what the v3 certificate (sections 2.3,
+3.3, 3.4) needs. The form is chosen by height alone; the wire format of the commit message does not
+change (the round is already in its payload). **On chain 2800 `H_r` is not set** at the date of this
+note: the property is absent on every node and `run-node.sh` does not set it, so a node built from
+patches 0001 and 0003 to 0010 behaves at every height exactly as one built from 0001 and 0003 to 0009
+(measured: section 8, D13). Setting `H_r` is a coordinated change of what every validator accepts
+from `H_r - 1` on and is a founder decision; the height will be published in `run-node.sh`, in
+`RUN-A-NODE.md` and here in the same hour it is set on the fleet. On testnet 28001 `H_r` = 6,157,024,
+crossed on 2026-10-14 (14:02Z) with every validator proposing and no refusal.
+
 **Emission gates (producer side, per node).** `aere.falcon.attachBlock` arms Falcon seals on
 COMMIT messages (on 2800: 13,889,296); `aere.pq.proposalPq.attachBlock`,
 `aere.pq.roundChangePq.attachBlock` and `aere.pq.preparePq.attachBlock` arm the other three (on
@@ -413,6 +441,15 @@ round and are kept by block hash across rounds, so the verdict `post-quantum` sh
 commit quorum of distinct validators sealed the block post-quantum, in some round, not by itself that
 the block was decided. The method, its fields and its values are unchanged. Below AIP-22 stage 5 a node
 imports a block only with the ECDSA commit quorum of one round.
+
+Note added 2026-10-14 (patch 0010, AIP-22 stage R; source: `anchor/consensus/qbft/.../AereGetPqFinality.java`):
+for a block `n` with `n + 1 >= H_r` (section 2.6; `H_r` is not set on chain 2800 at this date) the
+record is kept per round and the method answers `sealForm: "anchor-round"`, `commitRoundBlock`,
+`rounds` (one entry per round heard, each with `round`, `signedMessage`, `falconSealsHeard`,
+`falconSealsVerified`, `verifiedIndexes`), `decidedRound` (the round whose verified distinct indexes
+reach `quorum`, or `null`), and `finality` is `post-quantum` only when ONE round reaches the quorum:
+seals of different rounds never add up. Below `H_r` the record is the one described above
+(`sealForm: "anchor"`) and its verdict keeps the meaning of the erratum: participation, in some round.
 
 - Every validator keeps the Falcon-512 seals it hears on QBFT COMMIT messages (section 2.6) in a
   retention window of the last 256 heights, keyed by the canonical block hash (not by the QBFT
@@ -508,9 +545,19 @@ height can bring that about); the rewrite can then reach the anchor's parent, on
 the bound above. Before stage 5 of AIP-22 (on chain 2800 stages 1 to 3 are active, stage 5 is not) forging the headers takes a
 quorum of classical keys, which this adversary holds and a single validator does not; from stage 5
 the anchor's header needs its proposer's Falcon-512 seal, which this adversary lacks and a single
-validator has. Measured in a test fixture with the production rules; not exercised on any network.
-With a repair in code, not yet deployed, no node takes the anchor's parent as decided from such a
-certificate, only its grandparent, the block both siblings share.
+validator has. Measured in a test fixture with the production rules (stated precisely 2026-10-14:
+the fixture has six honest validators and one Byzantine validator holding its own post-quantum key,
+under the stage-5 regime; the case of seven honest validators, seven to ten seals on the undecided
+sibling across three to five round changes, is derived from that fixture, not measured); not
+exercised on any network. With a repair in code, not yet deployed, no node takes the anchor's parent
+as decided from such a certificate, only its grandparent, the block both siblings share. (*Note added
+2026-10-14:* that repair is patch 0010, AIP-22 stage R, in this recipe since 2026-10-14 and inert
+until `H_r` is set (section 2.6): from `H_r` every post-quantum commit seal names its round, the
+anchor certificate is v3 and names the round once, and a certificate of at least the quorum of
+distinct members of the parent's validator set over ONE round proves that the parent was decided in
+that round, so the sibling case above cannot be certified at the quorum. On chain 2800 `H_r` is not
+set at this date; on testnet 28001 it is 6,157,024 since 2026-10-14. What a certificate below the
+quorum proves, from `H_r`, is participation and nothing more.)
 History below H remains protected by ECDSA alone, permanently (source:
 `anchor/consensus/common/.../PqAnchorConfig.java`, interval javadoc; `anchor/README.md`).
 
@@ -542,6 +589,23 @@ and 33 above block 20,746,736; 128 and 129 in the dated window) is machine-check
 section 7 (source: `../aere-research/research/rewrite-bound-round-free-seal-2026-10-07.md`, sections
 0 to 5 and 7; `../aere-research/formal-consensus/anchor_rewrite_bound_roundfree_smt.py` and its
 `RESULT.txt`; `patches/0008-aere-pq-aip22.patch`, `PqCheckpointRule`).
+
+Note added 2026-10-14 (the bound from `H_r`; derived from the rules of patch 0010, section 3.4, not
+machine-checked: the z3 model above is of the round-free regime and has not been rerun under the
+round-bound premise). The bound above is one number for a validator and for the published follower
+because, below `H_r`, one honest seal of the undecided sibling is all the exception needs and both
+accept certificates below the quorum of one round. From `H_r` the two part ways. A validator refuses
+an anchor whose v3 certificate holds fewer than `K_eff` Falcon seals of ONE round, and from `H_r` the
+startup guard requires `K_eff` = the quorum of the set (`AERE-PQC-THRESHOLD-02`; 7 at N=10); seven
+seals of one round over an undecided sibling cannot exist (a round that decides has the quorum, and
+a quorum of the same round on another block would contradict QBFT safety), so for a validator the
+exception closes and the bound is **32** (the latest anchor and the 31 after it). The published
+follower runs with the ceiling at 1 (section 6.4), accepts a v3 certificate of one seal, and one
+honest seal of the sibling in the round that sealed it still exists; for it the bound stays **33**.
+The split takes effect from the first v3 anchor, at `H_r` itself; between the last v2 anchor below
+`H_r` and that anchor the bound above still holds for both. The same 32 and 33, by the same
+argument, held in the first 32-interval window (blocks 13,014,000 to 17,225,968), which the note
+above did not name. `H_r` is not set on chain 2800 at this date.
 
 ### 3.2 Activation is by node configuration, not by genesis, and that is a real caveat
 
@@ -666,7 +730,20 @@ C = RLP[ [idx, sig], [idx, sig], ... ]      indices STRICTLY INCREASING
 - The certificate C carried by anchor block N attests to N's PARENT: each seal's signature is a
   Falcon-512 signature over `M = commitMessage(chainId, N-1, hash(N-1))`. M is a function of the
   block hash, deliberately not of the QBFT commit hash (which includes the round), so any node
-  holding the parent header can recompute it with no state and no round memory.
+  holding the parent header can recompute it with no state and no round memory. (*Dated 2026-10-14:*
+  that design choice holds for every block below `H_r`, section 2.6, and is history from `H_r` on: the
+  2026-10-01 erratum of AIP-22 found that a round-free M lets seals of a non-deciding round certify an
+  undecided sibling (section 3.1), and from `H_r` the message is `M_r`, with the round, under the domain
+  `AERE-PQ-COMMIT-2`; the v3 certificate carries that round once, so a node holding the parent header
+  and the certificate still recomputes every message with no state. `H_r` is not set on chain 2800
+  at this date.)
+- The block above shows the v1 forms. The three certificate forms by height are defined once, in
+  section 2.3. For v2 (from 17,047,600) the domain is `AERE-PQ-ANCHOR-2` and the digest is
+  `keccak256(RLP[domain, chainId, parentNumber, parentHash, BYTES(rlp(certificate))])` (section 3.1);
+  for v3 (from `H_r`) the domain is `AERE-PQ-ANCHOR-3` and the digest is
+  `D3 = keccak256(RLP["AERE-PQ-ANCHOR-3", chainId, N-1, hash(N-1), BYTES(C3)])` with
+  `C3 = RLP[3, r, [[scheme, index, signature], ...]]`, every row over `M_r(N-1)` with the same `r`
+  (source: `anchor/consensus/common/.../PqAnchorV2.java`, `PqAnchorV3.java`, `ANCHOR_DOMAIN_V3`).
 - C is hashed into D IN THE ORDER CARRIED, and both validation rules require strictly increasing
   indices, so for every accepted header "the order given" and "sorted" are the same list. Strictly
   increasing indices also make duplicate indices unrepresentable (the "repeat one seal to inflate
@@ -730,6 +807,34 @@ order (source: `anchor/consensus/qbft/.../PqAnchorSealsRule.java`, `validate`):
    [MEASURED 2026-08-15, from-genesis import; boundary and negative control recorded in
    `IMPORT-PROOF-STARE-2026-08-15.md`].
 9. Any exception during checking rejects (fail-closed).
+
+**From `H_r`, the v3 rules (patch 0010, AIP-22 stage R; added 2026-10-14; inert while `H_r` is not
+set, which is the state of chain 2800 at this date).** At an anchor height `a >= H_r` the carried
+certificate must be v3 (section 2.3) and R1 and R2 judge it with one pure function,
+`PqAnchorV3.judge` (source: `anchor/consensus/common/.../PqAnchorV3.java`; the same codes are
+returned by the second client, the public verifier and the shared conformance vectors), whose
+refusals are named; the first failure in the fixed order below is the verdict:
+
+| code | meaning |
+|---|---|
+| `AERE-PQ-V3-01` | a v3 certificate at an anchor below `H_r` |
+| `AERE-PQ-V3-02` | at `a >= H_r` the anchor carries v1, v2 or no certificate |
+| `AERE-PQ-V3-03` | malformed: wrong element count, round not a canonical scalar or above 1024, empty list with `r != 0`, rows out of order or duplicated, unknown scheme, more than 64 rows, or a re-encode that does not reproduce the bytes |
+| `AERE-PQ-V3-04` | `vanityData` differs from `D3` of the carried certificate (section 3.3) |
+| `AERE-PQ-V3-05` | fewer Falcon seals than the effective threshold at `a`; an empty list with a non-zero threshold; a required scheme below the threshold |
+| `AERE-PQ-V3-06` | binding: the parent's set cannot be resolved; an index not bound at `a - 1`; an index bound to a non-member of the parent's set; two indices on one member; the scheme's key missing |
+| `AERE-PQ-V3-07` | a seal (Falcon or extra) does not verify over `M_r(a - 1)` with the certificate's round, under the registry epoch of `a - 1` |
+| `AERE-PQ-V3-08` | an extra seal without a Falcon seal of the same index in this certificate, or a scheme not scheduled at `a - 1` |
+
+R1 answers 01, 02, 03 and 04; R2 answers 05, then, row by row in canonical order, 06 and 07 for
+every Falcon seal and 08, 06, 07 for every extra seal, then 05 for every required scheme. An empty
+v3 certificate is valid only with `r = 0` and only where the effective threshold is 0; it proves
+nothing. The historical windows D4 and D5 of section 8 never apply to a v3 certificate (all of them
+lie below any `H_r`). R2 does not compare the certificate's round with the round field of the parent
+or of the anchor: the round is bound to the message the seals sign, not to the header. From `H_r`
+the startup guard `AERE-PQC-THRESHOLD-02` refuses an effective threshold step above the quorum of
+the set, and `AERE-PQC-ROUND-01` refuses an `H_r` that is not an armed anchor height above the v2
+height (section 3.7). Below `H_r` nothing in this paragraph runs.
 
 **`PqRegistryBindingRule`** and **`PqEmergencyShoutRule`** are also registered: the former is part
 of the registry-binding machinery, the latter only logs (it makes a disarmed-but-configured node
@@ -796,7 +901,7 @@ Falcon key to a validator address with two signatures over two distinct pre-imag
   `"AERE-PQ-POP-1" || uint8(formatVersion) || uint64be(chainId) || uint64be(bindHeight) ||
   uint32be(count) || uint32be(index) || address(20) || uint32be(len(publicKey)) || publicKey`.
   The tag sits at offset 0 INSIDE the hashed pre-image, so a possession proof can never be
-  replayed as a seal (the seal pre-images are `AERE-PQ-COMMIT-1` and the section 2.6 domains);
+  replayed as a seal (the seal pre-images are `AERE-PQ-COMMIT-1`, from `H_r` `AERE-PQ-COMMIT-2`, and the section 2.6 domains);
   the public key is inside the signed message because Falcon does not have exclusive ownership;
 - the **claim** is an ECDSA signature by the validator's consensus key, in an EIP-191 context
   that mixes the tag `AERE-PQ-CLAIM-1`, so a key cannot be moved under another validator's
@@ -1067,7 +1172,11 @@ follower at effective K=1 keeps the same bound as a validator at K=7 (at most 32
 latest anchor's parent, or 33 counting the parent itself in the sealed-sibling exception; model
 properties P5a, P5b), because one seal the adversary cannot make is enough; what the ceiling costs
 is that ONE leaked or misused validator post-quantum key makes this follower's rewrite depth
-unbounded (negative control N5d), where a validator at K=7 needs seven such keys (N4a). Second, the
+unbounded (negative control N5d), where a validator at K=7 needs seven such keys (N4a). (*Added
+2026-10-14:* from `H_r`, section 2.6, the first sentence splits: a validator, which from `H_r` requires
+the quorum of seals of one round, has the bound of 32, and this follower, at effective K=1, keeps 33;
+section 3.1, note of 2026-10-14, derived and not machine-checked. `H_r` is not set on chain 2800 at
+this date.) Second, the
 reference point: the configuration above gives a from-genesis node no knowledge of the chain beyond
 `genesis.json`, so it cannot tell a complete history from one that stops early (section 3.1,
 correction of 2026-10-07); `aere.pq.checkpoint` (section 3.2; `RUN-A-NODE.md`) is the published
@@ -1157,6 +1266,11 @@ cinstita"; `VERIFICARE-FORMALA-2026-08-24.md`):
   alternative history is checked on the first 40 anchor heights above the fork. Whether the
   sealed-sibling exception can be brought about on a network is not a question the model answers; it
   takes the sealed sibling as given and bounds the rewrite even then.
+- Added 2026-10-14: the rewrite-bound model is of the round-free regime, every height below `H_r`
+  (section 2.6; `H_r` is not set on chain 2800 at this date). It has not been rerun under the
+  round-bound premise of patch 0010, so the bound from `H_r` stated in section 3.1 (32 for a
+  validator, 33 for the published follower) is derived from the rules of section 3.4, not
+  machine-checked.
 
 ---
 
@@ -1267,6 +1381,26 @@ retracted, on purpose").
 (source: `RUN-A-NODE.md`). Registry rotation heights (13,014,000 seven keys; 13,600,000 nine keys)
 are the authoritative in-protocol trace of the expansion (source: `registries/README.md`).
 
+**D13. Patch 0010 (AIP-22 stage R) is in the recipe from 2026-10-14 and inert on chain 2800 until
+`H_r` is set.** `patches/0010-aere-pq-round-bound-commit-seal.patch` is the exact source tree of the
+chain-2800 fleet distribution of 2026-10-14 (stamp `wt463ef69d`) over the tree of patch 0009: the
+round-bound commit seal (section 2.6), the v3 certificate (sections 2.3, 3.3, 3.4), the per-round
+seal record (section 2.7), the decided-head wiring and the startup guards, all keyed to
+`aere.pq.commitRoundBlock` (`H_r`), which is NOT set on chain 2800 at this date and which `run-node.sh`
+does not set. Below `H_r`, and on a node where it is unset, a build from 0001 and 0003 to 0010 makes
+exactly the decisions of a build from 0001 and 0003 to 0009 on every anchor of the chain [MEASURED
+in the operator repository before the patch was generated (2026-10-12), as the patch message states:
+the differential of the stage-R project on real anchors of chains 2800 and 28001, byte for byte, with
+`H_r` unset and with `H_r` set above the anchors]. Two consequences for a third-party client. (1) When
+`H_r` is set on chain 2800 (a founder decision; it will be published in `run-node.sh`, `RUN-A-NODE.md`
+and here in the same hour), a node that does not implement v3 refuses the first v3 anchor, at `H_r`
+itself: its v2 decoder does not know certificate version 3 (derived from the code; not yet observed on
+chain 2800). Such a node stops at `H_r - 1` and accepts nothing wrong. (2) The form is chosen by
+height alone, so a client needs no state to pick it: commit message `M` and certificates v1/v2 for
+blocks and anchors below `H_r`, `M_r` and v3 from it. On testnet 28001 `H_r` = 6,157,024 (2026-10-14);
+that chain keeps, as dated history, the window from its stage-4 height 3,117,000 to `H_r` in which
+the round of a commit was bound only by the ECDSA commit seal.
+
 ---
 
 **D8. The COMMIT seal message under an armed anchor (found 2026-09-02 on the public testnet).** A verifier of the
@@ -1330,7 +1464,10 @@ the gap as real rather than assume.
 - **G11. When, and whether, the four message-layer enforcements of section 2.6 are armed on
   2800.** At publication they are not; the heights are a founder decision. A reader must measure
   the fleet's `aere.pq.*Pq.forkBlock` properties (or observe refusals in node logs) rather than
-  assume either state.
+  assume either state. (*Note added 2026-10-14:* written on 2026-09-02; the four heights were set on
+  2026-09-05 and have passed (section 2.6, amended 2026-09-17). What is a founder decision at this
+  date is `H_r`, the stage R height of section 2.6, not set on chain 2800; the rule of this item
+  applies to it unchanged: measure `aere.pq.commitRoundBlock` on the fleet, do not assume.)
 - **G10. Anything about the chain after 2026-09-02.** Every measured statement carries its date;
   the live schedule, set size, and head move. The registries directory and the follower
   configuration are the values current at publication.

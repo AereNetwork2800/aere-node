@@ -280,7 +280,7 @@ public class PqInertBinaryTest {
         Optional.empty(),
         0,
         Collections.emptyList(),
-        Collections.emptyList());
+        Collections.emptyList(), java.util.List.of(), BftExtraData.NO_CERTIFICATE_ROUND);
   }
 
   private static ProtocolContext contextWith(final Collection<Address> validators) {

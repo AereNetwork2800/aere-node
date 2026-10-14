@@ -51,6 +51,7 @@ PATCHES=(
   "0007-aere-pq-finality.patch"
   "0008-aere-pq-aip22.patch"
   "0009-aere-pq-seal-judge-snap-cap.patch"
+  "0010-aere-pq-round-bound-commit-seal.patch"
 )
 
 # --- locate self -------------------------------------------------------------------------------

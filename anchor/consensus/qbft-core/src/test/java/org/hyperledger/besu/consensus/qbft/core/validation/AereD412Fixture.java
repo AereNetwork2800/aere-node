@@ -507,7 +507,8 @@ public final class AereD412Fixture {
         PqAnchorProducer.commitSealMessage(
             proposal.number(),
             () -> blockInterface.replaceRoundForCommitBlock(proposal, 0).getHash().getBytes(),
-            commitHash);
+            commitHash,
+            round).orElseThrow();
     Optional<FalconSeal> seal = Optional.empty();
     if (claimedIndex >= 0) {
       seal = Optional.of(falconSeal(claimedIndex, signerIndex, pqMessage));

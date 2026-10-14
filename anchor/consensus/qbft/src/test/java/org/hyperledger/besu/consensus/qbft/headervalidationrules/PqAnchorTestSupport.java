@@ -92,7 +92,7 @@ public final class PqAnchorTestSupport {
   public static Bytes extraData(final Bytes vanity, final Collection<FalconSeal> certificate) {
     return CODEC.encode(
         new BftExtraData(
-            vanity, Collections.emptyList(), Optional.empty(), 0, VALIDATORS, certificate));
+            vanity, Collections.emptyList(), Optional.empty(), 0, VALIDATORS, certificate, java.util.List.of(), BftExtraData.NO_CERTIFICATE_ROUND));
   }
 
   /**

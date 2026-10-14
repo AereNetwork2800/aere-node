@@ -18,6 +18,7 @@ import java.util.Collections;
 import java.util.Locale;
 import java.util.Map;
 import java.util.NavigableMap;
+import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.TreeMap;
 
@@ -229,6 +230,35 @@ public final class PqAnchorConfig {
   /** Environment variable twin of {@link #PROPERTY_ANCHOR_V2_BLOCK}. */
   public static final String ENV_ANCHOR_V2_BLOCK = "AERE_PQ_ANCHOR_V2_BLOCK";
 
+  /**
+   * AERE 1(b) (D-470, 2026-10-01): H_r, the height from which the post-quantum commit seal is bound to
+   * its ROUND. The commit seal of block n signs M_r = keccak256(RLP["AERE-PQ-COMMIT-2", chainId, n, r,
+   * hash]) iff {@code n + 1 >= H_r} (the convention of the anchor form, so the parent of the first v3
+   * anchor already carries round-bound seals), and every anchor a >= H_r carries the v3 certificate
+   * (one round, {@link PqAnchorV3}). Below it nothing changes, byte for byte. A consensus fork:
+   * every node that judges headers must carry the same value. Absent means never. H_r must be an
+   * anchor height above {@link #PROPERTY_ANCHOR_V2_BLOCK}; anything else is refused at startup with
+   * {@link #REFUSAL_ROUND_01}. Env: {@code AERE_PQ_COMMIT_ROUND_BLOCK}.
+   */
+  public static final String PROPERTY_COMMIT_ROUND_BLOCK = "aere.pq.commitRoundBlock";
+
+  /** Environment variable twin of {@link #PROPERTY_COMMIT_ROUND_BLOCK}. */
+  public static final String ENV_COMMIT_ROUND_BLOCK = "AERE_PQ_COMMIT_ROUND_BLOCK";
+
+  /**
+   * The startup refusal for an H_r that cannot work (1(b), section 2.3): not a positive whole number,
+   * no armed anchor, not above the v2 height, or not an anchor height. Same code in both clients.
+   */
+  public static final String REFUSAL_ROUND_01 = "AERE-PQC-ROUND-01";
+
+  /**
+   * 1(b) refusal code (section 2.3): with H_r set, the chain id the post-quantum messages carry
+   * ({@code aere.pq.chainId}) differs from the genesis chain id. COMMIT-2 binds the chain id, so a node
+   * that signs another chain's id would be refused by every honest neighbour from H_r - 1 and look
+   * healthy until then; refused at startup instead (D-334). Same code in both clients.
+   */
+  public static final String REFUSAL_ROUND_03 = "AERE-PQC-ROUND-03";
+
   /** Environment variable twin of {@link #PROPERTY_ANCHOR_BLOCK}. */
   public static final String ENV_ANCHOR_BLOCK = "AERE_PQ_ANCHOR_BLOCK";
 
@@ -274,6 +304,7 @@ public final class PqAnchorConfig {
     {PROPERTY_ANCHOR_INTERVAL, ENV_ANCHOR_INTERVAL},
     {PROPERTY_ANCHOR_INTERVAL_SCHEDULE, ENV_ANCHOR_INTERVAL_SCHEDULE},
     {PROPERTY_ANCHOR_V2_BLOCK, ENV_ANCHOR_V2_BLOCK},
+    {PROPERTY_COMMIT_ROUND_BLOCK, ENV_COMMIT_ROUND_BLOCK},
     {PROPERTY_DISABLE, ENV_DISABLE}
   };
 
@@ -288,6 +319,7 @@ public final class PqAnchorConfig {
   private final OptionalInt anchorInterval;
   private final long anchorV2Block;
   private final NavigableMap<Long, Integer> anchorIntervalSchedule;
+  private final long commitRoundBlock;
 
   /**
    * Build an explicit configuration.
@@ -368,7 +400,7 @@ public final class PqAnchorConfig {
       final OptionalInt anchorInterval,
       final long anchorV2Block) {
     this(chainId, anchorBlock, minSealsSchedule, minSealsCeiling, disabled, maxSealsCarried,
-        anchorInterval, anchorV2Block, new TreeMap<>());
+        anchorInterval, anchorV2Block, new TreeMap<>(), NEVER);
   }
 
   /**
@@ -378,6 +410,8 @@ public final class PqAnchorConfig {
    *     positive multiple of the base interval and every height must sit on the NEW grid counted
    *     from H, so that the anchors of the new regime are a subset of the old ones and the change
    *     never invents an anchor height the old regime did not have
+   * @param commitRoundBlock H_r of 1(b), or {@link #NEVER}; a PRIVATE-constructor field, so the
+   *     compiler lists every copy method that must carry it
    */
   private PqAnchorConfig(
       final long chainId,
@@ -388,9 +422,11 @@ public final class PqAnchorConfig {
       final OptionalInt maxSealsCarried,
       final OptionalInt anchorInterval,
       final long anchorV2Block,
-      final NavigableMap<Long, Integer> anchorIntervalSchedule) {
+      final NavigableMap<Long, Integer> anchorIntervalSchedule,
+      final long commitRoundBlock) {
     this.anchorInterval = anchorInterval;
     this.anchorV2Block = anchorV2Block;
+    this.commitRoundBlock = commitRoundBlock;
     this.anchorIntervalSchedule = new TreeMap<>(anchorIntervalSchedule);
     if (!this.anchorIntervalSchedule.isEmpty()) {
       if (anchorInterval.isEmpty()) {
@@ -493,6 +529,55 @@ public final class PqAnchorConfig {
     this.minSealsSchedule = Collections.unmodifiableNavigableMap(schedule);
     this.minSealsCeiling = minSealsCeiling;
     this.disabled = disabled;
+    requireUsableCommitRoundBlock();
+  }
+
+  /**
+   * AERE-PQC-ROUND-01 (1(b), section 2.3), at the end of construction, when every field it reads is
+   * set: an H_r that is not a positive whole number, sits on a node with no armed anchor, is not above
+   * the v2 height, or is not an anchor height is refused. A refusal at STARTUP, never at the first use
+   * (D-334): a wrong H_r found at the first anchor would stop the chain on every node that carries it.
+   *
+   * <p>The emergency brake never reaches this: a braked node is built without H_r (see {@link
+   * #fromSystemConfiguration()}), so the brake cannot be refused by it, and a braked node signs the
+   * ECDSA-digest form anyway.
+   */
+  private void requireUsableCommitRoundBlock() {
+    if (commitRoundBlock == NEVER) {
+      return;
+    }
+    final String head =
+        REFUSAL_ROUND_01 + ": " + PROPERTY_COMMIT_ROUND_BLOCK + "=" + commitRoundBlock;
+    if (commitRoundBlock < 1) {
+      throw new IllegalArgumentException(head + " is not a positive height.");
+    }
+    if (anchorBlock == NEVER || disabled) {
+      throw new IllegalArgumentException(
+          head
+              + " is set on a node whose anchor is "
+              + (anchorBlock == NEVER ? "not configured" : "disarmed")
+              + ": the round-bound commit seal is a form of the anchor's commit seal and cannot exist"
+              + " where the anchor does not.");
+    }
+    if (anchorV2Block == NEVER || commitRoundBlock <= anchorV2Block) {
+      throw new IllegalArgumentException(
+          head
+              + " is not above "
+              + PROPERTY_ANCHOR_V2_BLOCK
+              + "="
+              + (anchorV2Block == NEVER ? "NEVER" : anchorV2Block)
+              + ": the v3 certificate replaces the scheme-tagged v2 one and has to come after it.");
+    }
+    if (!anchorAppliesAt(commitRoundBlock)) {
+      throw new IllegalArgumentException(
+          head
+              + " is not an anchor height (interval "
+              + intervalAt(commitRoundBlock)
+              + " from H="
+              + anchorBlock
+              + "): the first v3 certificate must be carried by the anchor AT H_r, so every node can"
+              + " check the boundary by hand.");
+    }
   }
 
   /**
@@ -504,6 +589,27 @@ public final class PqAnchorConfig {
    */
   public static PqAnchorConfig never(final long chainId) {
     return new PqAnchorConfig(chainId, NEVER, Collections.emptyMap(), OptionalInt.empty(), false);
+  }
+
+  /**
+   * The configuration of a node whose emergency brake is in force but whose rest cannot be read: every
+   * rule inert, exactly like {@link #never(long)}, AND the brake flag carried ({@link #disabled()} is
+   * true), so that a reader asking "is the brake in force on this node" gets the truth.
+   *
+   * <p>1(b) step 11, 2026-10-10 (review of consensus M1). Until this date the reader returned {@code
+   * never(0)} here, which says "not braked"; to keep the brake absolute on such a node, the ROUND-02
+   * exception ({@code PqFinalityLayersGuard.roundGapClosedByEcdsaForm}) had been widened to "no anchor
+   * at all", and that let a node whose anchor names were LOST from its options start with H_fin armed
+   * (the second client refuses it). With the flag carried the exception is the brake only, in both
+   * clients. Side effect, and the reason the log line of this branch is now true: R1's "a v3 certificate
+   * only at a v3 height" check is inert here too, as it already was on every braked node whose
+   * configuration reads cleanly ("every anchor rule is inert under the brake").
+   *
+   * @param chainId the chain id (unused while inactive, carried for diagnostics)
+   * @return an inactive, braked configuration
+   */
+  public static PqAnchorConfig brakedNever(final long chainId) {
+    return new PqAnchorConfig(chainId, NEVER, Collections.emptyMap(), OptionalInt.empty(), true);
   }
 
   // -----------------------------------------------------------------------------------------------
@@ -664,7 +770,8 @@ public final class PqAnchorConfig {
                 + "removing the disarm.",
             PROPERTY_DISABLE,
             e.getMessage());
-        return never(0L);
+        // 1(b) step 11 (2026-10-10): braked, not just "never": the brake flag is carried (see brakedNever)
+        return brakedNever(0L);
       }
     }
 
@@ -673,8 +780,13 @@ public final class PqAnchorConfig {
         bare.withMaxSealsCarried(readMaxSeals())
             .withAnchorInterval(readAnchorInterval())
             .withAnchorIntervalSchedule(readAnchorIntervalSchedule())
-            .withAnchorV2Block(readAnchorV2Block());
+            .withAnchorV2Block(readAnchorV2Block())
+            // 1(b): LAST, so every field ROUND-01 reads is already in place when it is judged
+            .withCommitRoundBlock(readCommitRoundBlock());
     requireMinSealsFloorOrRefuse(config);
+    // HISTORY (1(b) step 3, 2026-10-01): the step-3 build refused H_r here at startup (AERE-R1B-APPLYV3-PAS4), because
+    // it could not yet produce a v3 certificate. Step 4 brings the producer (PqAnchorProducer.applyV3) and removes the
+    // refusal together with the stub, in the same change.
     if (config.anchorInterval().isPresent() && config.everActive()) {
       final int iv = config.anchorInterval().getAsInt();
       LOG.warn(
@@ -941,6 +1053,32 @@ public final class PqAnchorConfig {
               + ", which is not a whole number. It is NOT ignored: this height decides which form of"
               + " the anchor certificate is valid, and a node guessing it differently from its peers"
               + " parts from the chain at the first anchor.");
+    }
+  }
+
+  /**
+   * Read H_r (1(b)). Absent means never; an unreadable value is a refusal with {@link
+   * #REFUSAL_ROUND_01}, for the reason {@link #readAnchorV2Block()} gives: this height decides which
+   * commit message is signed and which certificate is valid.
+   */
+  private static long readCommitRoundBlock() {
+    final Read hr = read(PROPERTY_COMMIT_ROUND_BLOCK, ENV_COMMIT_ROUND_BLOCK);
+    if (!hr.hasValue()) {
+      return NEVER;
+    }
+    try {
+      return Long.parseLong(hr.raw().trim());
+    } catch (final NumberFormatException e) {
+      throw new IllegalArgumentException(
+          REFUSAL_ROUND_01
+              + ": "
+              + PROPERTY_COMMIT_ROUND_BLOCK
+              + " is set to '"
+              + hr.raw()
+              + "' from "
+              + hr.source()
+              + ", which is not a whole number. It is NOT ignored: a node guessing H_r differently"
+              + " from its peers signs the other commit message and loses its votes.");
     }
   }
 
@@ -1362,9 +1500,12 @@ public final class PqAnchorConfig {
     }
     // CAREFUL: the interval is carried across too. A copy method that drops a field along the way
     // is exactly how a disarm or an interval would vanish silently when the other control is set.
+    // CORRECTED 2026-10-01 (1(b)): this copy went through the public 8-argument constructor and so
+    // DROPPED the interval schedule (D-336) and would have dropped H_r; harmless only because
+    // fromSystemConfiguration calls it first. It now carries every field, like the other copies.
     return new PqAnchorConfig(
         chainId, anchorBlock, minSealsSchedule, minSealsCeiling, disabled, cap, anchorInterval,
-        anchorV2Block);
+        anchorV2Block, anchorIntervalSchedule, commitRoundBlock);
   }
 
   /**
@@ -1411,7 +1552,7 @@ public final class PqAnchorConfig {
   public PqAnchorConfig withAnchorIntervalSchedule(final Map<Long, Integer> schedule) {
     return new PqAnchorConfig(
         chainId, anchorBlock, minSealsSchedule, minSealsCeiling, disabled, maxSealsCarried,
-        anchorInterval, anchorV2Block, new TreeMap<>(schedule));
+        anchorInterval, anchorV2Block, new TreeMap<>(schedule), commitRoundBlock);
   }
 
   /**
@@ -1460,15 +1601,107 @@ public final class PqAnchorConfig {
   }
 
   /**
-   * Whether the header at this height must carry the SCHEME-TAGGED (v2) certificate and the v2
-   * digest. True only at an anchor height ({@link #anchorAppliesAt}) at or above the v2 activation
-   * height. The producer and both rules ask THIS question, not one that resembles it.
+   * Whether the header at this height must carry a SCHEME-TAGGED certificate: v2 or, from H_r, v3
+   * (1(b)). True only at an anchor height ({@link #anchorAppliesAt}) at or above the v2 activation
+   * height. Since 2026-10-01 it is only a delegation to {@link #certificateFormAt}: the producer and
+   * both rules decide WHICH form with that method, never with this one.
    *
    * @param blockNumber the height
-   * @return true when the v2 form is the only accepted form at this height
+   * @return true when the scheme-tagged form (v2 or v3) is the only accepted family at this height
    */
   public boolean anchorV2AppliesAt(final long blockNumber) {
-    return anchorV2Block != NEVER && blockNumber >= anchorV2Block && anchorAppliesAt(blockNumber);
+    final CertificateForm f = certificateFormAt(blockNumber);
+    return f == CertificateForm.V2 || f == CertificateForm.V3;
+  }
+
+  /**
+   * The certificate form a header at this height must carry (1(b), section 2.1). The ONE place R1,
+   * R2, the producer, decidedBy, AIP-21 and the probes ask.
+   */
+  public enum CertificateForm {
+    /** Not an anchor height, or the anchor is not active here: no certificate is judged. */
+    NONE,
+    /** The legacy Falcon list RLP[[index, signature], ...] under "AERE-PQ-ANCHOR-1". */
+    V1,
+    /** The scheme-tagged certificate RLP[2, [[scheme, index, signature], ...]], no round. */
+    V2,
+    /** RLP[3, r, [[scheme, index, signature], ...]]: every seal over M_r of the SAME round r. */
+    V3
+  }
+
+  /**
+   * Which certificate a header at this height carries: {@code NONE} off the anchor grid or where the
+   * anchor is not active; {@code V3} at or above H_r; {@code V2} at or above the v2 height; {@code V1}
+   * otherwise.
+   *
+   * @param blockNumber the anchor height a
+   * @return the form; never null
+   */
+  public CertificateForm certificateFormAt(final long blockNumber) {
+    if (!anchorAppliesAt(blockNumber)) {
+      return CertificateForm.NONE;
+    }
+    if (commitRoundBlock != NEVER && blockNumber >= commitRoundBlock) {
+      return CertificateForm.V3;
+    }
+    if (anchorV2Block != NEVER && blockNumber >= anchorV2Block) {
+      return CertificateForm.V2;
+    }
+    return CertificateForm.V1;
+  }
+
+  /**
+   * H_r, or {@link #NEVER}.
+   *
+   * @return the height from which the commit seal binds its round (1(b))
+   */
+  public long commitRoundBlock() {
+    return commitRoundBlock;
+  }
+
+  /**
+   * AERE-PQC-ROUND-03 (1(b), section 2.3): the refusal when H_r is set on an armed anchor and the
+   * configured {@code aere.pq.chainId} differs from the genesis chain id. Inert when H_r is unset or the
+   * anchor is not armed, so a node without H_r behaves as before (L1).
+   *
+   * @param genesisChainId the chain id of the genesis this node runs
+   * @return the refusal text, or empty
+   */
+  public Optional<String> roundChainIdRefusal(final long genesisChainId) {
+    if (commitRoundBlock == NEVER || !everActive()) {
+      return Optional.empty();
+    }
+    if (chainId == genesisChainId) {
+      return Optional.empty();
+    }
+    return Optional.of(
+        REFUSAL_ROUND_03
+            + ": aere.pq.commitRoundBlock="
+            + commitRoundBlock
+            + " is set, and aere.pq.chainId="
+            + chainId
+            + " differs from the genesis chain id "
+            + genesisChainId
+            + ": from H_r - 1 every commit seal binds the chain id, so this node would sign seals no honest"
+            + " neighbour accepts. Set aere.pq.chainId to the genesis chain id.");
+  }
+
+  /**
+   * Whether the post-quantum commit seal of block n is ROUND-BOUND (COMMIT-2): the anchor form is in
+   * force for n ({@code n + 1 >= anchorBlock}, the convention of {@code
+   * PqAnchorProducer.sealMessageIsAnchorForm}) and {@code n + 1 >= H_r}. Because ROUND-01 keeps H_r
+   * above the anchor height, the second condition implies the first; both are written so the
+   * predicate reads the same as section 2.1 of the project. Decision H3: the parent of the first v3
+   * anchor (n = H_r - 1) already carries round-bound seals.
+   *
+   * @param blockNumber the number n of the block being sealed
+   * @return true when the commit seal of n signs M_r
+   */
+  public boolean roundBoundAt(final long blockNumber) {
+    return everActive()
+        && blockNumber + 1 >= anchorBlock
+        && commitRoundBlock != NEVER
+        && blockNumber + 1 >= commitRoundBlock;
   }
 
   /**
@@ -1480,7 +1713,20 @@ public final class PqAnchorConfig {
   public PqAnchorConfig withAnchorV2Block(final long v2Block) {
     return new PqAnchorConfig(
         chainId, anchorBlock, minSealsSchedule, minSealsCeiling, disabled, maxSealsCarried,
-        anchorInterval, v2Block, anchorIntervalSchedule);
+        anchorInterval, v2Block, anchorIntervalSchedule, commitRoundBlock);
+  }
+
+  /**
+   * Copy with H_r (1(b)). Refused with {@link #REFUSAL_ROUND_01} unless H_r is an anchor height above
+   * the v2 height on an armed anchor.
+   *
+   * @param hr the height, or {@link #NEVER}
+   * @return a configuration identical to this one except for H_r
+   */
+  public PqAnchorConfig withCommitRoundBlock(final long hr) {
+    return new PqAnchorConfig(
+        chainId, anchorBlock, minSealsSchedule, minSealsCeiling, disabled, maxSealsCarried,
+        anchorInterval, anchorV2Block, anchorIntervalSchedule, hr);
   }
 
   /**
@@ -1499,7 +1745,7 @@ public final class PqAnchorConfig {
   public PqAnchorConfig withAnchorInterval(final OptionalInt interval) {
     return new PqAnchorConfig(
         chainId, anchorBlock, minSealsSchedule, minSealsCeiling, disabled, maxSealsCarried, interval,
-        anchorV2Block, anchorIntervalSchedule);
+        anchorV2Block, anchorIntervalSchedule, commitRoundBlock);
   }
 
   /**
@@ -1575,6 +1821,8 @@ public final class PqAnchorConfig {
         + (minSealsCeiling.isPresent() ? minSealsCeiling.getAsInt() : "none")
         + ", disabled="
         + disabled
+        // 1(b): written only when set, so the line of a node without H_r is the line of today (L1)
+        + (commitRoundBlock == NEVER ? "" : ", commitRoundBlock=" + commitRoundBlock)
         + '}';
   }
 }

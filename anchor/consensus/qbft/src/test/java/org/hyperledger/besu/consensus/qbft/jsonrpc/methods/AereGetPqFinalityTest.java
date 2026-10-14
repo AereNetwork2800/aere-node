@@ -90,7 +90,7 @@ public class AereGetPqFinalityTest {
     for (int i = 0; i < count; i++) {
       seals.add(new FalconSeal(i, Bytes.of(0x29, i, 7, 7, 7)));
     }
-    cache.record(NUMBER, HASH, seals);
+    cache.record(NUMBER, HASH, 0, seals);
   }
 
   private AereGetPqFinality method(final int verifyBelowIndex, final Optional<Bytes> message) {
