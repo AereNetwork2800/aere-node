@@ -14,7 +14,8 @@ is a node nobody can sync from, and the bootnodes section says plainly how diali
 ## The one command
 
 If you have JDK 21 and git, one command verifies the genesis and the registries by sha256, fetches
-upstream Besu at the named commit, applies the four mainnet patches in order, builds the node, and
+upstream Besu at the named commit, applies the mainnet patches in order (0001, then 0003 to 0010; 0002 is the
+testnet's), builds the node, and
 starts a full node syncing chain 2800 from block 0:
 
 ```
