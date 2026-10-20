@@ -684,7 +684,9 @@ Semantics of each parameter (source: `PqAnchorConfig.java`):
   than K (measured seal counts at K=3, N=7: 42 blocks with 4 seals, 36 with 5, 5 with 6; a
   Falcon-512 seal is 666 bytes) (source: `PqAnchorConfig.java`, `PROPERTY_MAX_SEALS` javadoc,
   measurement dated 2026-08-07). Real anchor blocks carry three to nine seals (source:
-  `RUN-A-NODE.md`).
+  `RUN-A-NODE.md`). *Note added 2026-10-20:* the cap in the block above is the archive node's own value
+  (nine); the validators run ten (the validator kit, `validator/README.md`). The cap only limits what a
+  PROPOSER writes, so on a follower it is inert.
 - `aere.pq.anchor.disable`: local emergency de-arm; both rules off on this node; per-block disarm
   announcement keeps shouting. Local on purpose: a halted chain cannot deliver an on-chain change.
 - `aere.pq.chainId`: enters the D and M pre-images (domain separation from the proving chain
@@ -692,8 +694,10 @@ Semantics of each parameter (source: `PqAnchorConfig.java`):
 - `aere.falcon.manifest` + `aere.falcon.anchor.address`/`anchor.block`: head registry wiring;
   `aere.falcon.registry.history`: every earlier registry, never pruned (a from-genesis node
   verifies every block ever produced) (source: `registries/README.md`, `RUN-A-NODE.md`).
-- `aere.falcon.forkBlock`: a validator-side legacy per-block rule; see section 8, D6. A follower
-  leaves it unset.
+- `aere.falcon.forkBlock`: a validator-side legacy per-block rule; see section 8, D6. *Corrected
+  2026-10-20:* this line said a follower leaves it unset; the block above, derived from the archive node,
+  carries it, and it is inert there because the shipped code retires the per-block rule at the anchor
+  block.
 - `aere.pq.checkpoint` (added to this list 2026-10-07; in the recipe since patch 0008 of 2026-10-01,
   AIP-22 stage 4 code): `<height>:<block hash>[,<height>:<block hash>...]`, read by `PqCheckpointRule`,
   an attached header rule of the QBFT rule set (`QbftBlockHeaderValidationRulesetFactory`, patch 0008),

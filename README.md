@@ -304,6 +304,10 @@ able to trust without checking.
 
 ## See also (2026-09-02)
 
+- [`validator/`](validator/README.md) (added 2026-10-20): the operator kit for becoming a validator of chain 2800.
+  Every key is generated on the operator's machine (`validator-keys.sh`); `validator-candidacy.sh` writes the public
+  candidacy file (registry row, enode, proof of possession, signed clock report). Nothing private leaves the machine.
+
 - [`DEVNET.md`](DEVNET.md): AERE on your machine in one `docker run`, the validators' own binary as a local chain.
 - Public testnet 28001: `https://testnet-rpc.aere.network`, faucet on `https://aere.network/testnet.html`, an x402 v2
   facilitator at `https://testnet-rpc.aere.network/x402/` settling a test dollar with EIP-3009 (probed every 6 hours,

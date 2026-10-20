@@ -3,3 +3,4 @@ patches/*.patch -text
 vectors/** -text
 registries/*.json -text
 registries/*.properties -text
+validator/** text eol=lf

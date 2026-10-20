@@ -484,12 +484,17 @@ prefer a quiet log once you are past the early heights, restart the node without
 validator set is large enough for the scheduled threshold to arm, and the shouting stops because the
 control is no longer lowered.
 
-This is the FOLLOWER subset, and the distinction is in the code under `anchor/`, not guessed. A
-validator additionally passes `aere.falcon.key` (the signing key), the `aere.falcon.attach*` and
-`aere.falcon.validatorCount` properties (these drive seal PRODUCTION only), and
-`aere.falcon.forkBlock` (a per-block Falcon rule the shipped code retires at the anchor block, so it
-is inert; leaving it unset keeps the non-blocking baseline). What is above is exactly what the
-IMPORT path reads: the registries (`aere.falcon.manifest` loads only together with
+This is the configuration of a node that FOLLOWS the chain. *Corrected 2026-10-20:* until this date
+the paragraph said that a follower leaves out `aere.falcon.attach*`, `aere.falcon.validatorCount` and
+`aere.falcon.forkBlock`, while the block above, derived since 2026-09-06 from the archive node, carries
+them. They are inert on a follower, because they act only when a node PRODUCES seals (the per-block
+Falcon rule armed by `aere.falcon.forkBlock` is retired by the shipped code at the anchor block), and so
+is `aere.pq.anchor.maxSeals`, a cap on what a PROPOSER writes: the block carries the archive node's own
+value, nine, while the validators run ten, and a follower never proposes. A VALIDATOR additionally passes
+its two key files (`aere.falcon.key` and `aere.pq.hybrid.key.slh-dsa-sha2-128s`, both generated on the
+operator's own machine, see "Becoming a validator" below), the four emission heights
+(`aere.pq.hybrid.attachBlock` and the proposal, prepare and round-change attach heights), the validators'
+seal cap, and does not set `aere.pq.anchor.minSealsCeiling`. What the IMPORT path reads: the registries (`aere.falcon.manifest` loads only together with
 `aere.falcon.anchor.address`, so those two are registry wiring here, not attach knobs;
 `aere.falcon.registry.history` carries every earlier registry the chain was signed against), the
 anchor-validation schedule (`aere.pq.*`), and the 1 Gwei base-fee floor live from block 10,141,734.
@@ -549,6 +554,24 @@ Refusing a served fork at a checkpoint height on a running node has not been exe
 and the option is not part of the follower configuration above [NOT MEASURED].
 
 ---
+
+## Becoming a validator: the operator kit (added 2026-10-20)
+
+The `validator/` directory of this repository is what an independent operator uses to become a
+validator of chain 2800, on the operator's own machine and without anything from the Foundation but
+public parameters. It needs the build that `./run-node.sh --no-start` makes (the key tools are classes of
+that build, patch 0008) and a JDK 21:
+
+| file | what it does |
+|---|---|
+| `validator/validator-keys.sh` | generates the Falcon-512 and SLH-DSA-SHA2-128s keys with `PqRegistryV3Tool keygen` from your build, owner-only, never overwriting; uses the node key `data/key` (it is also the consensus key); prints only public keys and the post-quantum id |
+| `validator/validator-candidacy.sh` | checks that your running node uses that node key, measures your clock against the chain head, writes your registry row with `PqRegistryV3Tool row`, signs a candidacy message with all three keys, and writes `aere-candidacy.json` (public data only); `--clock-only` writes the fresh signed clock report asked for on the day of the vote |
+| `validator/AereCandidacy.java` | the signing helper both scripts call, run by the JDK's source launcher against your build's `lib/`; the two message formats are written in its header and in `validator/README.md` |
+| `validator/README.md` | the operator runbook: keys, clock, admission step by step, the validator properties; the same text is served at `https://aere.network/validator/README.md` |
+
+Both scripts refuse a build made from another patch set, a key file readable by anyone but its owner,
+and a node that runs with another node key than the one registered; and both check their own output for
+any private value before they end. No key, private or public, of any validator is in this repository.
 
 ## Start it
 
