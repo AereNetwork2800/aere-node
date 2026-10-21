@@ -638,6 +638,7 @@ passes"):
 -Daere.pq.anchor.maxSeals=9
 -Daere.pq.anchorMinSeals=13014000:0,13034000:3,14961456:6,17102384:0,17102416:6,20715632:7
 -Daere.pq.anchorV2Block=17047600
+-Daere.pq.finalityBlock=24300000
 -Daere.pq.commitRoundBlock=24148752
 -Daere.pq.chainId=2800
 -Daere.pq.commitPq.forkBlock=17250000
