@@ -512,7 +512,7 @@ Falcon-512 seal of its author, each under its own domain. On chain 2800 the nine
 validators refuse a message without a valid seal: COMMIT from block 17,250,000, PROPOSAL from
 17,400,000, ROUND-CHANGE from 17,550,000 and PREPARE from 17,700,000. The tenth validator, which runs
 the second client, refuses a COMMIT without one from block 18,131,633 and applies the other three
-types from AIP-22 stage 4, whose height is not yet set. Each message has two switches, passed like
+types from AIP-22 stage 4, at block 24,300,000 on chain 2800, a height announced on 2026-10-22. Each message has two switches, passed like
 the anchor properties:
 
 | property | what it does |

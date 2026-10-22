@@ -26,6 +26,12 @@ honest validators and one Byzantine; the rewrite bound from `H_r` is stated sepa
 validator and for the published follower), 3.3, 3.4, 3.5, 6.4, 7, 8 (D13) and 9 (G11) carry dated
 notes; nothing removed).
 
+Amended 2026-10-22 (the heights of AIP-22 stage R and stage 4 on chain 2800: `H_r` is block
+24,148,752 (`aere.pq.commitRoundBlock`, carried by `run-node.sh` and by every validator since
+2026-10-21) and `H_fin` is block 24,300,000 (`aere.pq.finalityBlock`), both announced on 2026-10-22.
+The notes of 2026-10-14 that say `H_r` is not set on chain 2800 "at this date" describe that date;
+nothing removed).
+
 ## 0. Conventions, and how every statement here is grounded
 
 Every normative statement in this document carries one of three markers:

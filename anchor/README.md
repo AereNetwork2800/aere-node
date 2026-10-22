@@ -72,8 +72,7 @@ without a seal. (*Clarified 2026-10-09:* the words "by the Besu-derived validato
 that date. On chain 2800 these four heights are those of the nine validators that run this, the
 Besu-derived client, the whole set in September; the tenth validator, admitted at block 18,083,404,
 runs the second, Nethermind-derived client, which refuses an unsealed commit since block 18,131,633
-and applies the rule to proposal, prepare and round-change messages from AIP-22 stage 4, whose
-height is not yet set on chain 2800.) What a quantum
+and applies the rule to proposal, prepare and round-change messages from AIP-22 stage 4, at block 24,300,000 on chain 2800, a height announced on 2026-10-22.) What a quantum
 adversary cannot do at any height is rewrite history past the last anchor without also forging
 Falcon-512 and SLH-DSA-SHA2-128s signatures (added 2026-10-01, AIP-22 erratum of that date: except the
 last anchor's parent while headers carry ECDSA seals, before stage 5 of AIP-22, since an anchor can be

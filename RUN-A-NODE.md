@@ -302,11 +302,12 @@ change of the patch set.
 Since 2026-10-14 the Besu-derived nodes of chain 2800 run a distribution built from the tree of
 patch 0009 plus one change, AIP-22 stage R; `patches/0010-aere-pq-round-bound-commit-seal.patch`
 brings the recipe to that exact tree (the patch message describes the change in full). **Stage R is
-inert until its height is set.** Its height is the per-node property `aere.pq.commitRoundBlock`
-(`H_r`), an anchor height; **on chain 2800 it is not set**, on no node, and `run-node.sh` does not set
-it. While it is unset, a node built from patches 0001 and 0003 to 0010 makes, at every height, exactly
-the decisions of a node built from 0001 and 0003 to 0009, so **a node built from 0001 and 0003 to 0009
-still follows the chain today**. On the public testnet 28001 the stage is active: `H_r` = 6,157,024,
+inert below its height.** Its height is the per-node property `aere.pq.commitRoundBlock`
+(`H_r`), an anchor height; **on chain 2800 it is block 24,148,752** (announced on 2026-10-22;
+`run-node.sh` and every validator carry it since 2026-10-21). Below it, a node built from patches 0001
+and 0003 to 0010 makes, at every height, exactly the decisions of a node built from 0001 and 0003 to
+0009, so **a node built from 0001 and 0003 to 0009 follows the chain up to block 24,148,751 and stops
+there** (derived from the code, see below). On the public testnet 28001 the stage is active: `H_r` = 6,157,024,
 crossed on 2026-10-14 (14:02Z) with all five validators proposing and no refusal.
 
 What the stage changes, from `H_r` on (specified in `SPEC.md`, sections 2.3, 2.6, 2.7, 3.3, 3.4 and 8
@@ -318,13 +319,15 @@ in that round (below the quorum it proves participation, as today), the per-bloc
 from `H_r`. Below `H_r` nothing changes: the message, the certificate forms and the record are the ones
 of today.
 
-**What happens when the founder sets `H_r` on chain 2800.** The height will be announced and
-published in `run-node.sh` (as `-Daere.pq.commitRoundBlock=<H_r>` in the block below), in this page
-and in `SPEC.md` in the same hour it is set on the fleet, at least 48 hours of chain time before it.
+**What happens at `H_r` on chain 2800.** The height, block 24,148,752, was set on the fleet and in
+`run-node.sh` (as `-Daere.pq.commitRoundBlock=24148752` in the block below) on 2026-10-21 and
+announced on 2026-10-22, more than 48 hours of chain time before it. (Note added 2026-10-22: this page
+and `SPEC.md` say it since 2026-10-22; until that date this paragraph promised publication here in the
+same hour the height was set on the fleet, and the paragraph above said the height was not set.)
 A node that does not carry patch 0010 at that height refuses the first v3 anchor, at `H_r` itself,
 because its decoder does not know certificate version 3: it stops at block `H_r - 1` and accepts
 nothing wrong (derived from the code; not yet observed on chain 2800). A node built from this
-recipe before the announcement needs only the property; `run-node.sh` will carry it. After `H_r`
+recipe before 2026-10-21 needs only the property, which `run-node.sh` carries. After `H_r`
 there is no way back to the round-free form on that chain.
 
 Measured 2026-10-12 (the patch generator, in the operator repository) and re-measured 2026-10-14 on
