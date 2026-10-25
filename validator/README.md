@@ -512,7 +512,7 @@ Falcon-512 seal of its author, each under its own domain. On chain 2800 the nine
 validators refuse a message without a valid seal: COMMIT from block 17,250,000, PROPOSAL from
 17,400,000, ROUND-CHANGE from 17,550,000 and PREPARE from 17,700,000. The tenth validator, which runs
 the second client, refuses a COMMIT without one from block 18,131,633 and applies the other three
-types from AIP-22 stage 4, at block 24,300,000 on chain 2800, a height announced on 2026-10-22. Each message has two switches, passed like
+types since block 24,300,000 (AIP-22 stage 4, 2026-10-25). Each message has two switches, passed like
 the anchor properties:
 
 | property | what it does |
@@ -539,7 +539,7 @@ admits you, and the same emission and enforcement heights as the fleet, which th
 A validator whose seals are refused does not fork and does not accept anything wrong: it loses its
 turn as proposer, and the chain continues without it as long as a quorum of the others can seal.
 
-**What we do not claim.** Per-block finality on chain 2800 still rests on classical ECDSA, so AERE is
+**What we do not claim.** Since block 24,300,000 (AIP-22 stage 4) every validator attributes a consensus vote only through its verified post-quantum seal, but headers still carry ECDSA commit seals until AIP-22 stage 5, so AERE is
 not a "fully post-quantum consensus" and we do not describe it as one. What you can verify yourself,
 without taking our word for it, is the anchor certificate at every 32nd block, with the public
 verifier.
