@@ -38,7 +38,7 @@ pointer is <https://aere.network/.well-known/security.txt>.
   every 32nd block (every 128th from block 17,225,968 to block 20,746,736) carries a post-quantum
   certificate under the block hash (Falcon-512, and from block 17,047,600 also SLH-DSA-SHA2-128s, at
   every 128th block since block 20,746,736), requiring at least seven valid seals of each scheme
-  since block 20,715,632, as many as the quorum of the ten validators (six from block 14,961,456, six of nine validators then); the seals prove those validators signed the block, not that it was decided (AIP-22 erratum, 2026-10-01). Blocks between anchors rest on ECDSA. We correct
+  since block 20,715,632, as many as the quorum of the ten validators (six from block 14,961,456, six of nine validators then); below block 24,148,752 the seals proved those validators signed the block, not that it was decided (AIP-22 erratum, 2026-10-01), and from that block a certificate that carries the quorum of one round proves the decision. Blocks between anchors rest on ECDSA. We correct
   over-claims publicly when we find them, and we have done so before.
 
 ## Fixes
