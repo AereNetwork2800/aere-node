@@ -24,9 +24,7 @@ seals at first (f+1 of nine), six of nine, as many as the 2f+1 quorum, from bloc
 validators on 2026-09-05) the anchor fell on every 128th block instead of every 32nd, with both
 schemes at every anchor; since block 20,746,736 (AIP-22 stage 2) Falcon-512 is required at every
 32nd block again and SLH-DSA-SHA2-128s at every 128th. Since block 20,836,228 (AIP-22 stage 3) the
-header and `qbft_getValidatorsByBlockNumber` name the validators by post-quantum ids. Classical
-secp256k1 ECDSA QBFT still finalizes every block, and node identity and transport (RLPx) remain
-classical; the QBFT
+header and `qbft_getValidatorsByBlockNumber` name the validators by post-quantum ids. QBFT finalizes every block, whose votes every validator attributes, since block 24,300,000 (AIP-22 stage 4), only through their verified post-quantum seals (headers are still admitted on their ECDSA commit seals until AIP-22 stage 5), and node identity and transport (RLPx) remain classical; the QBFT
 messages themselves carry post-quantum seals of their authors on the live fleet (emission since
 blocks 16,620,000 to 16,690,000), with refusal of unsealed messages armed for blocks 17,250,000 to
 17,700,000 (set 2026-09-05; see `anchor/README.md`, the arming table). Correction 2026-08-19: the

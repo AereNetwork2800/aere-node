@@ -32,6 +32,15 @@ Amended 2026-10-22 (the heights of AIP-22 stage R and stage 4 on chain 2800: `H_
 The notes of 2026-10-14 that say `H_r` is not set on chain 2800 "at this date" describe that date;
 nothing removed).
 
+Amended 2026-10-26 (AIP-22 stage R is in force on chain 2800 since block 24,148,752
+(`aere.pq.commitRoundBlock`, `H_r`), reached on 2026-10-24, and stage 4 since block 24,300,000
+(`aere.pq.finalityBlock`, `H_fin`), reached on 2026-10-25. From `H_r` the anchor certificate is v3 and names
+the round its seals were given in; from `H_fin` both clients attribute every consensus message only through
+its verified post-quantum seal, and the second client's proposal, prepare and round-change layers are in
+force; below `H_hdr` a header is still admitted on the ECDSA commit seals of one round (AIP-22, correction of
+2026-10-26 to rule 2 of section 4). The notes of 2026-10-14 that call `H_r` not set or inert, and of
+2026-09-17 and 2026-10-09 that say `H_fin` is not set on chain 2800, describe their date; nothing removed).
+
 ## 0. Conventions, and how every statement here is grounded
 
 Every normative statement in this document carries one of three markers:
