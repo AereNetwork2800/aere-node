@@ -610,8 +610,7 @@ machine-checked: the z3 model above is of the round-free regime and has not been
 round-bound premise). The bound above is one number for a validator and for the published follower
 because, below `H_r`, one honest seal of the undecided sibling is all the exception needs and both
 accept certificates below the quorum of one round. From `H_r` the two part ways. A validator refuses
-an anchor whose v3 certificate holds fewer than `K_eff` Falcon seals of ONE round, and from `H_r` the
-startup guard requires `K_eff` = the quorum of the set (`AERE-PQC-THRESHOLD-02`; 7 at N=10); seven
+an anchor whose v3 certificate holds fewer than `K_eff` Falcon seals of ONE round, and from `H_r` the validators run `K_eff` = the quorum of the set (7 at N=10), the most the startup guard allows there (it refuses above the quorum, `AERE-PQC-THRESHOLD-02`, and only warns below it, `AERE-PQC-ROUND-05`; corrected 2026-10-26: this clause said that the guard requires `K_eff` = the quorum); seven
 seals of one round over an undecided sibling cannot exist (a round that decides has the quorum, and
 a quorum of the same round on another block would contradict QBFT safety), so for a validator the
 exception closes and the bound is **32** (the latest anchor and the 31 after it). The published
@@ -979,9 +978,7 @@ file refuses rather than hashes (source: `PqRegistryHash.java`, `Registry` javad
 Stated because a third-party implementation that produces blocks needs them, and a follower needs
 to know they exist:
 
-- `PqAnchorThresholdGuard`: refuses to arm a seal threshold at or above the QBFT quorum of the
-  CURRENT validator set (a proposer could never gather it), and refuses any threshold above
-  N - f (7 at N=9, 7 at N=10) (source: `anchor/consensus/common/.../PqAnchorThresholdGuard.java`;
+- `PqAnchorThresholdGuard`: refuses any effective seal threshold above N - f of the validator set it starts into (7 at N=9, 7 at N=10; inside the fault model no more seals can exist) and starts with a loud WARN when the threshold is at or above the QBFT quorum; from `H_r` it also refuses an effective threshold above the quorum (`AERE-PQC-THRESHOLD-02`; a certificate then holds the seals of one round) and warns below it (`AERE-PQC-ROUND-05`) (corrected 2026-10-26: until this date the first clause said the guard refuses a threshold at or above the quorum of the current set, the guard of 2026-08-02, which the code retired on 2026-08-20) (source: `anchor/consensus/common/.../PqAnchorThresholdGuard.java`;
   `anchor/README.md`; `RUN-A-NODE.md`, "Why the seal-threshold ceiling"). The refusal code is
   `AERE-PQC-THRESHOLD-01`, and it is the reason a from-genesis follower needs the ceiling
   (section 6.4).
@@ -1169,21 +1166,14 @@ their liveness at any moment is only provable by your own `net_peerCount` (sourc
 
 ### 6.4 The genesis-set threshold problem, and the published answer
 
-A node syncing from block 0 starts INTO the genesis validator set (N=3, quorum 2). The anchor
-threshold guard (section 3.7) refuses to arm K=3, K=6 or K=7 against that set, so a from-genesis
-follower with the published schedule cannot start at all without one more setting. The published
-answer is `aere.pq.anchor.minSealsCeiling=1`, which lowers the EFFECTIVE seal-count floor to
-`quorum(3) - 1 = 1` WITHOUT editing the schedule (source: `RUN-A-NODE.md`, "Why the seal-threshold
-ceiling").
+A node syncing from block 0 starts INTO the genesis validator set (N=3, quorum 2). The anchor threshold guard (section 3.7) refuses an effective threshold above N - f = 3 against that set and, from `H_r`, one above its quorum, 2, so it refuses K=6 and K=7, and a from-genesis follower with the published schedule cannot start at all without one more setting. The published answer is `aere.pq.anchor.minSealsCeiling=1`, which lowers the EFFECTIVE seal-count floor to 1 WITHOUT editing the schedule (source: `RUN-A-NODE.md`, "Why the seal-threshold ceiling"). (Corrected 2026-10-26: until this date this paragraph said the guard refuses K=3, K=6 or K=7 against that set and gave the floor as `quorum(3) - 1 = 1`; since 2026-08-20 the guard refuses only above N - f, so K=3 starts there with a WARN, and the value 1 is a choice below both bounds, not the quorum minus one.)
 
 State the consequence honestly, because it is a real weakening of one check on the follower: with
 the ceiling at 1, the follower's seal-COUNT requirement is 1 at every height, not 3 or 6. What is
 NOT weakened: every anchor must still carry a digest that binds its certificate under the block
 hash, indices must still be strictly increasing, every carried seal is still Falcon-verified
 against the height-correct registry, and eligibility in the parent's validator set is still
-enforced. Real anchor blocks carry 3 to 9 seals, so all of history imports cleanly. The seal-count
-floor is a proposer-liveness property relative to the current set, not a history-verification
-property; a validator, which starts into the full set, does not set the ceiling (source:
+enforced. Real anchor blocks carry far more than one seal (3 to 9 when this section was written; 8 to 10 distinct Falcon-512 signers on each of 32 consecutive anchors measured on 2026-10-26, blocks 24,491,993 to 24,493,016), so all of history imports cleanly. The seal-count floor also bounds how much of history a leaked validator post-quantum key can rewrite for this follower (note of 2026-10-07 below; corrected 2026-10-26: this sentence called it a proposer-liveness property and not a history-verification property, which that note contradicts); a validator, which starts into the full set, does not set the ceiling (source:
 `RUN-A-NODE.md`). An implementation that instead makes its threshold guard aware of the validator
 set it will have at the evaluated HEIGHT (rather than at startup) can enforce the full schedule
 end to end; the published Besu-based package does not do this today [NOT MEASURED: no such
