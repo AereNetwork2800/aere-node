@@ -18,10 +18,11 @@ should not be confused:
    replacement: a rewrite of anchored history must also forge the post-quantum signatures.
 2. **The enforced minimum.** Since 2026-08-14 a validator does not finalize an anchor block unless
    its certificate holds at least three valid Falcon-512 seals (f+1 of nine, the guarantee that at
-   least one honest validator signed; five were carried in practice under the write cap of five until 2026-08-16, then
-   eight or nine at nine validators, and nine or ten at ten validators, measured 2026-10-27). A node started from the
+   least one honest validator signed; up to five, most of them three to five, were carried under the write cap of five until
+   2026-08-16 (one or two on some anchors before 2026-08-14), then eight or nine at nine validators, and eight to ten at ten
+   validators, measured 2026-10-27 over 400 anchors). A node started from the
    published package (`run-node.sh`) lowers that count to one seal, at the cost stated in `SPEC.md`
-   section 6.4 (corrected 2026-10-27: this item said "a node", and "eight or nine are carried in practice" in the present tense).
+   section 6.4 (corrected 2026-10-27: this item said "a node", and "eight or nine are carried in practice" in the present tense; then, the same day, "five were carried in practice" under the write cap and "nine or ten" at ten validators).
    Raised at block
    14,961,456 (August 21, 2026): the enforced minimum became **six**, which at that time was as many as the QBFT quorum of the nine-validator set, the same count QBFT itself required to agree on the block.
    From 2026-09-11 the set was ten and QBFT's quorum seven, so the same six was above f+1 and
