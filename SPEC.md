@@ -699,10 +699,12 @@ Semantics of each parameter (source: `PqAnchorConfig.java`):
   cap: a proposer includes every eligible seal it heard in time, so real anchor headers carry more
   than K (measured seal counts at K=3, N=7: 42 blocks with 4 seals, 36 with 5, 5 with 6; a
   Falcon-512 seal is 666 bytes) (source: `PqAnchorConfig.java`, `PROPERTY_MAX_SEALS` javadoc,
-  measurement dated 2026-08-07). Real anchor blocks carry at least one valid seal: one or two on anchors from block
-  13,014,000 until the emergency ceiling was lifted on 2026-08-14, three or more after that, and at least seven
+  measurement dated 2026-08-07). Real anchor blocks carry at least one valid seal: as few as one or two on some anchors from block
+  13,014,000 until the emergency ceiling was lifted on 2026-08-14 (83 of the 625 anchors of the warm-up, and later ones
+  such as block 13,283,120; most anchors of that period carry three or more), three or more after that, and at least seven
   per scheme since block 20,715,632 (source: `RUN-A-NODE.md`; *corrected 2026-10-27:* this sentence said three to
-  nine, which neither the anchors of the warm-up and of the emergency ceiling nor the ten-seal anchors of today fit). *Note added 2026-10-20:* the cap in the block above is the archive node's own value
+  nine, which neither the anchors of the warm-up and of the emergency ceiling nor the ten-seal anchors of today fit, and its
+  first correction that day said one or two seals on the anchors before 2026-08-14 without saying that most carry three or more). *Note added 2026-10-20:* the cap in the block above is the archive node's own value
   (nine); the validators run ten (the validator kit, `validator/README.md`). The cap only limits what a
   PROPOSER writes, so on a follower it is inert.
 - `aere.pq.anchor.disable`: local emergency de-arm; both rules off on this node; per-block disarm

@@ -677,9 +677,11 @@ every block is a stronger statement than one that trusted a pivot.
 A written address is not a live address. This file cannot prove the bootnode is up at the moment
 you read it; only your own `net_peerCount` can.
 
-Both were reachable and serving blocks when this file was written. Both are Foundation operated, so
-this is one operator's word for two addresses. That is a real centralisation fact about chain 2800
-today and not a documentation gap.
+The two addresses published from 2026-08-25 to 2026-09-11 were both reachable and serving blocks when
+that list was written; one address is published since 2026-09-11. It is Foundation operated, so this
+is one operator's word for one address. That is a real centralisation fact about chain 2800 today and
+not a documentation gap. (Corrected 2026-10-27: until this date this paragraph spoke of two
+Foundation-operated addresses in the present tense.)
 
 ---
 

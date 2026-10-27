@@ -29,10 +29,12 @@
 #   --no-start           Do everything up to and including the build, then stop. Does not start the node.
 #   -h | --help          Print this help and exit.
 #
-# Bootnode: chain 2800 does not publish a public bootnode in this repository yet (publishing a node's
-# p2p address is an infrastructure decision, and validator addresses are deliberately not printed).
-# Until a dedicated public bootnode exists, request a current enode by mail (office@aere.network,
+# Bootnode: this repository publishes one (RUN-A-NODE.md, bootnodes section): a public read host that is
+# not in the validator set, used by default unless --bootnode is given (validator addresses are
+# deliberately not printed). If it is unreachable, request a current enode by mail (office@aere.network,
 # subject "bootnode") and pass it with --bootnode. Everything except peer discovery works without one.
+# (Corrected 2026-10-27: until this date this comment said no public bootnode is published here; one has
+# been since 2026-08-25.)
 #
 set -euo pipefail
 
@@ -263,12 +265,15 @@ mkdir -p "$DATA_PATH"
 # rewrite depth unbounded, where a validator at K=7 needs seven such keys. What is not weakened: every
 # anchor must still carry a valid validator Falcon seal that verifies against the registry, and its
 # digest must still bind the certificate under the block hash. Real anchor blocks carry at least one
-# valid seal (one or two on anchors from block 13,014,000 until the emergency ceiling was lifted on
-# 2026-08-14, three or more after that, at least seven per scheme since block 20,715,632), so all of
-# history imports at this floor of one. (Corrected 2026-10-27: until this date this comment said the
+# valid seal (as few as one or two on some anchors from block 13,014,000 until the emergency ceiling was
+# lifted on 2026-08-14: 83 of the 625 anchors of the warm-up and later ones such as block 13,283,120, while
+# most anchors of that period carry three or more; three or more after that, at least seven per scheme
+# since block 20,715,632), so all of history imports at this floor of one. (Corrected 2026-10-27: until this date this comment said the
 # guard refuses a threshold at or above the quorum, gave 1 as quorum(3) - 1, said the ceiling does not
 # weaken what a follower checks and that real anchor blocks carry far more than one seal; RUN-A-NODE.md
-# and SPEC.md were corrected on 2026-10-26.) An empty AERE_ANCHOR_MIN_SEALS_CEILING keeps the default
+# and SPEC.md were corrected on 2026-10-26. A second correction the same day added that most anchors
+# before 2026-08-14 carry three or more seals, where the first said one or two.) An empty
+# AERE_ANCHOR_MIN_SEALS_CEILING keeps the default
 # of 1 below. With the ceiling set the node
 # shouts one ERROR per imported block by design (AERE-PQC-EMG-CEILING-01; one per anchor before patch 0008, measured
 # 2026-10-01); RUN-A-NODE.md says what that is, how to run without it once synced, and
