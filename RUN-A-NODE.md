@@ -36,8 +36,9 @@ is not required to follow the chain.
 ```
 
 You still need a bootnode enode for discovery (see the bootnodes section below for how to get one
-today). Everything except peer discovery works without it; if you omit `--bootnode` the script says
-so plainly and stops with instructions rather than starting a node that can never find a peer.
+today). Everything except peer discovery works without it; if you omit `--bootnode`, `run-node.sh` uses
+the published bootnode and says so, and `--bootnode` uses another (corrected 2026-10-27: until this date
+this sentence said the script stops with instructions, which it did until 2026-09-11).
 
 Everything the one command does is also written out by hand below, unchanged, for anyone who wants to
 audit each step rather than run it.
@@ -152,7 +153,7 @@ shipped code in favour of the anchor rules and changed no enforcement, so that s
 The anchor ships in this repository both as source, under `anchor/`, and as
 `patches/0003-aere-pq-anchor.patch`. A node built without it has not been shown to import
 headers past block 13,014,000: the second client needed an explicit change to accept the sixth
-element, and no floor-only build has been observed following the chain past that height. Apply `0001` and `0003` to `0010` together and treat a build missing any of them as unable to follow the current chain (from 2026-09-22 `0006` and `0007` are part of the recipe; a build without `0008` stops at block 20,836,227 and one without `0010` at block 24,148,751; see the sections on them below).
+element, and no floor-only build has been observed following the chain past that height. Apply `0001` and `0003` to `0010` together and treat a build missing any of them as unable to follow the current chain (from 2026-09-22 `0006` and `0007` are part of the recipe; a build without `0008` follows the chain up to block 20,836,227 and refuses block 20,836,228, and one without `0010` follows it up to block 24,148,751 and refuses block 24,148,752; see the sections on them below).
 
 ## Patch 0005 exists because the import proof was actually attempted
 
@@ -230,7 +231,7 @@ distribution.
 
 ## Patch 0008: AIP-22 stages 1 to 3 (2026-10-01)
 
-**A node built from patches 0001 and 0003 to 0007 stops at block 20,836,227.** From block
+**A node built from patches 0001 and 0003 to 0007 follows the chain up to block 20,836,227 and refuses block 20,836,228.** From block
 20,836,228 (AIP-22 stage 3, 2026-09-30) the header of every chain-2800 block names the validators by
 post-quantum ids from the registry v3 epoch, and such a node refuses the block with
 `Invalid block header: Incorrect validators`. Measured: a follower built from patches 0001 and 0003
@@ -268,7 +269,7 @@ rule that refused it.
 
 Since 2026-10-05 the Besu nodes of chain 2800 run a distribution built from the tree of patch 0008
 plus two changes; `patches/0009-aere-pq-seal-judge-snap-cap.patch` brings the recipe to that exact
-tree. **A node built from patches 0001 and 0003 to 0008 followed the chain up to block 24,148,751** and stops at block 24,148,752 (AIP-22 stage R), for lack of patch 0010 (below); neither change of 0009 alters what a node accepts below the AIP-22 stage 4 height (`aere.pq.finalityBlock`), which is block 24,300,000 on chain 2800 (armed 2026-10-21, in force since 2026-10-25); `run-node.sh` sets it since 2026-10-21; the four message-seal
+tree. **A node built from patches 0001 and 0003 to 0008 followed the chain up to block 24,148,751** and refuses block 24,148,752 (AIP-22 stage R), for lack of patch 0010 (below); neither change of 0009 alters what a node accepts below the AIP-22 stage 4 height (`aere.pq.finalityBlock`), which is block 24,300,000 on chain 2800 (armed 2026-10-21, in force since 2026-10-25); `run-node.sh` sets it since 2026-10-21; the four message-seal
 layers it requires at startup (AERE-PQC-FIN-02) were already set in the follower options. The two changes:
 
 - the heard-seal store and commit messages that arrive before the proposal: from the stage 4 height
@@ -300,8 +301,7 @@ inert below its height.** Its height is the per-node property `aere.pq.commitRou
 (`H_r`), an anchor height; **on chain 2800 it is block 24,148,752** (announced on 2026-10-22, reached on 2026-10-24;
 `run-node.sh` and every validator carry it since 2026-10-21). Below it, a node built from patches 0001
 and 0003 to 0010 makes, at every height, exactly the decisions of a node built from 0001 and 0003 to
-0009, so **a node built from 0001 and 0003 to 0009 follows the chain up to block 24,148,751 and stops
-there** (derived from the code, see below). On the public testnet 28001 the stage is active: `H_r` = 6,157,024,
+0009, so **a node built from 0001 and 0003 to 0009 follows the chain up to block 24,148,751 and refuses block 24,148,752** (derived from the code, see below). On the public testnet 28001 the stage is active: `H_r` = 6,157,024,
 crossed on 2026-10-14 (14:02Z) with all five validators proposing and no refusal; on chain 2800 it is active since block 24,148,752, crossed on 2026-10-24.
 
 What the stage changes, from `H_r` on (specified in `SPEC.md`, sections 2.3, 2.6, 2.7, 3.3, 3.4 and 8
@@ -321,7 +321,7 @@ A node that does not carry patch 0010 at that height refuses the first v3 anchor
 because its decoder does not know certificate version 3: it stops at block `H_r - 1` and accepts
 nothing wrong (derived from the code; not yet observed on chain 2800). A node built from this
 recipe before 2026-10-21 needs only the property, which `run-node.sh` carries. After `H_r`
-there is no way back to the round-free form on that chain. (Note added 2026-10-26: stage R is in force on chain 2800 since block 24,148,752, crossed on 2026-10-24; from it the validators accept an anchor only with a v3 certificate, and the 20 most recent anchors read with the public verifier on 2026-10-26 carry one; that a node without patch 0010 stops at block 24,148,751 is still derived from the code, not observed on chain 2800.)
+there is no way back to the round-free form on that chain. (Note added 2026-10-26: stage R is in force on chain 2800 since block 24,148,752, crossed on 2026-10-24; from it the validators accept an anchor only with a v3 certificate, and the 20 most recent anchors read with the public verifier on 2026-10-26 carry one; that a node without patch 0010 follows the chain up to block 24,148,751 and refuses block 24,148,752 is still derived from the code, not observed on chain 2800.)
 
 Measured 2026-10-12 (the patch generator, in the operator repository) and re-measured 2026-10-14 on
 the patch files of this package: patches 0001 and 0003 to 0010 applied with plain `git apply` on a
@@ -383,8 +383,8 @@ band that worked here was roughly 2.4 GB early and 3.4 GB past nine million bloc
 The Aere fork reads its per-node configuration from JVM system properties passed through the
 `BESU_OPTS` environment variable, not from the genesis file. `run-node.sh` sets these for you; this
 is what it sets, and what a manual operator must export before the `besu` command below, or the node
-will refuse the first anchor at block 13,014,000. Five of them are the ones without which a node stops
-at block 17,047,600 (the first hybrid, v2 certificate) or at the first anchor after 17,225,968 (the
+will refuse the first anchor at block 13,014,000. Five of them are the ones without which a node refuses
+block 17,047,600 (the first hybrid, v2 certificate) or the first anchor after 17,225,968 (the
 interval change): `anchorV2Block`, `schemeSchedule`, `hybridRegistry` (the SLH-DSA-SHA2-128s public
 keys, `registries/hibrid-10.properties` since 2026-09-10; `hibrid-1.properties` before), `anchorIntervalSchedule`, and the two dated steps in
 `anchorMinSeals` (see `anchor/README.md`, scope item 3).
@@ -446,7 +446,7 @@ export BESU_OPTS="\
 A node syncing from block 0 starts into the GENESIS validator set, which is small (three
 validators). The startup threshold guard (`PqAnchorThresholdGuard`) refuses an effective seal threshold above `N - f` of that set (`AERE-PQC-THRESHOLD-01`; 3 at N=3), since inside the fault model no more seals can exist, and from `H_r` it also refuses one above the set's QBFT quorum (`AERE-PQC-THRESHOLD-02`; 2 at N=3); a threshold at or above the quorum below `H_r` only gets a WARN. The published schedule reaches K=6 (block 14,961,456) and K=7 (block 20,715,632), above both bounds at N=3, so without `aere.pq.anchor.minSealsCeiling` a from-genesis node refuses to start. The ceiling lowers the EFFECTIVE threshold to 1, which the guard accepts against the genesis set, WITHOUT editing the published schedule, exactly as that guard's own message instructs (`--Xaere-pq-anchor-min-seals-max`). (Corrected 2026-10-26: until this date this paragraph said the guard refuses a threshold at or above the quorum and gave the value 1 as `quorum(3) - 1`; that was the guard of 2026-08-02, and since 2026-08-20 the code refuses only above `N - f`, as above.)
 
-It weakens one check of this follower, and section 6.4 of `SPEC.md` states the cost: against an adversary holding every classical validator key and no post-quantum key the follower keeps the rewrite bound of a validator, because one seal the adversary cannot make is enough, but ONE leaked or misused validator post-quantum key makes this follower's rewrite depth unbounded, where a validator at K=7 needs seven such keys; and from block 24,148,752 (AIP-22 stage R) the bound of this follower is 33 blocks where a validator's is 32. What is not weakened: every anchor must still carry a valid validator Falcon seal that verifies against the registry, and its digest must still bind the certificate under the block hash. (Corrected 2026-10-26: until this date this paragraph said the ceiling does not weaken the post-quantum binding a follower checks and that the seal-count floor is not a history-verification property; both said less than the cost above.) Real anchor blocks carry far more than one seal, so all import cleanly: measured 2026-09-12 by our own second implementation walking the live chain, the certificates carried 14, 16, 18 or 20 seals in total, which is seven to ten per half since the certificate became hybrid on 2026-09-04, at block 17,047,600 (corrected 2026-10-26: the date was given as 2026-09-03, the day of the testnet). A validator, which starts into the full set and proposes, does not set this, and a follower should restart without it once synced (below).
+It weakens one check of this follower, and section 6.4 of `SPEC.md` states the cost: against an adversary holding every classical validator key and no post-quantum key the follower kept the rewrite bound of a validator below block 24,148,752, because one seal the adversary cannot make is enough, and from that block (AIP-22 stage R) its bound is 33 blocks where a validator's is 32, because below the quorum of one round the anchors it accepts do not prove that their parent was decided; but ONE leaked or misused validator post-quantum key makes this follower's rewrite depth unbounded, where a validator at K=7 needs seven such keys. What is not weakened: every anchor must still carry a valid validator Falcon seal that verifies against the registry, and its digest must still bind the certificate under the block hash. (Corrected 2026-10-26: until this date this paragraph said the ceiling does not weaken the post-quantum binding a follower checks and that the seal-count floor is not a history-verification property; both said less than the cost above.) Real anchor blocks carry at least one valid seal, so all import at this floor of one: anchors with one or two seals occur from block 13,014,000 until the emergency ceiling was lifted on 2026-08-14 (83 of the 625 anchors of the warm-up, blocks 13,014,000 to 13,033,999, and later ones such as block 13,283,120; measured 2026-10-26), three or more after that, and, measured 2026-09-12 by our own second implementation walking the live chain, the certificates carried 14, 16, 18 or 20 seals in total, which is seven to ten per half since the certificate became hybrid on 2026-09-04, at block 17,047,600 (corrected 2026-10-26: the date was given as 2026-09-03, the day of the testnet; corrected 2026-10-27: this sentence said that real anchor blocks carry far more than one seal, which the anchors before 2026-08-14 do not). A validator, which starts into the full set and proposes, does not set this, and a follower should restart without it once synced (below).
 
 **What you will see in the log, and why it is not an incident.** With this ceiling set, the node
 prints a red startup banner (`AERE-PQC-EMG-BANNER-01`, "starting with 1 POST-QUANTUM SAFETY
@@ -464,7 +464,7 @@ impossible to forget, so it shouts on every use rather than once at startup. On 
 it is loud - measured on our own import run, 2,786 such lines in three megabytes of log. It is not a chain fault and not a failed verification. A node started with `run-node.sh` also prints, once at startup, a WARN with `AERE-PQC-ROUND-05`: from `H_r` the effective threshold 1 is below the quorum of the set it starts into, so the anchors it accepts there do not by themselves prove that their parent was decided; that is the cost described above, not a fault (derived from the code; added 2026-10-26).
 
 What WOULD be a fault, and what you should watch for instead: an anchor **refused**. Those read
-`IneligibleSeal`, `SealCountBelowThreshold`, or `AnchorDigestMismatch` and stop the import. Once the node is synced to the head, restart it without `aere.pq.anchor.minSealsCeiling`: that removes the cost described in "Why the seal-threshold ceiling" (one leaked validator post-quantum key would otherwise be enough to rewrite this node's history past an anchor), and the shouting stops because the control is no longer lowered. The restart needs the node past block 18,083,404, where the set became ten: below that block, with the stage R height in the configuration, the guard would refuse K=7, above the quorum of the nine-validator set of that time (`AERE-PQC-THRESHOLD-02`). (Corrected 2026-10-26: until this date this paragraph said the restart works once the node is past block 13,034,000; derived from the code, not measured.)
+`IneligibleSeal`, `SealCountBelowThreshold`, or `AnchorDigestMismatch` and stop the import. Once the node is synced to the head, restart it without `aere.pq.anchor.minSealsCeiling`: that removes the cost described in "Why the seal-threshold ceiling" (one leaked validator post-quantum key would otherwise be enough to rewrite this node's history past an anchor), and the shouting stops because the control is no longer lowered. The restart needs the node past block 18,083,404, where the set became ten: below that block, with the stage R height in the configuration, the guard would refuse K=7, above the quorum of the nine-validator set of that time (`AERE-PQC-THRESHOLD-02`). (Corrected 2026-10-26: until this date this paragraph said the restart works once the node is past block 13,034,000; derived from the code, not measured.) `run-node.sh` always passes that property, and an empty `AERE_ANCHOR_MIN_SEALS_CEILING` keeps its default of 1, so with the script the restart is `AERE_ANCHOR_MIN_SEALS_CEILING=7 ./run-node.sh` with your other options: a ceiling at or above every step of the schedule (the highest is 7) lowers the threshold at no height, so the per-block `AERE-PQC-EMG-CEILING-01` lines stop, while the startup banner still names the ceiling. Without the script, start the node with the same `BESU_OPTS` minus that property. (Added 2026-10-27; derived from the code, `PqAnchorConfig.emergencyCeilingLowersAt` and `AerePqEmergencyOptions`, not measured with the published package.)
 
 This is the configuration of a node that FOLLOWS the chain. *Corrected 2026-10-20:* until this date
 the paragraph said that a follower leaves out `aere.falcon.attach*`, `aere.falcon.validatorCount` and

@@ -194,8 +194,8 @@ for p in "${PATCHES[@]}"; do apply_patch "$p"; done
 # --- 5. build ----------------------------------------------------------------------------------
 say "5/6  Building the node (gradlew installDist)"
 BESU_BIN="$BUILD_DIR/build/install/besu/bin/besu"
-# A binary built from an older patch set must not be reused: a node built from 0001-0007 stops at block 20,836,227
-# (AIP-22 stage 3). The patch set is fingerprinted and a change forces a rebuild.
+# A binary built from an older patch set must not be reused: a node built from 0001-0007 follows the chain up to block
+# 20,836,227 and refuses block 20,836,228 (AIP-22 stage 3). The patch set is fingerprinted and a change forces a rebuild.
 PATCHSET="$(for p in "${PATCHES[@]}"; do printf '%s %s\n' "$(sha256_of "$SCRIPT_DIR/patches/$p")" "$p"; done)"
 BUILT_FROM="$(cat "$BUILD_DIR/.aere-patchset" 2>/dev/null || true)"
 if [ -x "$BESU_BIN" ] && [ "$REBUILD" -eq 0 ] && [ "$BUILT_FROM" = "$PATCHSET" ]; then
@@ -249,18 +249,27 @@ mkdir -p "$DATA_PATH"
 #   - anchor validation: aere.pq.anchorBlock / anchorInterval / anchorMinSeals / anchor.maxSeals / chainId.
 #   - the 1 Gwei base-fee floor active from block 10,141,734: aere.basefee.floor.forkBlock / value.
 # A node syncing from block 0 starts into the GENESIS validator set, which is small (N=3). The
-# startup threshold guard (PqAnchorThresholdGuard) refuses to arm a seal threshold at or above that
-# set's QBFT quorum, because a proposer at that set size could never gather it; the schedule reaches
-# K=3 (block 13,034,000) and K=6 (block 14,961,456), both unreachable at N=3, so a from-genesis node
-# refuses to start (AERE-PQC-THRESHOLD-01) without the line below. The emergency ceiling lowers the
-# EFFECTIVE threshold to what the genesis set supports (quorum(3) - 1 = 1) WITHOUT editing the
-# published schedule, exactly as that guard's own message instructs (--Xaere-pq-anchor-min-seals-max).
-# This does not weaken the post-quantum binding a follower checks: every anchor must still carry a
-# valid validator Falcon seal that verifies against the registry, and its digest must still bind the
-# certificate under the block hash; only the seal-COUNT floor (a proposer-liveness property relative
-# to the current set, not a history-verification property) is relaxed to one. Real anchor blocks
-# carry far more than one seal (measured 2026-09-12 on the live chain: 14 to 20 in total, seven to ten
-# per half since the certificate became hybrid), so all import cleanly. With the ceiling set the node
+# startup threshold guard (PqAnchorThresholdGuard) refuses an effective seal threshold above N - f of
+# that set (AERE-PQC-THRESHOLD-01; 3 at N=3) and, from the AIP-22 stage R height, one above its QBFT
+# quorum (AERE-PQC-THRESHOLD-02; 2 at N=3); a threshold at or above the quorum below that height only
+# gets a WARN. The schedule reaches K=6 (block 14,961,456) and K=7 (block 20,715,632), above both
+# bounds at N=3, so a from-genesis node refuses to start without the line below. The emergency ceiling
+# lowers the EFFECTIVE threshold to 1, a value below both bounds, WITHOUT editing the published
+# schedule, exactly as that guard's own message instructs (--Xaere-pq-anchor-min-seals-max).
+# It weakens one check of this follower (SPEC.md section 6.4): against an adversary holding every
+# classical validator key and no post-quantum key the follower kept the rewrite bound of a validator
+# below block 24,148,752, and from that block (AIP-22 stage R) its bound is 33 blocks where a
+# validator's is 32; but ONE leaked or misused validator post-quantum key makes this follower's
+# rewrite depth unbounded, where a validator at K=7 needs seven such keys. What is not weakened: every
+# anchor must still carry a valid validator Falcon seal that verifies against the registry, and its
+# digest must still bind the certificate under the block hash. Real anchor blocks carry at least one
+# valid seal (one or two on anchors from block 13,014,000 until the emergency ceiling was lifted on
+# 2026-08-14, three or more after that, at least seven per scheme since block 20,715,632), so all of
+# history imports at this floor of one. (Corrected 2026-10-27: until this date this comment said the
+# guard refuses a threshold at or above the quorum, gave 1 as quorum(3) - 1, said the ceiling does not
+# weaken what a follower checks and that real anchor blocks carry far more than one seal; RUN-A-NODE.md
+# and SPEC.md were corrected on 2026-10-26.) An empty AERE_ANCHOR_MIN_SEALS_CEILING keeps the default
+# of 1 below. With the ceiling set the node
 # shouts one ERROR per imported block by design (AERE-PQC-EMG-CEILING-01; one per anchor before patch 0008, measured
 # 2026-10-01); RUN-A-NODE.md says what that is, how to run without it once synced, and
 # what a real refusal looks like instead. A validator, which starts into the full set and

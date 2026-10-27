@@ -14,9 +14,10 @@
 // (0x0AE6 ML-KEM-768, 0x0AE7 Falcon HashToPoint) is confirmed NOT live on
 // mainnet, which is itself a published claim that should be falsifiable.
 //
-// Ground truth this script does NOT assert: consensus on chain 2800 is
-// classical secp256k1 ECDSA QBFT. These precompiles are an application and
-// account layer capability only.
+// Ground truth this script does NOT assert: anything about consensus on chain
+// 2800 (when this script was written it was classical secp256k1 ECDSA QBFT;
+// for the chain of today see SPEC.md; this comment dated on 2026-10-27).
+// These precompiles are an application and account layer capability only.
 // ---------------------------------------------------------------------------
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";

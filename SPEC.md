@@ -517,7 +517,7 @@ that also carries a valid Falcon seal [MEASURED 2026-09-05, 400 consecutive anch
 `anchor/consensus/common/.../PqAnchorV2.java`, `PqSchemeSchedule.java`; the public verifier
 `tools/verify-anchor.mjs`). The enforced minimum number of valid seals is a height
 schedule: 0 from 13,014,000 (warm-up), 3 from 13,034,000 (f+1 of the nine validators of that time; enforced on the fleet since
-2026-08-14), 6 from block 14,961,456 (of nine then, as many as the 2f+1 quorum at that size, and below the ten-validator quorum of seven from 2026-09-11), and **7 from block 20,715,632** (AIP-22 stage 1, as many as the 2f+1 quorum of the ten validators, the same count QBFT itself requires; below block 24,148,752 the seals proved those validators signed the block, not that it was decided, per the AIP-22 erratum of 2026-10-01, and from that block a certificate that carries the quorum of one round proves the decision) (source: `anchor/README.md`, "Scope boundary"; `RUN-A-NODE.md`, the anchor section).
+2026-08-14), 6 from block 14,961,456 (of nine then, as many as the QBFT quorum at that size (corrected 2026-10-27: this said the 2f+1 quorum, which at nine validators is five), and below the ten-validator quorum of seven from 2026-09-11), and **7 from block 20,715,632** (AIP-22 stage 1, as many as the 2f+1 quorum of the ten validators, the same count QBFT itself requires; below block 24,148,752 the seals proved those validators signed the block, not that it was decided, per the AIP-22 erratum of 2026-10-01, and from that block a certificate that carries the quorum of one round proves the decision) (source: `anchor/README.md`, "Scope boundary"; `RUN-A-NODE.md`, the anchor section).
 
 The defensible sentence, and the only form this document endorses: *every anchor block (every
 32nd block; every 128th from 17,225,968 to 20,746,736) does not
@@ -699,8 +699,10 @@ Semantics of each parameter (source: `PqAnchorConfig.java`):
   cap: a proposer includes every eligible seal it heard in time, so real anchor headers carry more
   than K (measured seal counts at K=3, N=7: 42 blocks with 4 seals, 36 with 5, 5 with 6; a
   Falcon-512 seal is 666 bytes) (source: `PqAnchorConfig.java`, `PROPERTY_MAX_SEALS` javadoc,
-  measurement dated 2026-08-07). Real anchor blocks carry three to nine seals (source:
-  `RUN-A-NODE.md`). *Note added 2026-10-20:* the cap in the block above is the archive node's own value
+  measurement dated 2026-08-07). Real anchor blocks carry at least one valid seal: one or two on anchors from block
+  13,014,000 until the emergency ceiling was lifted on 2026-08-14, three or more after that, and at least seven
+  per scheme since block 20,715,632 (source: `RUN-A-NODE.md`; *corrected 2026-10-27:* this sentence said three to
+  nine, which neither the anchors of the warm-up and of the emergency ceiling nor the ten-seal anchors of today fit). *Note added 2026-10-20:* the cap in the block above is the archive node's own value
   (nine); the validators run ten (the validator kit, `validator/README.md`). The cap only limits what a
   PROPOSER writes, so on a follower it is inert.
 - `aere.pq.anchor.disable`: local emergency de-arm; both rules off on this node; per-block disarm
@@ -1173,7 +1175,7 @@ the ceiling at 1, the follower's seal-COUNT requirement is 1 at every height, no
 NOT weakened: every anchor must still carry a digest that binds its certificate under the block
 hash, indices must still be strictly increasing, every carried seal is still Falcon-verified
 against the height-correct registry, and eligibility in the parent's validator set is still
-enforced. Real anchor blocks carry far more than one seal (3 to 9 when this section was written; 8 to 10 distinct Falcon-512 signers on each of 32 consecutive anchors measured on 2026-10-26, blocks 24,491,993 to 24,493,016), so all of history imports cleanly. The seal-count floor also bounds how much of history a leaked validator post-quantum key can rewrite for this follower (note of 2026-10-07 below; corrected 2026-10-26: this sentence called it a proposer-liveness property and not a history-verification property, which that note contradicts); a validator, which starts into the full set, does not set the ceiling (source:
+enforced. Real anchor blocks carry at least one valid seal (one or two on anchors from block 13,014,000 until the emergency ceiling was lifted on 2026-08-14: 83 of the 625 anchors of the warm-up, blocks 13,014,000 to 13,033,999, and later ones such as block 13,283,120; three or more after that; at least seven per scheme since block 20,715,632, with 8 to 10 distinct Falcon-512 signers on each of 32 consecutive anchors measured on 2026-10-26, blocks 24,491,993 to 24,493,016), so all of history imports at the follower's floor of one (corrected 2026-10-27: this sentence said far more than one seal, 3 to 9 when this section was written, which the anchors before 2026-08-14 do not fit). The seal-count floor also bounds how much of history a leaked validator post-quantum key can rewrite for this follower (note of 2026-10-07 below; corrected 2026-10-26: this sentence called it a proposer-liveness property and not a history-verification property, which that note contradicts); a validator, which starts into the full set, does not set the ceiling (source:
 `RUN-A-NODE.md`). An implementation that instead makes its threshold guard aware of the validator
 set it will have at the evaluated HEIGHT (rather than at startup) can enforce the full schedule
 end to end; the published Besu-based package does not do this today [NOT MEASURED: no such

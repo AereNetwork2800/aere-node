@@ -17,8 +17,10 @@ consensus post-quantum, and nothing in the precompile patches touches consensus.
 Consensus on chain 2800 is **hybrid post-quantum in a precise and limited sense**, by a separate
 mechanism: the QBFT header anchor in `anchor/` and `patches/0003`. Since 2026-08-14 every
 32nd block (an anchor block; every 128th from block 17,225,968 to block 20,746,736, see below) must carry, under its block hash, a certificate of valid post-quantum
-validator seals, and a node does not finalize an anchor block without it: at least three Falcon-512
-seals at first (f+1 of nine), six of nine, as many as the 2f+1 quorum, from block 14,961,456 (August 21,
+validator seals, and a validator does not finalize an anchor block without it (a node started from this package with
+`run-node.sh` lowers that count to one seal, at the cost stated in `SPEC.md` section 6.4; corrected 2026-10-27: this said
+"a node"): at least three Falcon-512
+seals at first (f+1 of nine), six of nine, as many as the QBFT quorum of nine (corrected 2026-10-27: this said the 2f+1 quorum, which at nine validators is five), from block 14,961,456 (August 21,
 2026), and **seven of ten per scheme, as many as the 2f+1 quorum of the ten validators, since block 20,715,632** (2026-09-29, AIP-22 stage 1; below block 24,148,752 the seals proved those validators signed the block, not that it was decided, per the AIP-22 erratum of 2026-10-01, and from that block a certificate that carries the quorum of one round proves the decision); since block 17,047,600 (2026-09-04) the certificate is
 **hybrid**, Falcon-512 AND SLH-DSA-SHA2-128s seals. From block 17,225,968 (schedule set on all nine
 validators on 2026-09-05) the anchor fell on every 128th block instead of every 32nd, with both
@@ -105,7 +107,7 @@ Both patches target upstream commit `d2032017bb3b8cb215a97303980a1e4a643f7180`, 
 | `patches/0010-aere-pq-round-bound-commit-seal.patch` | the fleet distribution of 2026-10-14: AIP-22 stage R, the round-bound post-quantum commit seal and the v3 anchor certificate, inert below the height `aere.pq.commitRoundBlock`, which is block 24,148,752 on chain 2800, in force there since 2026-10-24 (announced on 2026-10-22; not yet set at 2026-10-14), and 6,157,024 on testnet 28001 since 2026-10-14 | the tree after 0009 |
 
 `run-node.sh` applies 0001 and 0003 to 0010, in that order; 0002 is for the testnet only. A node
-built without 0008 stops at block 20,836,227. (Note added 2026-10-09: 0009 is not needed to follow
+built without 0008 follows the chain up to block 20,836,227 and refuses block 20,836,228. (Note added 2026-10-09: 0009 is not needed to follow
 the chain today; it keeps the recipe equal to what the fleet runs, see `RUN-A-NODE.md`. Note added
 2026-10-14: the same holds for 0010 while `aere.pq.commitRoundBlock` is unset on chain 2800, which
 `run-node.sh` does not set; when the founder sets that height, a node without 0010 stops at the block
@@ -317,4 +319,4 @@ able to trust without checking.
   well: every validator refuses a commit without a valid seal, and nine of the ten refuse any consensus message without
   one; the tenth, which runs the second client, applies the rule to proposal, prepare and round-change messages from
   AIP-22 stage 4, whose height is not yet set on chain 2800. On the testnet the second client's validator enforces
-  commits since block 1,314,403 and all four types since block 3,117,000 (SPEC section 2.6).)
+  commits since block 1,314,403 and all four types since block 3,117,000 (SPEC section 2.6).) (*Added 2026-10-27:* stage 4 is in force on chain 2800 since block 24,300,000, reached on 2026-10-25; from it the second client judges all four message types by their seals.)
