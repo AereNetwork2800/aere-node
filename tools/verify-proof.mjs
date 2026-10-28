@@ -109,7 +109,11 @@ export function local(env, notJson = null) {
   const text = String(JSON.stringify(st));
   const h = '0x' + crypto.createHash('sha256').update(Buffer.from(text, 'utf8')).digest('hex');
   const ok = h === sh.toLowerCase();
-  out.push(level('integrity', ok ? 'PASSED' : 'FAILED', ok ? `sha256(statement) == statementHash (${h.slice(0, 18)}..)` : `sha256(statement) is ${h.slice(0, 18)}.., not the statementHash ${sh.slice(0, 18)}..`));
+  // on a refusal the two values shown must visibly differ: the prefix runs to the first differing hex digit (a hash changed in its last
+  // digit printed as two identical 16-digit prefixes until 2026-10-28)
+  let d = 2; while (d < h.length && h[d] === sh.toLowerCase()[d]) d++;
+  const n = Math.max(18, d + 1), cut = (x) => x.slice(0, n) + (n < x.length ? '..' : '');
+  out.push(level('integrity', ok ? 'PASSED' : 'FAILED', ok ? `sha256(statement) == statementHash (${h.slice(0, 18)}..)` : `sha256(statement) is ${cut(h)}, not the statementHash ${cut(sh)}`));
   return { out, text: ok ? text : null };
 }
 

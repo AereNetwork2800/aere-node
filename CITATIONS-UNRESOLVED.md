@@ -13,7 +13,7 @@ Paths that DO resolve are written relative to a side-by-side checkout of the Aer
 repositories, so they begin with a repository name, for example
 `aere-contracts/contracts/pqc/AereCryptoRegistry.sol`.
 
-Unresolvable distinct paths in this repository: **23**.
+Unresolvable distinct paths in this repository: **22** (23 when measured on 2026-10-21; on 2026-10-28 `vectors/SURSE.md` was translated into English and no longer cites an internal tool, so its entry was removed).
 
 - `admission-params.json`  cited in: aere-node/validator/README.md
 - `aere-candidacy.json`  cited in: aere-node/RUN-A-NODE.md, aere-node/validator/README.md
@@ -33,7 +33,6 @@ Unresolvable distinct paths in this repository: **23**.
 - `registry-v3-20836228.json`  cited in: aere-node/validator/README.md
 - `RESULT.txt`  cited in: aere-node/SPEC.md
 - `scripts/deschise/antetul-osaka-e-al-lantului.sh`  cited in: aere-node/SPEC.md
-- `scripts/poarta-secrete.cjs`  cited in: aere-node/vectors/SURSE.md
 - `static-nodes.json`  cited in: aere-node/README.md, aere-node/validator/README.md
 - `strategie/VERIFICARE-FORMALA-2026-08-24.md`  cited in: aere-node/SPEC.md
 - `testnet-public/CITESTE-MA.md`  cited in: aere-node/SPEC.md
