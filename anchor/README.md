@@ -85,8 +85,10 @@ section) (Note added 2026-10-26: from block 24,148,752, AIP-22 stage R, a certif
 The threat it addresses is not "harvest now, decrypt later". A signature is public; there is nothing
 to harvest. The threat is **retroactive rewriting**: validator keys recovered later can be used to
 re-sign old blocks, and a chain whose history is authenticated only by ECDSA cannot distinguish the
-rewrite from the original. Binding a post-quantum certificate into the hash of every anchored header
-means a rewrite must also forge the post-quantum signatures.
+rewrite from the original. Binding the 32-byte digest of a post-quantum certificate into the hash of
+every anchored header, so that a node that validates refuses a certificate that does not match it,
+means a rewrite must also forge the post-quantum signatures (corrected 2026-10-28: this said the
+certificate itself is bound into the hash; it is its digest, SPEC.md 2.3).
 
 The threat is not ours to claim. It is the long-range attack, and the peer-reviewed treatment is
 Azouvi, Danezis and Nikolaenko, "Winkle: Foiling Long-Range Attacks in Proof-of-Stake Systems"
@@ -166,7 +168,7 @@ now pinned: change one byte of it and the digest no longer matches, and the head
 
 Updated 2026-08-29. The first publication of this directory, on 2026-08-11, was staged by hand and
 was never refreshed: by 29 August, 63 of the 78 files here had changed in the tree we actually run
-and 50 files had never been published at all. That is fixed at the root rather than by one copy —
+and 50 files had never been published at all. That is fixed at the root rather than by one copy:
 `aerenew/publish-bundle/stage-anchor.cjs` in the operator repository derives this directory from the authoritative overlay, refuses
 to run if the two files this README tells you to read first are missing, deletes what we removed
 rather than letting the published set grow monotonically, and stops on the secret-scanner's verdict
@@ -185,7 +187,7 @@ This matters more than the file list, so it is stated before it.
 |---|---|---|
 | Anchor certificate under the block hash | yes | **yes**, since block 13,014,000 |
 | Enforced minimum seals at an anchor height | yes | **yes**, 7 of 10 per scheme since 20,715,632 (6 from 14,961,456) |
-| Legacy per-block Falcon rule (`aere.falcon.forkBlock`) | yes | **no** — retired at the anchor block |
+| Legacy per-block Falcon rule (`aere.falcon.forkBlock`) | yes | **no**, retired at the anchor block |
 | Post-quantum seal on PREPARE, emission | yes | **yes**, since block 16,690,000 |
 | Post-quantum seal on PREPARE, enforcement | yes | **armed for block 17,700,000** (set 2026-09-05) |
 | Post-quantum seal on the PROPOSAL, emission | yes | **yes**, since block 16,620,000 |
@@ -205,7 +207,7 @@ This matters more than the file list, so it is stated before it.
 
 Everything not yet in force is **disarmed by absence or by height, never by a flag**: the properties that arm them
 are unset, and unset means never. Each refuses loudly on a value it cannot parse rather than booting
-a node that believes itself armed — a node that disarms itself because of a mistyped character looks
+a node that believes itself armed: a node that disarms itself because of a mistyped character looks
 exactly like a correctly configured one, right up to the day it matters. The tests for that
 behaviour are in this directory and they are the ones to read if you doubt the claim.
 
@@ -223,20 +225,20 @@ proposal without a valid Falcon seal from its own proposer does not open a round
 its own domain over (chainId, height, round, digest), so an honest proposal seal cannot be replayed
 as a vote nor a vote seal as a proposal - both directions are tested. The ROUND-CHANGE message
 carries its own seal since 2026-08-31 (its embedded justifications are coupled to PREPARE
-enforcement). What remains classical on chain 2800: node-level devp2p authentication, the ECDSA commit seals that every header still carries until AIP-22 stage 5, and the ECDSA commit seal that a commit carries besides its post-quantum seal. The validators are named in
+enforcement). What remains classical on chain 2800: node-level devp2p authentication, the ECDSA commit seals that every header still carries until AIP-22 stage 5, the ECDSA commit seal that a commit carries besides its post-quantum seal, and the ECDSA envelope that every consensus message still carries on the wire, whose form both clients judge but which, since block 24,300,000 (AIP-22 stage 4), no longer names its author (this sentence corrected on 2026-10-28: it did not name the envelope; AIP-22, note of 2026-10-27 under section 5). The validators are named in
 consensus by the post-quantum ids of AIP-22 since block 20,836,228 (stage 3, 2026-09-30); that code is in this directory.
 (Corrected 2026-10-22: until that date this sentence also listed validator identity as classical and said that the
 post-quantum identity was unarmed on chain 2800 and ran only on testnet 28001.)
 
 ### The files
 
-- `consensus/common/.../bft/` — the anchor itself: configuration, the digest, the seal cache and
+- `consensus/common/.../bft/`: the anchor itself: configuration, the digest, the seal cache and
   store, the producer that attaches seals, the Falcon registry that maps a validator to a key.
-- `consensus/qbft/.../headervalidationrules/` — the validation rules: the digest must match, the
+- `consensus/qbft/.../headervalidationrules/`: the validation rules: the digest must match, the
   seals must verify, and the rules must actually be wired into the validator chain.
-- `app/.../controller/` — where the rules are built and where the node refuses to start on a
+- `app/.../controller/`: where the rules are built and where the node refuses to start on a
   configuration that would produce headers its own fleet rejects.
-- tests — including the negative controls. A test that cannot fail is not a test, and several of
+- tests, including the negative controls. A test that cannot fail is not a test, and several of
   these exist specifically to prove the guards can fail.
 
 `BASE.txt` names the upstream commit. Applying these files to any other tree overwrites whatever

@@ -60,18 +60,26 @@
 // publish that ourselves), or that the RPC you use is honest about chain contents - bring your own
 // node and pass RPC=<your-url> to remove even that. The manifests can also be given from disk.
 //
-// Run it:
-//   npm install @noble/hashes @noble/curves
+// Run it (corrected 2026-10-28: this said `npm install @noble/hashes @noble/curves`, with no versions; npm installs the 2.x releases
+// today, which no longer export the subpaths this tool imports, so the tool stopped at its first import with exit 1 and an
+// ERR_PACKAGE_PATH_NOT_EXPORTED line, before reading anything from the chain: that exit is not a verdict about the chain):
+//   npm install                                 # with the package.json published beside this file (aere.network/tools/package.json)
+//   npm install @noble/hashes@1 @noble/curves@1 @noble/post-quantum@0.7   # or the same versions by hand
 //   node verify-anchor.mjs                      # 20 most recent anchors, manifests fetched from aere.network
-//   node verify-anchor.mjs 13921040             # 20 anchors ending at a chosen height
+//   node verify-anchor.mjs 13921040             # 20 anchors ending at a chosen height (the on-chain pin is proven under the state of
+//                                               # that height, which needs an endpoint that keeps it, an archive node; on the public
+//                                               # endpoints the pin is UNMEASURED and the exit is 2, the anchors still judged)
 //   ANCHORS=100 node verify-anchor.mjs          # more anchors
 //   MANIFESTS=./manifeste node verify-anchor.mjs   # manifests from a local directory instead of the site
 //   RPC=http://127.0.0.1:8545 node verify-anchor.mjs
 //   ANCHOR_V2_BLOCK=17047600 node verify-anchor.mjs   # the v2 height V (default: the chain's own, from the table; "none" = never)
 //
-// Exit 0 only when every leg holds on every anchor checked. Any failure is the finding. Exit 2 (since 2026-10-27): UNMEASURED, a line
-// that starts with "UNMEASURED:" says why: the endpoint serves another chain than CHAIN_ID or does not say which, or the manifests do
-// not load or are of another chain; nothing about the chain was judged, and that is not a finding about it.
+// Exit 0 only when every leg holds on every anchor checked. Any failure is the finding (exit 1). Exit 2: UNMEASURED, a line that
+// starts with "UNMEASURED:" or "NOT VERIFIED" says why, and it is not a finding about the chain: an on-chain pin that cannot be
+// proven on this endpoint (one that does not keep the state of that block: a historical height needs an archive endpoint, and the
+// anchors themselves can still have been judged OK), no anchor verified at all, or, since 2026-10-27, an endpoint of another chain
+// than CHAIN_ID or one that does not say which, or manifests that do not load or are of another chain, and then nothing about the
+// chain was judged (corrected 2026-10-28: this said exit 2 exists since 2026-10-27 and named only those last reasons).
 
 import { keccak_256 } from '@noble/hashes/sha3';
 import { sha256 } from '@noble/hashes/sha256';
@@ -123,8 +131,10 @@ const COMMIT_DOMAIN_2 = 'AERE-PQ-COMMIT-2';
 const ANCHOR_DOMAIN_V3 = 'AERE-PQ-ANCHOR-3';
 const MAX_ROUND = 1024;        // PqAnchorV3.MAX_ROUND in both clients; no QBFT round timer gets there
 const MAX_V3_ROWS = 64;
-// H_r per chain: UNSET on both chains at the time of writing (no v3 anchor exists on any live chain). When the fleet publishes H_r
-// for a chain it is written here, in the same hour, before H_r (D-372: the new verifier is published BEFORE the first v3 anchor).
+// H_r per chain: set on both chains, testnet 28001 from block 6,157,024 and chain 2800 from block 24,148,752 (reached on 2026-10-24);
+// when this line was first written neither was set and no v3 anchor existed on any live chain (corrected 2026-10-28: it still said
+// UNSET). When the fleet sets H_r for a chain it is written here, in the same hour, before H_r (the new verifier is published BEFORE
+// the first v3 anchor).
 // COMMIT_ROUND_BLOCK overrides (a height, or "none"); cloud-gateway/orar-ancore.mjs carries the same value for the consumers.
 const COMMIT_ROUND_DEFAULT = CHAIN_ID === 28001 ? 6157024 : 24148752;
 // 2026-10-27: the line above names 28001 and gives every OTHER id the H_r of 2800 (its form is read by the activation tools, so it stays

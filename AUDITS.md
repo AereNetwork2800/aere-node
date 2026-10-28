@@ -4,7 +4,7 @@
 purpose, and it stays here until it is no longer true. Everything below describes what we have
 verified ourselves, which is a weaker thing, and we do not want the difference blurred.
 
-Last updated: 2026-09-01.
+Last updated: 2026-10-28 (the sentence on the block hash and the certificate corrected that day).
 
 ---
 
@@ -12,7 +12,7 @@ Last updated: 2026-09-01.
 
 | scope | auditor | date | report |
 |---|---|---|---|
-| — | none | — | — |
+| none | none | none | none |
 
 There is nothing to put in this table yet. When there is, the full report goes here, including any
 findings we chose not to fix and why.
@@ -40,9 +40,11 @@ findings we chose not to fix and why.
 The post-quantum anchor is designed so you do not have to take our word for it: from block
 13,014,000 every 32nd block (every 128th from block 17,225,968 to block 20,746,736) carries a
 post-quantum certificate (Falcon-512, and from block 17,047,600 also SLH-DSA-SHA2-128s, at every
-128th block since block 20,746,736), and the block hash covers it. Since block 20,715,632 that
+128th block since block 20,746,736), and the block hash covers its 32-byte digest: the certificate itself is not under
+the hash, and a swapped or stripped one no longer matches the digest, so a node that validates refuses the anchor (SPEC.md
+2.3; corrected 2026-10-28: this said the block hash covers the certificate). Since block 20,715,632 that
 certificate requires at least seven valid seals of each scheme, as many as the quorum of the ten validators (six from block 14,961,456, six of nine validators then); below block 24,148,752 the seals proved those validators signed the block, not that it was decided (AIP-22 erratum, 2026-10-01), and from that block a certificate that carries the quorum of one round proves the decision. The verifier is
-public, the signatures are in the headers, and the check runs against any node — ours or your own.
+public, the signatures are in the headers, and the check runs against any node, ours or your own.
 
 ## Reporting a vulnerability
 

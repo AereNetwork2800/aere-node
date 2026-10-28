@@ -580,8 +580,9 @@ Correction added 2026-10-07: the sentence above ("protected by ECDSA alone, perm
 than what holds for a node with a reference point and, for a node without one, an overstatement:
 ECDSA is exactly what this adversary holds. History below block 13,014,000 carries no certificates
 of its own and the anchor cannot reach backwards; what covers it is the hash chain. Every block hash
-covers its parent's hash, and an anchor's hash covers its certificate, whose seals sign the parent's
-hash, so a rewrite at ANY height changes every hash above it. A node that holds, from outside the
+covers its parent's hash, and an anchor's hash covers the 32-byte digest of its certificate (section
+2.3; this clause corrected on 2026-10-28: it said the hash covers the certificate), whose seals sign
+the parent's hash, so a rewrite at ANY height changes every hash above it. A node that holds, from outside the
 sync, the height and block hash of one recent honest anchor (a reference point) therefore refuses
 every history that diverges at or below that anchor, since no such history reaches the reference
 with the same hash; above the reference the bound of this section applies (at most 32 blocks, the

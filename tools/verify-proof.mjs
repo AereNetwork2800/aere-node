@@ -19,10 +19,25 @@
 //                 manifests); the header of the anchor's parent is re-encoded and must hash to the parent hash those seals signed;
 //                 that header's state root then anchors a Merkle proof (eth_getProof) that the AereNotary contract (its code hash
 //                 pinned below) holds this statementHash, and the time it was first seen. The endpoint is only a courier: a header,
-//                 a proof or a value it altered would not match the certified hash.
+//                 a proof or a value it altered would not match the certified hash. A courier of another chain (its eth_chainId is
+//                 not the chain checked) or one that does not say which chain it serves is UNMEASURED, by name (since 2026-10-27;
+//                 until then it made the anchor verifier accuse a healthy chain and this level FAILED)
+//   5 witness     (2026-10-18, the Proof line: a Bitcoin witness for every notarization) present when the envelope carries
+//                 `bitcoinWitness` (written by tools/aere-quantum-shield/martor-notar-dovada.mjs), or when the file IS such a witness
+//                 (format aere-notar-martor-1): the leaf (this statementHash as the chain recorded its notarization) hashes as recorded,
+//                 its Merkle inclusion proof leads to the lot's root, the .ots bytes are an OpenTimestamps proof FOR that root, and the
+//                 proof's restricted evaluation leads to the Merkle root of a Bitcoin block. Offline the level is UNMEASURED
+//                 (ots-header-not-chain-checked: nothing dates anything without a header); PASSED needs --btc-antet <80-byte header of
+//                 that block> or --live (two public explorers that must agree). What PASSED proves: the notarization existed no later
+//                 than that Bitcoin block's time. The judge is martor-notar-verifica.mjs, looked for in AERE_MARTOR_VERIFICA, beside
+//                 this file, then ../tools/aere-quantum-shield/; when it is not here the level is UNMEASURED and names `ots verify`.
 //
-// Usage:  node verify-proof.mjs <envelope.json> [--rpc <url>] [--chain 2800|28001] [--notary <address>] [--manifests <url|dir>] [--json]
+// Usage:  node verify-proof.mjs <envelope.json> [--rpc <url>] [--chain 2800|28001] [--notary <address>] [--manifests <url|dir>]
+//                               [--live] [--btc-antet <80-byte hex>] [--offline] [--json]
 // Exit:   0 every level present passed; 1 a level present failed; 2 a level present could not be measured here (or is pending).
+// --offline (2026-10-18): nothing leaves this machine. Form, integrity and signature are judged as always; a notarization the
+//   envelope claims is reported UNMEASURED by name (never dropped, never passed); the Bitcoin witness is judged as far as its local
+//   judge can without a header. This is the mode the browser page runs (deploy/website/verify.html bundles judge() below).
 //
 // The notary stores the block TIME of the first sighting (block.timestamp), not a block number. The block that holds the first
 // sighting is located through the endpoint's logs and reported as such (it is not part of what is certified).
@@ -59,7 +74,7 @@ export function rlpEncode(x) {
   return Buffer.concat([encLen(b.length, 0x80), b]);
 }
 const scalar = (h) => { const n = BigInt(h); return n === 0n ? Buffer.alloc(0) : hexb(n.toString(16)); };
-/** the hash the chain gives a header: QBFT strips the committed seals and zeroes the round before hashing (CLAUDE.md s.2) */
+/** the hash the chain gives a header: QBFT strips the committed seals and zeroes the round before hashing (aere-node SPEC.md 2.3) */
 export function onchainHash(b) {
   const e = rlpDecode(hexb(b.extraData));
   const extra = rlpEncode([e[0], e[1], e[2], Buffer.alloc(0), []]);
@@ -80,7 +95,7 @@ export { rlpDecode, mptGet };
 const level = (name, state, detail, extra) => ({ level: name, state, detail, ...(extra || {}) });
 
 // ---------- levels 1 and 2 ----------
-function local(env, notJson = null) {
+export function local(env, notJson = null) {
   const out = [];
   const obj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
   const formOk = obj(env) && obj(env.statement)
@@ -102,7 +117,7 @@ function local(env, notJson = null) {
 /** does this Node.js verify ML-DSA at all (OpenSSL 3.5)? asked once, by making a key: the answer is the runtime's, not a version string's */
 let mlDsaHere = null;
 const canMlDsa = () => { if (mlDsaHere === null) { try { crypto.generateKeyPairSync('ml-dsa-44'); mlDsaHere = true; } catch { mlDsaHere = false; } } return mlDsaHere; };
-function signature(env, text) {
+export function signature(env, text) {
   if (env.signature === undefined || env.signature === null) return level('signature', 'ABSENT', 'the envelope carries no signature');
   const s = env.signature;
   if (typeof s !== 'object' || Array.isArray(s)) return level('signature', 'FAILED', 'the signature field is not an object {scheme, publicKey, signature}');
@@ -130,20 +145,41 @@ function signature(env, text) {
 // ---------- level 4 ----------
 export async function finality(env, o) {
   if (!o.rpcGiven && !env.notarization) return level('finality', 'ABSENT', 'no notarization claimed and no --rpc given');
+  // offline (2026-10-18): a claim is a claim; it is reported as not measured here, by name, never dropped and never passed
+  if (o.offline) return level('finality', 'UNMEASURED', `offline: the notarization this envelope claims (chain ${(env.notarization && env.notarization.chainId) || o.chain}) was not checked; this level needs the chain: run the reference verifier with the network (node verify-proof.mjs <file>)`);
   const rpc = async (method, params) => {
     const r = await fetch(o.rpc, { method: 'POST', headers: { 'content-type': 'application/json', 'user-agent': 'aere-verify-proof/1' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
     const j = await r.json(); if (j.error) throw new Error(method + ': ' + (j.error.message || JSON.stringify(j.error))); return j.result;
   };
+  // (0) 2026-10-27 (R9-S2): which chain the endpoint serves, read before anything else. A courier of ANOTHER chain says nothing about
+  // chain o.chain: the level is UNMEASURED, named, never FAILED. Until this date the question was not asked, verify-anchor.mjs measured
+  // the other chain's grid and reported a healthy chain as "not anchoring on a regular grid", and this level FAILED: the envelope
+  // INVALID, on an endpoint that had only been given for the wrong chain.
+  let served;
+  try { served = Number(BigInt(await rpc('eth_chainId', []))); }
+  catch (e) { return level('finality', 'UNMEASURED', `the endpoint ${o.rpc} did not say which chain it serves (eth_chainId: ${String(e && e.message).slice(0, 100)}); nothing about chain ${o.chain} was measured`); }
+  if (served !== o.chain) return level('finality', 'UNMEASURED', `the endpoint ${o.rpc} serves chain ${served}, not chain ${o.chain}: nothing about chain ${o.chain} was measured there (give --rpc an endpoint of chain ${o.chain})`);
   // (a) the chain's most recent anchor, verified by verify-anchor.mjs, which reports the parent hash its seals signed
-  const report = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'aere-proof-')), 'anchor.json');
-  const va = await new Promise((ok) => {
-    const c = spawn(process.execPath, [path.join(HERE, 'verify-anchor.mjs')], { cwd: HERE,
-      env: { ...process.env, RPC: o.rpc, CHAIN_ID: String(o.chain), MANIFESTS: o.manifests, ANCHORS: '1', PROPOSER_HEADERS: '2', ANCHOR_REPORT: report } });
-    let out = ''; c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; });
-    c.on('error', (e) => ok({ code: null, out: String(e.message) })); c.on('close', (code) => ok({ code, out }));
-  });
-  let rep = null; try { rep = JSON.parse(fs.readFileSync(report, 'utf8')); } catch { rep = null; }
-  const tail = va.out.trim().split('\n').slice(-2).join(' | ').slice(0, 220);
+  // the report lives in a temporary directory that is removed on every path once it is read (2026-10-21: until then each online
+  // finality check left one aere-proof-* directory behind; 296 of them after one stranger's pass)
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aere-proof-'));
+  const report = path.join(tmpDir, 'anchor.json');
+  let va, rep = null;
+  try {
+    va = await new Promise((ok) => {
+      const c = spawn(process.execPath, [path.join(HERE, 'verify-anchor.mjs')], { cwd: HERE,
+        env: { ...process.env, RPC: o.rpc, CHAIN_ID: String(o.chain), MANIFESTS: o.manifests, ANCHORS: '1', PROPOSER_HEADERS: '2', ANCHOR_REPORT: report } });
+      let out = ''; c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; });
+      c.on('error', (e) => ok({ code: null, out: String(e.message) })); c.on('close', (code) => ok({ code, out }));
+    });
+    try { rep = JSON.parse(fs.readFileSync(report, 'utf8')); } catch { rep = null; }
+  } finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
+  // the last two MESSAGES of verify-anchor.mjs: a line that starts with blanks continues the one before it (its FAIL lines wrap), so it is
+  // joined to it with a space, and only distinct messages are separated by ' | ' (2026-10-27, R9-S2: until then a wrapped sentence was
+  // cut in the middle, "which is not a |       multiple of 32")
+  const mesaje = [];
+  for (const l of va.out.replace(/\r/g, '').split('\n')) { if (!l.trim()) continue; if (/^\s/.test(l) && mesaje.length) mesaje[mesaje.length - 1] += ' ' + l.trim(); else mesaje.push(l.trim()); }
+  const tail = mesaje.slice(-2).join(' | ').slice(0, 220);
   // exit 1 is a verdict only with verify-anchor's own verdict line: Node also exits 1 when the tool cannot start (a dependency not
   // installed: ERR_MODULE_NOT_FOUND), and that is not a failure of the chain (2026-09-29)
   const verdictLine = /^(FAIL:|PROBLEMS:)/m.test(va.out);
@@ -192,6 +228,65 @@ export async function finality(env, o) {
 }
 
 // ---------- main ----------
+// ---------- level 5: the Bitcoin witness (martor-notar-verifica.mjs, one judge, never a second copy of it here) ----------
+export const FORMAT_MARTOR = 'aere-notar-martor-1';
+async function modulMartor() {
+  const candidati = [process.env.AERE_MARTOR_VERIFICA, path.join(HERE, 'martor-notar-verifica.mjs'), path.join(HERE, '..', 'tools', 'aere-quantum-shield', 'martor-notar-verifica.mjs')].filter(Boolean);
+  for (const c of candidati) { if (!fs.existsSync(c)) continue; try { const m = await import(pathToFileURL(c).href); if (typeof m.verificaMartor === 'function') return { m, cale: c }; } catch (e) { return { eroare: `${c}: ${String(e.message).slice(0, 120)}` }; } }
+  return { lipsa: candidati };
+}
+export async function witness(w, statementHash, o) {
+  const mod = await modulMartor();
+  if (mod.eroare) return level('witness', 'UNMEASURED', 'the Bitcoin witness judge does not load here: ' + mod.eroare);
+  if (!mod.m) return level('witness', 'UNMEASURED', `the Bitcoin witness judge (martor-notar-verifica.mjs) is not beside this verifier (looked in AERE_MARTOR_VERIFICA, ${HERE}, ../tools/aere-quantum-shield); the lot root can still be checked with the OpenTimestamps client: ots verify -d <rootHash without 0x> <lot .ots> (martor-notar-dovada.mjs --ots-separat writes it)`);
+  let r; try { r = await mod.m.verificaMartor(w, { statementHash, live: !!o.live, btcAntet: o.btcAntet || null }); }
+  catch (e) { return level('witness', 'UNMEASURED', 'the Bitcoin witness judge stopped: ' + String(e && e.message).slice(0, 160)); }
+  return level('witness', r.state, (r.reason ? r.reason + ': ' : '') + r.detail, { reason: r.reason || null, bitcoin: r.bitcoin || null });
+}
+
+// ---------- the judgement, one function ----------
+// 2026-10-18 (B12, the Proof line): the whole judgement moved out of main() into judge(), exported, so that the browser page
+// (deploy/website/verify.html, built by construieste-verificatorul-browser.mjs) runs THIS code, bundled, and not a second copy of
+// it that could diverge. main() is the command line around it and prints exactly what it printed before.
+/** a standalone witness file (format aere-notar-martor-1) is not an envelope: it is judged on its own level, and, since it names a
+ *  notarization, on finality for the hash it witnesses (the chain's certified state must hold that hash, or the witness covers nothing) */
+export const witnessFile = (env) => !!(env && typeof env === 'object' && !Array.isArray(env) && env.format === FORMAT_MARTOR && env.leaf && typeof env.leaf === 'object' && typeof env.leaf.hash === 'string');
+/** the options of one judgement. The chain: opt.chain if given; otherwise the chain the envelope's notarization declares, when it is a
+ *  known chain; otherwise 2800. (Before 2026-09-27 an envelope notarized on 28001, checked without --chain, was looked up on 2800 and
+ *  reported INVALID.) The notary stays the known contract of that chain (or opt.notary): an address written in the envelope is never
+ *  trusted as the notary. `offline`: nothing leaves this machine; the levels that need the chain are reported UNMEASURED by name. */
+export function options(env, opt = {}) {
+  const declared = env && typeof env === 'object' && (witnessFile(env) ? Number(env.chainId) : env.notarization && Number(env.notarization.chainId));
+  const chain = Number(opt.chain || (declared && NOTARY[declared] ? declared : 2800));
+  if (!NOTARY[chain]) throw new Error('unknown chain ' + chain + ' (2800 or 28001)');
+  if (opt.offline && (opt.rpc || opt.live)) throw new Error('--offline excludes --rpc and --live: offline, nothing is read from the chain or from Bitcoin');
+  return { chain, rpcGiven: !!opt.rpc, rpc: opt.rpc || RPC_DEFAULT[chain], notary: (opt.notary || NOTARY[chain]).toLowerCase(),
+    manifests: opt.manifests || MANIFESTS_DEFAULT[chain], live: !!opt.live, btcAntet: opt.btcAntet || null, offline: !!opt.offline };
+}
+/** every level present, the verdict, and the exit code main() would give: 0 all passed, 1 a level failed, 2 one could not be measured */
+export async function judge(env, o, notJson = null) {
+  const martorSingur = witnessFile(env);
+  let levels;
+  if (martorSingur) {
+    levels = [await witness(env, env.leaf.hash, o)];
+    levels.push(await finality({ statementHash: String(env.leaf.hash), notarization: { chainId: o.chain, txHash: env.leaf.txHash } }, o));
+  } else {
+    const l = local(env, notJson);
+    levels = [...l.out];
+    if (l.text && env && typeof env === 'object') { levels.push(signature(env, l.text)); levels.push(await finality(env, o)); if (env.bitcoinWitness !== undefined) levels.push(await witness(env.bitcoinWitness, env.statementHash, o)); }
+  }
+  const failed = levels.some((x) => x.state === 'FAILED');
+  const unmeasured = levels.some((x) => x.state === 'UNMEASURED' || x.state === 'PENDING');
+  const verdict = failed ? 'INVALID' : unmeasured ? 'PARTIAL' : 'VALID';
+  const shown = martorSingur ? String(env.leaf.hash) : env && typeof env === 'object' && typeof env.statementHash === 'string' ? env.statementHash : null;
+  return { verdict, statementHash: shown, levels, exitCode: failed ? 1 : unmeasured ? 2 : 0 };
+}
+/** the text of a file, as an envelope: JSON (a leading byte order mark is skipped), or `notJson` naming why it is not */
+export function parseEnvelope(raw) {
+  try { return { env: JSON.parse(raw.charCodeAt(0) === 0xFEFF ? raw.slice(1) : raw), notJson: null }; }
+  catch (e) { return { env: undefined, notJson: 'the file is not JSON (' + String(e.message).split('\n')[0].slice(0, 80) + ')' }; }
+}
+
 // 2026-10-02 (AIP-24, L1): the finality path and its helpers are exported so that verify-shield.mjs (tools/aere-quantum-shield)
 // judges a period head H_n through the SAME function, on a live endpoint or on a captured package replayed locally, instead of a
 // second copy of this logic. Run as a program, this file behaves exactly as before; imported, it runs nothing.
@@ -199,31 +294,20 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 async function main() {
 const args = process.argv.slice(2);
 const opt = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : null; };
-const file = args.find((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1].startsWith('--') && args[i - 1] !== '--json'));
-if (!file) { console.error('usage: node verify-proof.mjs <envelope.json> [--rpc <url>] [--chain 2800|28001] [--notary <address>] [--manifests <url|dir>] [--json]'); stop(2); }
+const FARA_VALOARE = new Set(['--json', '--live', '--offline']);
+const file = args.find((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1].startsWith('--') && !FARA_VALOARE.has(args[i - 1])));
+if (!file) { console.error('usage: node verify-proof.mjs <envelope.json> [--rpc <url>] [--chain 2800|28001] [--notary <address>] [--manifests <url|dir>] [--live] [--btc-antet <hex>] [--offline] [--json]'); stop(2); }
 let raw; try { raw = fs.readFileSync(file, 'utf8'); } catch (e) { console.error('the envelope cannot be read: ' + e.message); stop(2); }
-// a file that opens and is not JSON is not an envelope: refused at the form level, by name (a leading byte order mark is skipped)
-let env, notJson = null; try { env = JSON.parse(raw.charCodeAt(0) === 0xFEFF ? raw.slice(1) : raw); } catch (e) { env = undefined; notJson = 'the file is not JSON (' + String(e.message).split('\n')[0].slice(0, 80) + ')'; }
-// The chain: --chain if given; otherwise the chain the envelope's notarization declares, when it is a known chain; otherwise 2800.
-// (Before 2026-09-27 an envelope notarized on 28001, checked without --chain, was looked up on 2800 and reported INVALID.) The
-// notary stays the known contract of that chain (or --notary): an address written in the envelope is never trusted as the notary.
-const declared = env && typeof env === 'object' && env.notarization && Number(env.notarization.chainId);
-const chain = Number(opt('--chain') || (declared && NOTARY[declared] ? declared : 2800));
-if (!NOTARY[chain]) { console.error('unknown chain ' + chain + ' (2800 or 28001)'); stop(2); }
-const o = { chain, rpcGiven: !!opt('--rpc'), rpc: opt('--rpc') || RPC_DEFAULT[chain], notary: (opt('--notary') || NOTARY[chain]).toLowerCase(),
-  manifests: opt('--manifests') || MANIFESTS_DEFAULT[chain] };
-const l = local(env, notJson);
-const levels = [...l.out];
-if (l.text && env && typeof env === 'object') { levels.push(signature(env, l.text)); levels.push(await finality(env, o)); }
-const failed = levels.some((x) => x.state === 'FAILED');
-const unmeasured = levels.some((x) => x.state === 'UNMEASURED' || x.state === 'PENDING');
-const verdict = failed ? 'INVALID' : unmeasured ? 'PARTIAL' : 'VALID';
-const shown = env && typeof env === 'object' && typeof env.statementHash === 'string' ? env.statementHash : null;
-if (args.includes('--json')) console.log(JSON.stringify({ verdict, statementHash: shown, levels }, null, 1));
+// a file that opens and is not JSON is not an envelope: refused at the form level, by name
+const { env, notJson } = parseEnvelope(raw);
+let o; try { o = options(env, { chain: opt('--chain'), rpc: opt('--rpc'), notary: opt('--notary'), manifests: opt('--manifests'), live: args.includes('--live'), btcAntet: opt('--btc-antet'), offline: args.includes('--offline') }); }
+catch (e) { console.error(e.message); stop(2); }
+const r = await judge(env, o, notJson);
+if (args.includes('--json')) console.log(JSON.stringify({ verdict: r.verdict, statementHash: r.statementHash, levels: r.levels }, null, 1));
 else {
   console.log(`AERE Proof Protocol - ${path.basename(file)}`);
-  for (const x of levels) console.log(`  [${x.state.padEnd(10)}] ${x.level}: ${x.detail}`);
-  console.log(`VERDICT: ${verdict}`);
+  for (const x of r.levels) console.log(`  [${x.state.padEnd(10)}] ${x.level}: ${x.detail}`);
+  console.log(`VERDICT: ${r.verdict}`);
 }
-process.exitCode = failed ? 1 : unmeasured ? 2 : 0;
+process.exitCode = r.exitCode;
 }
