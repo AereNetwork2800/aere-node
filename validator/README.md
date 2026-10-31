@@ -503,9 +503,7 @@ safety.
 
 ### 7c. Post-quantum seals on consensus messages (live since September 2026)
 
-Every 32nd block carries a post-quantum certificate under its hash. The blocks between anchors carry
-no Falcon seal of their own, and their validity at import rests on ECDSA, so the measured depth a
-fabricated segment could reach before an anchor stops it is **31 consecutive blocks**.
+Every 32nd block carries a post-quantum certificate under its hash. The blocks between anchors carry no certificate of their own; below block 25,080,000 their validity at import rested on the ECDSA commit quorum, and from it (AIP-22 stage 5) on the Falcon-512 seal of their proposer, so a fabricated segment stops at the next anchor: the depth measured below block 25,080,000 with classical keys was **31 consecutive blocks**, and the bound derived from the anchor rule, for a node that requires a quorum of seals in the certificate, was 33 blocks below block 24,148,752 (32 plus the sealed-sibling exception) and is 32 from it, where that quorum must be of one round: the latest anchor and the 31 after it (SPEC.md 3.1; from block 25,080,000 such a segment takes the post-quantum key of one validator, not measured); for the published follower, with its ceiling at 1, the bound stays 33 against an adversary without a post-quantum key, and one leaked or misused post-quantum key of a validator makes the depth unbounded (SPEC.md 6.4).
 
 Beyond the anchors, each of the four QBFT messages (proposal, prepare, commit, round-change) carries a
 Falcon-512 seal of its author, each under its own domain. On chain 2800 the nine Besu-derived
@@ -539,8 +537,7 @@ admits you, and the same emission and enforcement heights as the fleet, which th
 A validator whose seals are refused does not fork and does not accept anything wrong: it loses its
 turn as proposer, and the chain continues without it as long as a quorum of the others can seal.
 
-**What we do not claim.** Since block 24,300,000 (AIP-22 stage 4) every validator attributes a consensus vote only through its verified post-quantum seal, but headers still carry ECDSA commit seals until AIP-22 stage 5, so AERE is
-not a "fully post-quantum consensus" and we do not describe it as one. What you can verify yourself,
+**What we claim, and what we do not.** Since block 25,080,000 (AIP-22 stage 5) headers no longer carry ECDSA commit seals and, since block 24,300,000 (AIP-22 stage 4), every vote counts only with the verified post-quantum seal of its author, and a commit still carries the ECDSA commit seal of its validator as an additional check, which we call post-quantum consensus. We do not claim a post-quantum transport (the peer-to-peer transport is still authenticated by secp256k1), the ten validators are run by one operator, and no third party has audited it yet. What you can verify yourself,
 without taking our word for it, is the anchor certificate at every 32nd block, with the public
 verifier.
 
