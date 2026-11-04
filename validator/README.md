@@ -510,7 +510,7 @@ Falcon-512 seal of its author, each under its own domain. On chain 2800 the nine
 validators refuse a message without a valid seal: COMMIT from block 17,250,000, PROPOSAL from
 17,400,000, ROUND-CHANGE from 17,550,000 and PREPARE from 17,700,000. The tenth validator, which runs
 the second client, refuses a COMMIT without one from block 18,131,633 and applies the other three
-types since block 24,300,000 (AIP-22 stage 4, 2026-10-25). Each message has two switches, passed like
+types since block 24,300,000 (AIP-22 stage 4, 2026-10-25) (corrected 2026-11-04: from block 24,300,000 until 2026-10-31 12:27Z one path of the second client took the author of a proposal that named a height below 24,300,000 from its ECDSA envelope, as the correction of 2026-11-01 to rule 3 of AIP-22 says). Each message has two switches, passed like
 the anchor properties:
 
 | property | what it does |
