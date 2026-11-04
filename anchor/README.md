@@ -203,6 +203,8 @@ This matters more than the file list, so it is stated before it.
 | Checkpoint option, a header rule that refuses another hash at a checkpoint height (AIP-22 stage 4, `aere.pq.checkpoint`) | yes (added 2026-09-23) | **no**; not configured anywhere |
 | Headers without ECDSA committed seals, sealed by the proposer's post-quantum seal as extraData element 6 (AIP-22 stage 5, `aere.pq.headerBlock`, guards AERE-PQC-HDR-01/02) | yes (added 2026-09-23) | **yes**, since block 25,080,000 (2026-10-30); on testnet 28001 since block 3,131,000 (in its corrected form since 2026-09-26) |
 | The hybrid (SLH-DSA) seal of a commit judged, from the v3 key height, with the key of the v3 epoch in force (a rotated row signs with its new key) | yes (corrected 2026-09-23) | **yes**, since block 20,836,228 (the v3 epoch of chain 2800); on testnet 28001 since 2026-09-23 22:51Z |
+| A validator does not prepare a proposal whose header names another round than its message (from `aere.pq.finalityBlock`, or `aere.pq.headerBlock` where that comes first; patch 0011) | yes (added 2026-11-04) | **yes**, since 2026-11-04, on the nine validators of the primary client |
+| The journal of a validator's own decisions, judged again at startup (rule D, patch 0011) | yes (added 2026-11-04) | **yes**, since 2026-11-04, on the nine validators of the primary client |
 
 Everything not yet in force is **disarmed by absence or by height, never by a flag**: the properties that arm them
 are unset, and unset means never. Each refuses loudly on a value it cannot parse rather than booting

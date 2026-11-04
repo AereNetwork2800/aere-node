@@ -16,7 +16,8 @@
  *
  * This file was modified by contributors to the Aere Network, as required by section 4(b) of the
  * Apache License 2.0. The copyright header above is the upstream one and is left exactly as it was
- * found, as section 4(c) requires. The change itself is in patches/0010-aere-pq-round-bound-commit-seal.patch.
+ * found, as section 4(c) requires. The change itself is in patches/0008-aere-pq-aip22.patch.
+ * Further changes are in patches/0011-aere-pq-decided-consensus-and-hardening.patch.
  */
 package org.hyperledger.besu.consensus.qbft.adaptor;
 
@@ -38,6 +39,7 @@ import org.hyperledger.besu.ethereum.core.BlockHeader;
 import java.time.Clock;
 import java.util.Collection;
 import java.util.Optional;
+import java.util.function.LongSupplier;
 
 /** Besu implementation of QbftFinalState for maintaining the state of a QBFT network. */
 public class QbftFinalStateImpl implements QbftFinalState {
@@ -51,6 +53,7 @@ public class QbftFinalStateImpl implements QbftFinalState {
   private final QbftBlockCreatorFactory blockCreatorFactory;
   private final Clock clock;
   private final AereDecidedHead aereDecided;
+  private final LongSupplier aereHeadNumber;
 
   /**
    * Constructs a new QBFT final state.
@@ -116,6 +119,51 @@ public class QbftFinalStateImpl implements QbftFinalState {
       final QbftBlockCreatorFactory blockCreatorFactory,
       final Clock clock,
       final AereDecidedHead aereDecided) {
+    this(
+        validatorProvider,
+        nodeKey,
+        localAddress,
+        proposerSelector,
+        validatorMulticaster,
+        roundTimer,
+        blockTimer,
+        blockCreatorFactory,
+        clock,
+        aereDecided,
+        null);
+  }
+
+  /**
+   * Constructs a new QBFT final state for a validator with AERE rule D and the chain head's number
+   * (D-571): isLocalNodeValidator looks for this node in the set of getValidators() as
+   * AerePqIdentity.local names it at the height that set seals (D + 1 under rule D, the head + 1
+   * otherwise), never by its link in any installed epoch.
+   *
+   * @param validatorProvider the validator provider
+   * @param nodeKey the node key
+   * @param localAddress the local address
+   * @param proposerSelector the proposer selector
+   * @param validatorMulticaster the validator multicaster
+   * @param roundTimer the round timer
+   * @param blockTimer the block timer
+   * @param blockCreatorFactory the block creator factory
+   * @param clock the clock
+   * @param aereDecided the node's decided head, or null for upstream behaviour
+   * @param aereHeadNumber the chain head's number, or null (then D + 1, or the latest epoch's
+   *     naming)
+   */
+  public QbftFinalStateImpl(
+      final ValidatorProvider validatorProvider,
+      final NodeKey nodeKey,
+      final Address localAddress,
+      final ProposerSelector proposerSelector,
+      final ValidatorMulticaster validatorMulticaster,
+      final RoundTimer roundTimer,
+      final BlockTimer blockTimer,
+      final QbftBlockCreatorFactory blockCreatorFactory,
+      final Clock clock,
+      final AereDecidedHead aereDecided,
+      final LongSupplier aereHeadNumber) {
     this.validatorProvider = validatorProvider;
     this.nodeKey = nodeKey;
     this.localAddress = localAddress;
@@ -126,6 +174,7 @@ public class QbftFinalStateImpl implements QbftFinalState {
     this.blockCreatorFactory = blockCreatorFactory;
     this.clock = clock;
     this.aereDecided = aereDecided;
+    this.aereHeadNumber = aereHeadNumber;
   }
 
   /**
@@ -187,7 +236,30 @@ public class QbftFinalStateImpl implements QbftFinalState {
     if (aereDecided != null && aereDecided.belowFloor()) {
       return false;
     }
-    return getValidators().stream().anyMatch(a -> AerePqIdentity.isLocal(a, localAddress));
+    // AERE D-571: this node is looked for as AerePqIdentity.local names it at the height the
+    // set above seals, never by its link in any installed epoch
+    final long aereHeight = aereSetHeight();
+    return getValidators().stream()
+        .anyMatch(a -> AerePqIdentity.isLocal(a, localAddress, aereHeight));
+  }
+
+  /**
+   * The height the set of getValidators() seals (AERE D-571): D + 1 when rule D governs (the same
+   * condition as getValidators), otherwise the chain head + 1; without a head supplier, the latest
+   * epoch's naming (Long.MAX_VALUE).
+   *
+   * @return the height
+   */
+  private long aereSetHeight() {
+    if (aereDecided != null
+        && aereDecided.provable(aereDecided.decided().number() + 1)
+        && aereDecided.decidedHeader().isPresent()) {
+      return aereDecided.decided().number() + 1;
+    }
+    if (aereHeadNumber != null) {
+      return aereHeadNumber.getAsLong() + 1;
+    }
+    return Long.MAX_VALUE;
   }
 
   /**

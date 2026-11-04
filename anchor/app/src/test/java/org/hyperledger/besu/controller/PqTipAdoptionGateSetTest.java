@@ -21,6 +21,7 @@ import org.hyperledger.besu.consensus.common.bft.BftHelpers;
 import org.hyperledger.besu.consensus.common.bft.FalconSeal;
 import org.hyperledger.besu.consensus.common.bft.PqAnchor;
 import org.hyperledger.besu.consensus.common.bft.PqAnchorConfig;
+import org.hyperledger.besu.consensus.common.bft.PqRegistryV3;
 import org.hyperledger.besu.consensus.common.bft.PqSealCache;
 import org.hyperledger.besu.consensus.common.bft.blockcreation.PqAnchorProducer;
 import org.hyperledger.besu.consensus.common.validator.ValidatorProvider;
@@ -181,6 +182,81 @@ class PqTipAdoptionGateSetTest {
             adopted, g.wouldRefuseCount(), log.gateLines())
         .isTrue();
     assertThat(g.wouldRefuseCount()).as("gate lines %s", log.gateLines()).isZero();
+  }
+
+  // ------------------------------------------------------------------------------------------------------------------
+  // D-571: "is this node a validator of h" is asked with this node's identity AT h (AerePqIdentity.local), not with its
+  // link in any installed epoch. Epoch A (bind H = H_id) links id I0 to this node's key K; epoch B (bind BOUND) moves
+  // that link to another key. set(h) is the ids, I0 among them.
+  // ------------------------------------------------------------------------------------------------------------------
+
+  private static final Address K = Address.fromHexString("0x00000000000000000000000000000000000000e0");
+  private static final Address MOVED = Address.fromHexString("0x00000000000000000000000000000000000000e1");
+  private static final Address I0 = Address.fromHexString("0x00000000000000000000000000000000000000d0");
+
+  @Test
+  void aNodeWhoseLinkANewerEpochMovedIsNotGatedFromThatEpoch() {
+    armTwoEpochs();
+    final BlockHeader p = header(BOUND - 1L);
+    final BlockHeader h = header(BOUND);
+    final PqTipAdoptionGate g = gate(K, provider(p, withI0(), h, withI0()), h);
+    final boolean adopted = g.mayAdopt(h, p);
+    assertThat(adopted)
+        .as(
+            "at h = BOUND epoch B links I0 to another key: this node (K) is no validator of h and is not gated; "
+                + "adopted=%s, wouldRefuse=%s, gate lines %s",
+            adopted, g.wouldRefuseCount(), log.gateLines())
+        .isTrue();
+  }
+
+  @Test
+  void aNodeIsGatedByItsLinkAtTheBlockJudged() {
+    armTwoEpochs();
+    final BlockHeader p = header(BOUND - 2L);
+    final BlockHeader h = header(BOUND - 1L);
+    final PqTipAdoptionGate g = gate(K, provider(p, withI0(), h, withI0()), h);
+    final boolean adopted = g.mayAdopt(h, p);
+    assertThat(adopted)
+        .as(
+            "at h = BOUND - 1 epoch A is in force and links I0 to this node's key K: K is a validator of h and is gated "
+                + "(no verified seal: refused); adopted=%s, wouldRefuse=%s, gate lines %s",
+            adopted, g.wouldRefuseCount(), log.gateLines())
+        .isFalse();
+  }
+
+  private static List<Address> withI0() {
+    final List<Address> s = new ArrayList<>(NINE.subList(1, 9));
+    s.add(0, I0);
+    return Collections.unmodifiableList(s);
+  }
+
+  /** Epochs A and B, built from the records: only the link rule of the identity is under test. */
+  private static void armTwoEpochs() {
+    final java.util.TreeMap<Long, PqRegistryV3.Registry> epochs = new java.util.TreeMap<>();
+    epochs.put(H, epochLinking(H, K));
+    epochs.put(BOUND, epochLinking(BOUND, MOVED));
+    AerePqIdentity.uninstall();
+    AerePqIdentity.install(new AerePqIdentity.Config(H, epochs));
+  }
+
+  private static PqRegistryV3.Registry epochLinking(final long bindHeight, final Address link) {
+    final PqRegistryV3.Row row =
+        new PqRegistryV3.Row(
+            0,
+            I0.getBytes().toArrayUnsafe(),
+            new java.util.TreeMap<>(),
+            null,
+            Map.of(),
+            link.getBytes().toArrayUnsafe(),
+            null);
+    return new PqRegistryV3.Registry(
+        CHAIN_ID,
+        bindHeight,
+        1,
+        List.of(row),
+        List.of(org.apache.tuweni.bytes.Bytes32.ZERO),
+        org.apache.tuweni.bytes.Bytes32.ZERO,
+        org.apache.tuweni.bytes.Bytes32.ZERO);
   }
 
   // ------------------------------------------------------------------------------------------------------------------

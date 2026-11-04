@@ -127,4 +127,18 @@ public abstract class AereDecidedHook {
    * @param round the round that committed it
    */
   public void ownRoundDecided(final QbftBlock imported, final int round) {}
+
+  /**
+   * AERE D-412, project 2(c): this node's own round committed and the sealed block is ABOUT to be
+   * imported. Called on the QBFT thread, synchronously, BEFORE the importer, so that the decision is
+   * durable before the block exists in the chain (the journal of decisions). Called again on a retried
+   * import of the same round. An implementation that cannot write logs, counts and alarms, and returns:
+   * the import goes on (upstream has no journal at all).
+   *
+   * @param sealed the sealed block about to be imported
+   * @param round the round that committed it
+   * @param counted the commit messages the round counted
+   */
+  public void beforeOwnImport(
+      final QbftBlock sealed, final int round, final List<Commit> counted) {}
 }

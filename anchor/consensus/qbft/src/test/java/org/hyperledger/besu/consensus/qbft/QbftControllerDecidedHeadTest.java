@@ -21,12 +21,14 @@ import static org.mockito.Mockito.when;
 
 import org.hyperledger.besu.consensus.common.bft.AereDecidedBlockChoiceRule;
 import org.hyperledger.besu.consensus.common.bft.AereDecidedHead;
+import org.hyperledger.besu.consensus.common.bft.AerePqIdentity;
 import org.hyperledger.besu.consensus.common.bft.BftBlockHeaderFunctions;
 import org.hyperledger.besu.consensus.common.bft.BftBlockInterface;
 import org.hyperledger.besu.consensus.common.bft.BftExtraData;
 import org.hyperledger.besu.consensus.common.bft.BlockTimer;
 import org.hyperledger.besu.consensus.common.bft.ConsensusRoundIdentifier;
 import org.hyperledger.besu.consensus.common.bft.MessageTracker;
+import org.hyperledger.besu.consensus.common.bft.PqRegistryV3;
 import org.hyperledger.besu.consensus.common.bft.RoundTimer;
 import org.hyperledger.besu.consensus.common.bft.blockcreation.ProposerSelector;
 import org.hyperledger.besu.consensus.common.bft.events.BftEvents;
@@ -35,6 +37,7 @@ import org.hyperledger.besu.consensus.common.bft.events.RoundExpiry;
 import org.hyperledger.besu.consensus.common.bft.network.ValidatorMulticaster;
 import org.hyperledger.besu.consensus.common.bft.statemachine.FutureMessageBuffer;
 import org.hyperledger.besu.consensus.common.validator.ValidatorProvider;
+import org.hyperledger.besu.consensus.qbft.adaptor.AdaptorUtil;
 import org.hyperledger.besu.consensus.qbft.adaptor.QbftBlockAdaptor;
 import org.hyperledger.besu.consensus.qbft.adaptor.QbftBlockCodecAdaptor;
 import org.hyperledger.besu.consensus.qbft.adaptor.QbftBlockHeaderAdaptor;
@@ -53,6 +56,7 @@ import org.hyperledger.besu.consensus.qbft.core.payload.MessageFactory;
 import org.hyperledger.besu.consensus.qbft.core.statemachine.AereDecidedConsensus;
 import org.hyperledger.besu.consensus.qbft.core.statemachine.AereDecidedHook;
 import org.hyperledger.besu.consensus.qbft.core.statemachine.AereDecisionEvidence;
+import org.hyperledger.besu.consensus.qbft.core.statemachine.AereDecisionJournal;
 import org.hyperledger.besu.consensus.qbft.core.statemachine.BaseQbftBlockHeightManager;
 import org.hyperledger.besu.consensus.qbft.core.statemachine.QbftBlockHeightManagerFactory;
 import org.hyperledger.besu.consensus.qbft.core.statemachine.QbftController;
@@ -80,6 +84,8 @@ import org.hyperledger.besu.ethereum.core.Difficulty;
 import org.hyperledger.besu.ethereum.core.InMemoryKeyValueStorageProvider;
 import org.hyperledger.besu.ethereum.core.Util;
 import org.hyperledger.besu.ethereum.p2p.rlpx.wire.MessageData;
+import org.hyperledger.besu.ethereum.rlp.BytesValueRLPInput;
+import org.hyperledger.besu.ethereum.rlp.RLP;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -383,6 +389,184 @@ public class QbftControllerDecidedHeadTest {
     final QbftFinalStateImpl upstream = finalState(vp, null);
     assertThat(upstream.getValidators()).as("control: without D the set at the head").isEqualTo(atHead);
     assertThat(upstream.isLocalNodeValidator()).isFalse();
+  }
+
+  /**
+   * D-571: isLocalNodeValidator looks for this node in the set of getValidators() as AerePqIdentity.local
+   * names it at the height that set seals: D + 1 under rule D, the head + 1 otherwise (the builder hands the
+   * final state the head's number), the latest epoch's naming with neither. Epoch A (bind 1, H_id = 2) links
+   * id X to this node's key; epoch B (bind 3) moves that link to another key; epoch C (bind 5) moves it to a
+   * third. With D = block 1 the set seals height 2 (epoch A: this node is X, a voter); with the head at 2 and
+   * no D it seals height 3 (epoch B: this node's key is no longer X, the second key is); with neither, epoch C
+   * names X. The earlier form took no height and accepted the link of any installed epoch. An epoch at
+   * bind 4 (X to a fourth key) fixes the head + 1 from above as well (the review of the branch: with
+   * epochs at 1, 3 and 5 only, head + 2 fell in epoch B too and passed).
+   */
+  @Test
+  public void theLocalNodeIsLookedForAtTheHeightTheSetSeals() {
+    final Address idX = Address.fromHexString("0x00000000000000000000000000000000000000d1");
+    final Address moved = Address.fromHexString("0x00000000000000000000000000000000000000c1");
+    final java.util.TreeMap<Long, PqRegistryV3.Registry> epochs = new java.util.TreeMap<>();
+    epochs.put(1L, epochLinking(1L, idX, validators.get(0)));
+    epochs.put(3L, epochLinking(3L, idX, moved));
+    epochs.put(
+        4L, epochLinking(4L, idX, Address.fromHexString("0x00000000000000000000000000000000000000c3")));
+    final Address third = Address.fromHexString("0x00000000000000000000000000000000000000c2");
+    epochs.put(5L, epochLinking(5L, idX, third));
+    final Block g = block(null, 1);
+    final Block b1 = block(g, 1);
+    final Block b2 = block(b1, 1);
+    final List<Address> set = List.of(idX, validators.get(1), validators.get(2), validators.get(3));
+    final ValidatorProvider vp = mock(ValidatorProvider.class);
+    when(vp.getValidatorsAtHead()).thenReturn(set);
+    when(vp.getValidatorsAfterBlock(any())).thenReturn(set);
+    when(vp.getValidatorsForBlock(any())).thenReturn(set);
+    final MutableBlockchain chain = chain(g, List.of(b1, b2));
+    final AereDecidedHead head = new AereDecidedHead(chain, H_EV, tmp.resolve("fs-d571"), 256, m -> {});
+    head.restore(List.of());
+    assertThat(head.decided().number()).as("the fixture: D is block 1").isEqualTo(1L);
+    AerePqIdentity.uninstall();
+    AerePqIdentity.install(new AerePqIdentity.Config(2L, epochs));
+    try {
+      assertThat(finalState(vp, head, keys.get(0), validators.get(0), chain::getChainHeadBlockNumber).isLocalNodeValidator())
+          .as("under rule D the set seals D + 1 = 2, where epoch A links this node's key to X")
+          .isTrue();
+      assertThat(finalState(vp, null, keys.get(0), validators.get(0), chain::getChainHeadBlockNumber).isLocalNodeValidator())
+          .as("without D the set at the head (2) seals 3, where epoch B moved X to another key")
+          .isFalse();
+      assertThat(finalState(vp, null, keys.get(0), validators.get(0), null).isLocalNodeValidator())
+          .as("with neither, the latest epoch's naming")
+          .isFalse();
+      assertThat(finalState(vp, head, outsider, moved, chain::getChainHeadBlockNumber).isLocalNodeValidator())
+          .as("a node on the new key is not X at D + 1 = 2, before epoch B")
+          .isFalse();
+      assertThat(finalState(vp, null, outsider, moved, chain::getChainHeadBlockNumber).isLocalNodeValidator())
+          .as("and is X at the head + 1 = 3")
+          .isTrue();
+      assertThat(finalState(vp, null, outsider, third, null).isLocalNodeValidator())
+          .as("with neither, the latest epoch's naming: epoch C links X to the third key")
+          .isTrue();
+    } finally {
+      AerePqIdentity.uninstall();
+    }
+  }
+
+  /**
+   * D-571 (the review of the branch): the set and the height it seals go together, and a missing header
+   * of D sends both to the head. Two rows: in epoch A (bind 1, H_id = 2) this node's key is row X and
+   * the key `moved` is no row; in epoch B (bind 3) this node's key is row Y and `moved` is row X. The set
+   * after D (block 1) holds X, the set at the head (2) holds Y. Under rule D the set after D seals 2,
+   * where this node is X; without D the set at the head seals 3, where it is Y; with D's header missing
+   * from the chain (provable, but not held) getValidators falls to the set at the head, and so must the
+   * height, to 3. A height that left D + 1 while the set stayed, or the reverse, answers false here.
+   */
+  @Test
+  public void theSetAndTheHeightItSealsGoTogetherAndAMissingHeaderOfDFallsToTheHead() {
+    final Address idX = Address.fromHexString("0x00000000000000000000000000000000000000d1");
+    final Address idY = Address.fromHexString("0x00000000000000000000000000000000000000d2");
+    final Address moved = Address.fromHexString("0x00000000000000000000000000000000000000c1");
+    final Address free = Address.fromHexString("0x00000000000000000000000000000000000000c9");
+    final java.util.TreeMap<Long, PqRegistryV3.Registry> epochs = new java.util.TreeMap<>();
+    epochs.put(1L, epochLinking(1L, idX, validators.get(0), idY, free));
+    epochs.put(3L, epochLinking(3L, idX, moved, idY, validators.get(0)));
+    final Block g = block(null, 1);
+    final Block b1 = block(g, 1);
+    final Block b2 = block(b1, 1);
+    final List<Address> afterD = List.of(idX, validators.get(1), validators.get(2), validators.get(3));
+    final List<Address> atHead = List.of(idY, validators.get(1), validators.get(2), validators.get(3));
+    final ValidatorProvider vp = mock(ValidatorProvider.class);
+    when(vp.getValidatorsAtHead()).thenReturn(atHead);
+    when(vp.getValidatorsAfterBlock(any())).thenReturn(afterD);
+    when(vp.getValidatorsForBlock(any())).thenReturn(afterD);
+    final MutableBlockchain chain = chain(g, List.of(b1, b2));
+    final AereDecidedHead head = new AereDecidedHead(chain, H_EV, tmp.resolve("fs-d571-pair"), 256, m -> {});
+    head.restore(List.of());
+    assertThat(head.decided().number()).as("the fixture: D is block 1").isEqualTo(1L);
+    final MutableBlockchain lost = org.mockito.Mockito.spy(chain);
+    org.mockito.Mockito.doReturn(Optional.empty()).when(lost).getBlockHeader(b1.getHash());
+    final AereDecidedHead headLost =
+        new AereDecidedHead(lost, H_EV, tmp.resolve("fs-d571-lost"), 256, m -> {});
+    headLost.restore(List.of());
+    assertThat(headLost.decided().number()).as("the fixture: D is block 1 there too").isEqualTo(1L);
+    assertThat(headLost.decidedHeader()).as("the fixture: D's header is not held").isEmpty();
+    AerePqIdentity.uninstall();
+    AerePqIdentity.install(new AerePqIdentity.Config(2L, epochs));
+    try {
+      assertThat(finalState(vp, head, keys.get(0), validators.get(0), chain::getChainHeadBlockNumber).isLocalNodeValidator())
+          .as("under rule D the set after D seals D + 1 = 2, where this node is X")
+          .isTrue();
+      assertThat(finalState(vp, null, keys.get(0), validators.get(0), chain::getChainHeadBlockNumber).isLocalNodeValidator())
+          .as("without D the set at the head seals 3, where this node is Y")
+          .isTrue();
+      assertThat(finalState(vp, headLost, keys.get(0), validators.get(0), lost::getChainHeadBlockNumber).isLocalNodeValidator())
+          .as("with the header of D missing the set and the height both fall to the head: Y at 3")
+          .isTrue();
+      assertThat(finalState(vp, head, outsider, moved, chain::getChainHeadBlockNumber).isLocalNodeValidator())
+          .as("a node on the key epoch B gives X is not X at D + 1 = 2")
+          .isFalse();
+    } finally {
+      AerePqIdentity.uninstall();
+    }
+  }
+
+  private QbftFinalStateImpl finalState(
+      final ValidatorProvider vp,
+      final AereDecidedHead head,
+      final NodeKey key,
+      final Address local,
+      final java.util.function.LongSupplier headNumber) {
+    return new QbftFinalStateImpl(
+        vp,
+        key,
+        local,
+        mock(ProposerSelector.class),
+        mock(ValidatorMulticaster.class),
+        mock(RoundTimer.class),
+        mock(BlockTimer.class),
+        mock(QbftBlockCreatorFactory.class),
+        Clock.systemUTC(),
+        head,
+        headNumber);
+  }
+
+  /** One row (id, ECDSA link), built from the records: only the link rule is under test. */
+  private static PqRegistryV3.Registry epochLinking(
+      final long bindHeight, final Address id, final Address link) {
+    final PqRegistryV3.Row row =
+        new PqRegistryV3.Row(
+            0,
+            id.getBytes().toArrayUnsafe(),
+            new java.util.TreeMap<>(),
+            null,
+            java.util.Map.of(),
+            link.getBytes().toArrayUnsafe(),
+            null);
+    return new PqRegistryV3.Registry(
+        2800L, bindHeight, 1, List.of(row), List.of(Bytes32.ZERO), Bytes32.ZERO, Bytes32.ZERO);
+  }
+
+  /** Two rows (id, ECDSA link) each, built from the records: only the link rule is under test. */
+  private static PqRegistryV3.Registry epochLinking(
+      final long bindHeight,
+      final Address id0,
+      final Address link0,
+      final Address id1,
+      final Address link1) {
+    final List<PqRegistryV3.Row> rows = new ArrayList<>();
+    int i = 0;
+    for (final Address[] r : List.of(new Address[] {id0, link0}, new Address[] {id1, link1})) {
+      rows.add(
+          new PqRegistryV3.Row(
+              i++,
+              r[0].getBytes().toArrayUnsafe(),
+              new java.util.TreeMap<>(),
+              null,
+              java.util.Map.of(),
+              r[1].getBytes().toArrayUnsafe(),
+              null));
+    }
+    return new PqRegistryV3.Registry(
+        2800L, bindHeight, 2, rows, List.of(Bytes32.ZERO, Bytes32.ZERO), Bytes32.ZERO, Bytes32.ZERO);
   }
 
   // ------------------------------------------------------------------------------------------
@@ -869,6 +1053,169 @@ public class QbftControllerDecidedHeadTest {
   }
 
   // ------------------------------------------------------------------------------------------
+  // D-412, project 2(c): the journal of decisions. Each
+  // probe has its plant, set at run time in AereDecidedConsensus.restoreFromJournal by the harness:
+  //  J3 "numai-podea" (the journaled block is not re-imported) -> RED; J2 "jurnal-fara-q1" (a record
+  //  moves D without the collector's Q1) -> RED; J4 "fara-maxim" (records at or below D are used) -> RED.
+  // ------------------------------------------------------------------------------------------
+
+  /**
+   * J3: the process dies after the decision was journaled and before the block reached the chain (D
+   * still the previous block on disk). At the restart the journaled block is re-imported through the
+   * importer, the LIVE collector judges the journaled commits, and D moves onto it on Q1, with the
+   * proof retained; J5: a laggard's RoundChange for that height is then answered from it.
+   */
+  @Test
+  public void aDecisionJournaledBeforeACrashIsReimportedAndDecidedAtTheRestart() {
+    final Block g = block(null, 1);
+    final Block b1 = block(g, 1);
+    final Block b2 = block(b1, 1);
+    final World a = new World(g, List.of(b1), H_EV, true);
+    attachJournal(a, true);
+    assertThat(a.head.decided().hash()).isEqualTo(b1.getHash());
+    a.wiring.beforeOwnImport(
+        new QbftBlockAdaptor(b2),
+        0,
+        List.of(
+            commitBy(keys.get(0), b2, 0),
+            commitBy(keys.get(1), b2, 0),
+            commitBy(keys.get(2), b2, 0)));
+    assertThat(a.wiring.journalWrites()).as("the decision is journaled").isEqualTo(1);
+    assertThat(a.wiring.journalFailures()).isZero();
+    // the process dies here: b2 never reached the chain, and D on disk is still b1
+    AereDecidedHook.reset();
+    final World restarted = new World(g, List.of(b1), H_EV, a.dir);
+    attachJournal(restarted, true);
+    assertThat(restarted.head.decided().hash()).as("before the restore: the durable D").isEqualTo(b1.getHash());
+    restarted.wiring.restoreFromJournal();
+    assertThat(restarted.chain.getBlockHeader(b2.getHash()))
+        .as("the journaled block was re-imported")
+        .isPresent();
+    assertThat(restarted.head.decided().hash())
+        .as("D is the journaled decision, on the collector's Q1")
+        .isEqualTo(b2.getHash());
+    assertThat(restarted.wiring.evidence().retainedProof(2))
+        .as("the proof is retained for the echo")
+        .isPresent();
+    restarted.wiring.echoIfRoundChange(
+        new MessageFactory(keys.get(3), blockCodec)
+            .createRoundChange(new ConsensusRoundIdentifier(2, 1), Optional.empty()));
+    assertThat(restarted.echoed)
+        .as("J5: a laggard's RoundChange for the decided height is answered with the journaled commits")
+        .hasSize(3);
+  }
+
+  /**
+   * J2: three journaled records, each with ONE thing changed from a real decision: Q - 1 commits;
+   * commits of two rounds; an author outside the set. None decides anything at the restart (the block
+   * may be re-imported; D does not move onto it).
+   */
+  @Test
+  public void aJournalRecordThatIsNotAQuorumOfOneRoundDecidesNothing() {
+    final Block g = block(null, 1);
+    final Block b1 = block(g, 1);
+    final Block b2 = block(b1, 1);
+    final List<List<Commit>> variants =
+        List.of(
+            List.of(commitBy(keys.get(0), b2, 0), commitBy(keys.get(1), b2, 0)),
+            List.of(
+                commitBy(keys.get(0), b2, 0),
+                commitBy(keys.get(1), b2, 0),
+                commitBy(keys.get(2), b2, 1)),
+            List.of(
+                commitBy(keys.get(0), b2, 0),
+                commitBy(keys.get(1), b2, 0),
+                commitBy(outsider, b2, 0)));
+    for (final List<Commit> commits : variants) {
+      AereDecidedHook.reset();
+      final World a = new World(g, List.of(b1), H_EV, true);
+      attachJournal(a, true);
+      a.wiring.beforeOwnImport(new QbftBlockAdaptor(b2), 0, commits);
+      AereDecidedHook.reset();
+      final World restarted = new World(g, List.of(b1), H_EV, a.dir);
+      attachJournal(restarted, true);
+      restarted.wiring.restoreFromJournal();
+      assertThat(restarted.head.decided().hash())
+          .as("a record that is not Q commits of one round of members decides nothing")
+          .isEqualTo(b1.getHash());
+    }
+  }
+
+  /**
+   * J4: a record at or below D is never used: a stale record for a block the node did not decide (a
+   * sibling at an earlier height) is not imported, so a journal cannot inject a fork below D.
+   */
+  @Test
+  public void aRecordAtOrBelowTheDecidedHeadIsNeverImported() {
+    final Block g = block(null, 1);
+    final Block b1 = block(g, 1);
+    final Block b2 = block(b1, 1);
+    final Block b3 = block(b2, 1);
+    final Block b2sibling = block(b1, 1);
+    final World a =
+        new World(g, List.of(b1, b2, b3), H_EV, true, new AereDecidedHead.Decided(3L, b3.getHash()));
+    attachJournal(a, true);
+    a.wiring.beforeOwnImport(
+        new QbftBlockAdaptor(b2sibling),
+        0,
+        List.of(
+            commitBy(keys.get(0), b2sibling, 0),
+            commitBy(keys.get(1), b2sibling, 0),
+            commitBy(keys.get(2), b2sibling, 0)));
+    AereDecidedHook.reset();
+    final World restarted = new World(g, List.of(b1, b2, b3), H_EV, a.dir);
+    attachJournal(restarted, true);
+    assertThat(restarted.head.decided().hash()).isEqualTo(b3.getHash());
+    restarted.wiring.restoreFromJournal();
+    assertThat(restarted.chain.getBlockHeader(b2sibling.getHash()))
+        .as("the record below D was not imported")
+        .isEmpty();
+    assertThat(restarted.head.decided().hash()).isEqualTo(b3.getHash());
+  }
+
+  /** The journal of a world, with an importer that appends to its chain (or refuses). */
+  private AereDecisionJournal attachJournal(final World w, final boolean imports) {
+    final AereDecisionJournal journal = AereDecisionJournal.in(w.dir, 2800L);
+    w.wiring.attachJournal(
+        journal,
+        new AereDecidedConsensus.JournalBlocks() {
+          @Override
+          public Bytes encode(final QbftBlock block) {
+            return RLP.encode(out -> blockCodec.writeTo(block, out));
+          }
+
+          @Override
+          public QbftBlock decode(final Bytes rlp) {
+            return new QbftBlockAdaptor(
+                Block.readFrom(
+                    new BytesValueRLPInput(rlp, false), BftBlockHeaderFunctions.forOnchainBlock(codec)));
+          }
+
+          @Override
+          public boolean importBlock(final QbftBlock block) {
+            if (!imports) {
+              return false;
+            }
+            w.chain.appendBlock(AdaptorUtil.toBesuBlock(block), List.of());
+            return true;
+          }
+        },
+        2800L);
+    return journal;
+  }
+
+  /** A commit by a key on a block at a round, as the round counts it. */
+  private Commit commitBy(final NodeKey k, final Block b, final int round) {
+    final QbftBlock qb = new QbftBlockAdaptor(b);
+    final Hash digest = blockInterface.replaceRoundForCommitBlock(qb, round).getHash();
+    return new MessageFactory(k, blockCodec)
+        .createCommit(
+            new ConsensusRoundIdentifier(b.getHeader().getNumber(), round),
+            digest,
+            k.sign(Bytes32.wrap(digest.getBytes())));
+  }
+
+  // ------------------------------------------------------------------------------------------
   // fixtures
   // ------------------------------------------------------------------------------------------
 
@@ -886,9 +1233,10 @@ public class QbftControllerDecidedHeadTest {
     private final List<String> alarms = new ArrayList<>();
     private final AereDecidedConsensus wiring;
     private final QbftController controller;
+    private final Path dir;
 
     World(final Block genesis, final List<Block> blocks, final long hEv, final boolean install) {
-      this(genesis, blocks, hEv, install, h -> false, h -> Optional.empty(), install, false, null);
+      this(genesis, blocks, hEv, install, h -> false, h -> Optional.empty(), install, false, null, null);
     }
 
     /** A node whose durable D file already names {@code persisted} when it starts (a restart). */
@@ -898,7 +1246,20 @@ public class QbftControllerDecidedHeadTest {
         final long hEv,
         final boolean install,
         final AereDecidedHead.Decided persisted) {
-      this(genesis, blocks, hEv, install, h -> false, h -> Optional.empty(), install, false, persisted);
+      this(genesis, blocks, hEv, install, h -> false, h -> Optional.empty(), install, false, persisted, null);
+    }
+
+    /**
+     * A RESTART of a node (D-412, project 2(c)): its chain as it was on disk, its durable D file and its
+     * journal of decisions in {@code nodeDir}, the wiring built but no controller (the restore runs
+     * before the state machine).
+     */
+    World(
+        final Block genesis,
+        final List<Block> blocks,
+        final long hEv,
+        final Path nodeDir) {
+      this(genesis, blocks, hEv, true, h -> false, h -> Optional.empty(), false, false, null, nodeDir);
     }
 
     World(
@@ -907,7 +1268,7 @@ public class QbftControllerDecidedHeadTest {
         final long hEv,
         final boolean install,
         final boolean upstream) {
-      this(genesis, blocks, hEv, install, h -> false, h -> Optional.empty(), install, upstream, null);
+      this(genesis, blocks, hEv, install, h -> false, h -> Optional.empty(), install, upstream, null, null);
     }
 
     World(
@@ -917,7 +1278,7 @@ public class QbftControllerDecidedHeadTest {
         final boolean install,
         final LongPredicate anchor,
         final Function<BlockHeader, Optional<AereDecidedHead.Decided>> decision) {
-      this(genesis, blocks, hEv, install, anchor, decision, install, false, null);
+      this(genesis, blocks, hEv, install, anchor, decision, install, false, null, null);
     }
 
     World(
@@ -929,15 +1290,15 @@ public class QbftControllerDecidedHeadTest {
         final Function<BlockHeader, Optional<AereDecidedHead.Decided>> decision,
         final boolean withController,
         final boolean upstream,
-        final AereDecidedHead.Decided persisted) {
+        final AereDecidedHead.Decided persisted,
+        final Path reuseDir) {
       chain = chain(genesis, blocks);
       vp = mock(ValidatorProvider.class);
       when(vp.getValidatorsAtHead()).thenReturn(validators);
       when(vp.getValidatorsAfterBlock(any())).thenReturn(validators);
       when(vp.getValidatorsForBlock(any())).thenReturn(validators);
-      final Path dir;
       try {
-        dir = Files.createTempDirectory(tmp, "node");
+        dir = reuseDir != null ? reuseDir : Files.createTempDirectory(tmp, "node");
       } catch (final IOException e) {
         throw new IllegalStateException(e);
       }

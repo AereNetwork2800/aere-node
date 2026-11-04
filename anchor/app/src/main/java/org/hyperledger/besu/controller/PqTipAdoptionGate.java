@@ -261,11 +261,11 @@ public class PqTipAdoptionGate implements PropagatedBlockAdoptionGate.Gate {
       return true;
     }
     // Only a validator hears commit seals; a reader would never clear the gate, so it is not gated
-    // (its canonicity is Rule B). isLocal matches this node as an ECDSA address OR its v3 id, so it is
-    // correct below H_id (addresses) and from stage 5 (ids), where the set carries ids.
+    // (its canonicity is Rule B). isLocal matches this node as local() names it AT THE HEIGHT of the block
+    // judged (D-571): its address below H_id, its v3 id from it, by the link in force at that height.
     boolean localIsValidator = false;
     for (final Address v : validators) {
-      if (AerePqIdentity.isLocal(v, localEcdsaAddress)) {
+      if (AerePqIdentity.isLocal(v, localEcdsaAddress, header.getNumber())) {
         localIsValidator = true;
         break;
       }

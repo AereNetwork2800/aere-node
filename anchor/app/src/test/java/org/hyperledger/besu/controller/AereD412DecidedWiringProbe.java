@@ -78,13 +78,16 @@ public final class AereD412DecidedWiringProbe {
    * @param signingEnabled whether this node seals
    * @param validatorsAtHead the set at the head
    * @param localAddress this node's address
+   * @param height the height the set at the head seals (head + 1)
    * @return true for a validator
    */
   public static boolean isValidatorNode(
       final boolean signingEnabled,
       final Collection<Address> validatorsAtHead,
-      final Address localAddress) {
-    return AereD412DecidedWiring.isValidatorNode(signingEnabled, validatorsAtHead, localAddress);
+      final Address localAddress,
+      final long height) {
+    return AereD412DecidedWiring.isValidatorNode(
+        signingEnabled, validatorsAtHead, localAddress, height);
   }
 
   /**

@@ -14,7 +14,7 @@ is a node nobody can sync from, and the bootnodes section says plainly how diali
 ## The one command
 
 If you have JDK 21 and git, one command verifies the genesis and the registries by sha256, fetches
-upstream Besu at the named commit, applies the mainnet patches in order (0001, then 0003 to 0010; 0002 is the
+upstream Besu at the named commit, applies the mainnet patches in order (0001, then 0003 to 0011; 0002 is the
 testnet's), builds the node, and
 starts a full node syncing chain 2800 from block 0:
 
@@ -333,6 +333,54 @@ follower built from exactly that build has followed chain 2800 since 2026-10-12 
 read on 2026-10-14 at 16:06Z it was 4 blocks behind the public endpoint and 38 blocks higher 20
 seconds later, with 11 peers. **If you built a node before, `run-node.sh` rebuilds it**, as with every
 change of the patch set.
+
+## Patch 0011: the fleet distribution of 2026-11-04 (2026-11-04)
+
+Since 2026-11-04 the Besu-derived validators of chain 2800 run a distribution built from the tree of
+patch 0010 plus the changes of three deliveries made between 2026-10-27 and 2026-11-04;
+`patches/0011-aere-pq-decided-consensus-and-hardening.patch` brings the recipe to that exact tree
+(the patch message describes each change). **None of them changes the checks a follower applies to
+a block it imports**: a node built from patches 0001 and 0003 to 0010 was at the tip of chain 2800 on
+2026-11-04 (block 25,751,421 at 20:01Z, following it block for block). What they change is what a
+validator does:
+
+- **the journal of decisions (rule D).** Before a validator imports a block that its own round
+  decided, it writes the decision to disk (the commit messages the round counted, signed, and the
+  sealed block), and at startup it judges every journaled decision again with the collector that
+  judges live commits, re-importing, with full validation, a journaled block that never reached its
+  chain. A validator that died between the import and the durable write of its decided head no
+  longer runs that height again.
+- **identity at a height.** Whether a value names this node is answered at the height of the
+  validator set it is compared with, by the link in force at that height, so the proposer check and
+  the vote check of a validator agree after a key relink.
+- **the proposal round check.** From block 24,300,000 on chain 2800 (the AIP-22 stage 4 height,
+  `aere.pq.finalityBlock`; on a chain where the stage 5 header height comes first, from that height),
+  a validator does not prepare a proposal whose header names another round than its message. From the
+  stage 4 height such a block cannot gather a commit quorum, and the validators that prepared it stayed
+  on it until they were restarted (reproduced on a four-validator rehearsal network on 2026-11-02).
+  The check acts before any Prepare and changes no block a follower imports. Whether the second,
+  Nethermind-derived client refuses such a proposal has not been measured; on chain 2800 nine of the
+  ten validators run the check, so no quorum of seven can prepare such a proposal.
+- **the post-quantum seal store** is written by one writer thread instead of the single consensus
+  event thread (the fsync stays); measured on the validators' disks, the synchronous write cost 6 to
+  16 ms per heard commit, several times per block.
+- **the start/stop lifecycle of the BFT coordinator**, adapted from hyperledger/besu #10733 and
+  written from the description of #11024: before it, a validator restarting on testnet 28001 lost the
+  round timer of its current height.
+
+The patch also corrects sixteen in-file licence notices of the published tree that named the wrong
+patch (fifteen whose change came with 0008 named 0009 or 0010, and one, first changed by 0006, named
+0009); each now names the first patch whose diff changes the code of its file.
+
+Measured 2026-11-04 (the patch generator, in the operator repository) on the patch files of this
+package: patches 0001 and 0003 to 0011 applied with plain `git apply` on a pristine `d2032017`
+checkout reproduce the patch generator's tree with zero differences; the build from that tree has
+the same **3,608 classes** as the chain-2800 fleet distribution of 2026-11-04, none only on one side,
+and **no class with different code** (`javap -p -c` on the 42 pairs whose bytes differ: line-number
+tables only). The patch touches 41 files. A follower built from exactly that build follows chain
+2800 on its own database since 2026-11-04 22:06Z: read four times one minute apart, it was at the
+tip of the public endpoint each time (block 25,764,343 at 22:10Z). **If you built a node before, `run-node.sh`
+rebuilds it**, as with every change of the patch set.
 
 ---
 

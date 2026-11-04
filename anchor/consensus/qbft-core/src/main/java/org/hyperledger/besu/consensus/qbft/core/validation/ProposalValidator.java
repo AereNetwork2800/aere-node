@@ -17,12 +17,14 @@
  * This file was modified by contributors to the Aere Network, as required by section 4(b) of the
  * Apache License 2.0. The copyright header above is the upstream one and is left exactly as it was
  * found, as section 4(c) requires. The change itself is in patches/0010-aere-pq-round-bound-commit-seal.patch.
+ * Further changes are in patches/0011-aere-pq-decided-consensus-and-hardening.patch.
  */
 package org.hyperledger.besu.consensus.qbft.core.validation;
 
 import static org.hyperledger.besu.consensus.common.bft.validation.ValidationHelpers.hasDuplicateAuthors;
 import static org.hyperledger.besu.consensus.common.bft.validation.ValidationHelpers.hasSufficientEntries;
 
+import org.hyperledger.besu.consensus.common.bft.AerePqFinality;
 import org.hyperledger.besu.consensus.common.bft.ConsensusRoundIdentifier;
 import org.hyperledger.besu.consensus.common.bft.blockcreation.ProposerSelector;
 import org.hyperledger.besu.consensus.common.bft.payload.Payload;
@@ -165,6 +167,39 @@ public class ProposalValidator {
             roundIdentifier.getSequenceNumber(),
             proposedParent,
             expectedParentHash);
+        return false;
+      }
+    }
+    // AERE D-602 (2026-11-03; reproduced 2026-11-02 on the 28099 rehearsal, N = 4 Besu): the round in a proposal's
+    // header must be the round of its message. Prepares carry the proposal's digest (its block hash, header round
+    // included), so honest validators prepare such a block; from H_fin a Commit's author is the id its ECDSA commit seal
+    // resolves to when recovered over that digest (AerePqFinality.authorFromSeal, CommitPayload.commitSealSigner), while
+    // the seal signs the block re-stamped with the message round (AereVoteCounts.Target.of): no Commit of such a
+    // proposal has an author, the commit quorum never forms, and after the round timer every re-proposal of the prepared
+    // value is refused (re-stamped at the prepared round it is not the prepared digest). One proposer, at its own turn,
+    // stopped the rehearsal chain until the prepared validators restarted. So, from H_fin or H_hdr, re-stamping the block
+    // with the message round must leave its digest unchanged, checked here before any Prepare; a block that cannot be
+    // re-stamped is refused, never passed. Below both nothing changes: such a block is re-stamped at sealing and commits
+    // (measured: 378 skewed proposals decided between 1400 and H_fin on the rehearsal network).
+    if (AerePqFinality.active(roundIdentifier.getSequenceNumber())
+        || parentBindingActive.test(roundIdentifier.getSequenceNumber())) {
+      final QbftBlock proposedBlock = msg.getBlock();
+      Hash restamped;
+      try {
+        final QbftBlock restampedBlock =
+            blockInterface.replaceRoundForCommitBlock(proposedBlock, roundIdentifier.getRoundNumber());
+        restamped = restampedBlock == null ? null : restampedBlock.getHash();
+      } catch (final RuntimeException e) {
+        restamped = null;
+      }
+      if (restamped == null || !restamped.equals(proposedBlock.getHash())) {
+        LOG.info(
+            "{}: AERE-D602 proposal at {} round {} carries another round in its header (digest {}, re-stamped with the message round {}); not accepting it",
+            ERROR_PREFIX,
+            roundIdentifier.getSequenceNumber(),
+            roundIdentifier.getRoundNumber(),
+            proposedBlock.getHash(),
+            restamped);
         return false;
       }
     }

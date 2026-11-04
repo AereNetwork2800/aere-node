@@ -545,6 +545,12 @@ public class QbftBesuControllerBuilder extends BesuControllerBuilder {
     // 2800 as it stands today sees nothing.
     if (aereAnchorConfig.everActive()) {
       PqSealCache.instance().enablePersistence(dataDirectory, aereAnchorConfig.chainId());
+      // D-479 (2026-10-12, form 5): the seal file is written off the consensus thread, by a writer thread started
+      // here (a failure to start it falls here, at startup, and leaves the writes where they were); fsync kept; at
+      // most two head writes wait per height (the first and the newest) of the two highest heights. Measured on 2800,
+      // the synchronous write cost 6-16 ms per heard Commit on the data volumes.
+      // aere.pq.sealStore.background=false keeps the behaviour before.
+      PqSealCache.instance().writeInBackground();
       try {
         final BlockHeader aereCapSigilii = blockchain.getChainHeadHeader();
         final int aereSigiliiRestaurate =
@@ -695,7 +701,9 @@ public class QbftBesuControllerBuilder extends BesuControllerBuilder {
                     && AereD412DecidedWiring.isValidatorNode(
                         FalconSealSupport.instance().signingEnabled(),
                         validatorProvider.getValidatorsAtHead(),
-                        localAddress),
+                        localAddress,
+                        // D-571: the set at the head seals head + 1, so the node is looked for as it is named there
+                        blockchain.getChainHeadBlockNumber() + 1L),
                 dataDirectory,
                 AereD412DecidedWiring.alarm(),
                 AereD412DecidedWiring.finalizedProves(
@@ -749,7 +757,10 @@ public class QbftBesuControllerBuilder extends BesuControllerBuilder {
             new BlockTimer(bftEventQueue, qbftForksSchedule, bftExecutors, clock),
             new QbftBlockCreatorFactoryAdaptor(blockCreatorFactory, qbftExtraDataCodec),
             clock,
-            aereDecidedHead);
+            aereDecidedHead,
+            // D-571: the head's number, so that isLocalNodeValidator looks for this node as local() names it at the height the
+            // set it compares with seals (head + 1, or D + 1 under rule D)
+            blockchain::getChainHeadBlockNumber);
 
     final MessageValidatorFactory messageValidatorFactory =
         new MessageValidatorFactory(
@@ -818,7 +829,10 @@ public class QbftBesuControllerBuilder extends BesuControllerBuilder {
           bftEventQueue,
           aereAnchorConfig,
           aereCertifiedDecision,
-          blockEncoder);
+          blockEncoder,
+          qbftExtraDataCodec,
+          dataDirectory,
+          qbftProtocolSchedule);
     }
     final BftEventHandler bftEventHandler = new BftEventHandlerAdaptor(qbftController);
 

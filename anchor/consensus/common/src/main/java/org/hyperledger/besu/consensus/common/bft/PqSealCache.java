@@ -172,6 +172,111 @@ public final class PqSealCache {
   /** Guards the file, never the map, so a slow disk cannot hold up the consensus thread's map. */
   private final Object writeLock = new Object();
 
+  /**
+   * D-479 (2026-10-12, measured on chain 2800): WHERE the head file and the window journal are written. The head
+   * file is rewritten, with an fsync, at every Commit that brings a seal; on the data volumes of the fleet one such
+   * write costs 6-16 ms (median), and done in the calling thread, the single QBFT event thread, every later message
+   * waited behind it about six times per block. Null = in the calling thread, as before: every caller that does not
+   * ask otherwise and every probe. {@link #writeInBackground} starts ONE writer thread, there and not at the first
+   * write, whose queue leaves on disk what the calling-thread path would have left there ({@link #writeHead}: at most
+   * two head writes wait per height, the first and the newest, of at most two heights, so at most four in all), then
+   * the window frames in order, one after every head write and at most {@link #maxPendingWindows()} of them waiting.
+   * The fsync stays. What a process loses if it dies before the writer ran is the seals heard since the last write
+   * that reached the disk.
+   */
+  private volatile java.util.concurrent.Executor writer;
+
+  /**
+   * D-479 (fourth review, 2026-10-12): the last thread the production writer's factory made, null for an executor a
+   * probe set. The line about a drain that takes no step says the state this thread is READ in (alive or not, and its
+   * state), never a cause nobody measured.
+   */
+  private volatile Thread writerThread;
+
+  /** D-479: {@code false} keeps the writes in the calling thread, the behaviour before D-479. */
+  public static final String PROPERTY_BACKGROUND = "aere.pq.sealStore.background";
+
+  /**
+   * D-479: how long a clean stop, enable/disable of persistence and clear() wait for the writes still pending, and how
+   * long {@link #writeInBackground} waits for the writer thread it starts.
+   */
+  private static final long FLUSH_ON_STOP_MILLIS = 2_000L;
+
+  /** D-479: one waiting head write: its block key, the rows it would write, and the write itself. */
+  private record PendingHead(long blockNumber, Hash hash, int rows, Runnable write) {}
+
+  /** D-479: guards the head writes waiting, the window frames, the drain flag and the epoch's changes. */
+  private final Object pendingLock = new Object();
+
+  private final ArrayDeque<PendingHead> pendingHeads = new ArrayDeque<>();
+  private final ArrayDeque<Runnable> pendingWindows = new ArrayDeque<>();
+  private boolean drainScheduled;
+  private boolean flushHookAdded;
+
+  /**
+   * D-479 (third review, 2026-10-12): the window frames that may wait, the retention window in heights (what the
+   * journal keeps anyway); beyond it the OLDEST frame goes, counted and logged. A disk that is slow or blocked would
+   * otherwise grow the queue by one frame per block for as long as it lasts.
+   */
+  private static final int MAX_PENDING_WINDOWS = Math.toIntExact(HEIGHT_WINDOW);
+
+  /** D-479 (third review): the window frames dropped because more than MAX_PENDING_WINDOWS waited. */
+  private final java.util.concurrent.atomic.AtomicLong windowFramesDropped =
+      new java.util.concurrent.atomic.AtomicLong();
+
+  /**
+   * D-479 (third review): when the drain flag was last set or the drain last took a write (System.nanoTime(), under
+   * pendingLock). A flag that stays set with no write taken for longer than {@link #stuckDrainNanos} stands for a
+   * drain that takes no step: the writer is blocked (a disk that stalls) or gone (a thread that ended with no thread
+   * to replace it). Which of the two is not known from here; the line says what was read.
+   */
+  private long drainProgressAt;
+
+  /** D-479 (third review): how many drains were scheduled again because the one before took no write for too long. */
+  private final java.util.concurrent.atomic.AtomicLong drainsScheduledAgain =
+      new java.util.concurrent.atomic.AtomicLong();
+
+  /**
+   * D-479 (fourth review, 2026-10-12): the lines written about a drain that took no step. One at the 1st, 2nd, 4th,
+   * 8th... drain scheduled again, as the line of the window frames dropped: a writer that is alive but slow would
+   * otherwise get one line per threshold for as long as it is slow.
+   */
+  private final java.util.concurrent.atomic.AtomicLong stuckLinesWritten =
+      new java.util.concurrent.atomic.AtomicLong();
+
+  /** D-479 (fourth review), for the probes: the last such line, empty before the first. */
+  private volatile String lastStuckLine = "";
+
+  /**
+   * D-479 (third review): how long the drain flag may stay set with no write taken before the next write schedules
+   * another drain. Two seconds (FLUSH_ON_STOP_MILLIS) in production; lowered by a probe only.
+   */
+  static volatile long stuckDrainNanos =
+      java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(FLUSH_ON_STOP_MILLIS);
+
+  /**
+   * D-479: moved on (only in {@link #newEpoch}, under pendingLock) by every enable/disable of persistence and every
+   * clear(); a write queued under another epoch does nothing, and a drain started under another epoch stops.
+   */
+  private volatile int persistenceEpoch;
+
+  /** D-479, for the probes: the thread that ran the last head write, and how many head writes ran. */
+  private volatile String lastHeadWriteThread = "";
+
+  private final java.util.concurrent.atomic.AtomicLong headWritesRun = new java.util.concurrent.atomic.AtomicLong();
+
+  /**
+   * D-479, for the probes only: run before every head write; null in production, set by no code outside a probe. The
+   * probes throw an Error inside the writer with it, and move the target while a write is in the writer's hands.
+   */
+  static volatile Runnable beforeHeadWriteForTesting;
+
+  /**
+   * D-479 (third review), for the probes only: run before every window frame; null in production, set by no code
+   * outside a probe. The probes move the target while a window frame is in the writer's hands.
+   */
+  static volatile Runnable beforeWindowWriteForTesting;
+
   private volatile Path persistenceFile;
   private volatile long persistenceChainId;
 
@@ -356,6 +461,11 @@ public final class PqSealCache {
               + "only. A simultaneous restart of the whole fleet with K>0 stops the chain.");
       return;
     }
+    // D-479: what waits was queued for the target before: it is written there first, as the calling-thread path had
+    // written it already (bounded: if the flush runs out, what is left goes nowhere, the new epoch drops it); then the
+    // epoch moves on and the new target takes only the writes queued from now on
+    flush(FLUSH_ON_STOP_MILLIS);
+    newEpoch();
     this.persistenceChainId = chainId;
     this.persistenceFile = PqSealStore.fileIn(dataDirectory);
     this.windowPrunedSegment = -1L;
@@ -373,6 +483,16 @@ public final class PqSealCache {
    * also disarms the judge of heard seals (D-454 family), back to the first-seal-wins store.
    */
   public void disablePersistence() {
+    // D-479: what waits is written first, into the target it was queued for (bounded), as the calling-thread path had
+    // written it already; then a new epoch drops the rest and the writer stops
+    flush(FLUSH_ON_STOP_MILLIS);
+    newEpoch();
+    final java.util.concurrent.Executor stopped = writer;
+    writer = null;
+    writerThread = null;
+    if (stopped instanceof java.util.concurrent.ExecutorService service) {
+      service.shutdown();
+    }
     this.persistenceFile = null;
     this.judge = SealJudge.NONE;
     this.windowDirectory = null;
@@ -381,6 +501,576 @@ public final class PqSealCache {
       persistedHash = null;
       persistedCount = -1;
       persistedRoundsBytes = Bytes.EMPTY;
+    }
+  }
+
+  /**
+   * D-479: from now on the file writes go to ONE background thread ({@code aere-pq-seal-writer}), queued by {@link
+   * #writeHead}. Production: the QBFT controller builder, right after {@link #enablePersistence}. Idempotent.
+   * {@value #PROPERTY_BACKGROUND} = false leaves the writes in the calling thread, as before. A clean JVM stop waits up
+   * to two seconds for what is still pending and says what it could not write.
+   *
+   * <p>Fourth review (2026-10-12): the writer thread is started HERE, in the thread that builds the controller, by a
+   * task that does nothing, and this waits (bounded) for that task to have run. Before, the executor made its thread
+   * at the first write, that is in the consensus thread, so a failure to make a thread (an OutOfMemoryError "unable to
+   * create native thread") fell there. A failure falls here now, at startup: the line says which, and the writes stay
+   * in the calling thread, the behaviour before D-479.
+   */
+  public synchronized void writeInBackground() {
+    if ("false".equalsIgnoreCase(System.getProperty(PROPERTY_BACKGROUND))) {
+      LOG.info(
+          "AERE PERSISTENTA-SIGILII: {}=false, heard seals are written in the consensus thread (as before D-479).",
+          PROPERTY_BACKGROUND);
+      return;
+    }
+    if (writer != null) {
+      return;
+    }
+    final java.util.concurrent.ExecutorService started =
+        java.util.concurrent.Executors.newSingleThreadExecutor(
+            r -> {
+              final Thread t = new Thread(r, "aere-pq-seal-writer");
+              t.setDaemon(true);
+              writerThread = t;
+              return t;
+            });
+    final java.util.concurrent.CountDownLatch ran = new java.util.concurrent.CountDownLatch(1);
+    boolean up;
+    try {
+      started.execute(ran::countDown);
+      up = ran.await(FLUSH_ON_STOP_MILLIS, java.util.concurrent.TimeUnit.MILLISECONDS);
+    } catch (final InterruptedException e) {
+      Thread.currentThread().interrupt();
+      up = false;
+    } catch (final RuntimeException | Error e) {
+      started.shutdownNow();
+      writerThread = null;
+      LOG.error(
+          "AERE PERSISTENTA-SIGILII: the seal writer thread could not be started ({}); heard seals are written in"
+              + " the consensus thread, as before D-479.",
+          e.toString());
+      return;
+    }
+    if (!up) {
+      started.shutdownNow();
+      writerThread = null;
+      LOG.error(
+          "AERE PERSISTENTA-SIGILII: the seal writer thread did not run within {} ms of being started; heard seals are"
+              + " written in the consensus thread, as before D-479.",
+          FLUSH_ON_STOP_MILLIS);
+      return;
+    }
+    writer = started;
+    if (!flushHookAdded) {
+      flushHookAdded = true;
+      Runtime.getRuntime()
+          .addShutdownHook(
+              new Thread(
+                  () -> {
+                    if (!flush(FLUSH_ON_STOP_MILLIS)) {
+                      LOG.warn(
+                          "AERE PERSISTENTA-SIGILII: {} head write(s) still pending at stop after {} ms; the seals "
+                              + "heard last are not on disk.",
+                          pendingHeadCount(),
+                          FLUSH_ON_STOP_MILLIS);
+                    }
+                  },
+                  "aere-pq-seal-flush"));
+    }
+    LOG.info(
+        "AERE PERSISTENTA-SIGILII: heard seals are written by one background thread, started now (D-479): at most two"
+            + " head writes wait per height (the first and the newest) of the two highest heights; the fsync is kept.");
+  }
+
+  /**
+   * D-479: the probes' way in, the executor the writes go to (null = the calling thread).
+   *
+   * @param executor the executor, or null
+   */
+  void writeWith(final java.util.concurrent.Executor executor) {
+    this.writer = executor;
+    this.writerThread = null;
+  }
+
+  /**
+   * D-479: whether the writes go to a writer other than the calling thread.
+   *
+   * @return true when a writer is set
+   */
+  boolean writesInBackground() {
+    return writer != null;
+  }
+
+  /**
+   * D-479: how many head writes wait.
+   *
+   * @return the count
+   */
+  int pendingHeadCount() {
+    synchronized (pendingLock) {
+      return pendingHeads.size();
+    }
+  }
+
+  /**
+   * D-479, for the probes: how many head writes ran since the process started.
+   *
+   * @return the count
+   */
+  long headWritesRun() {
+    return headWritesRun.get();
+  }
+
+  /**
+   * D-479, for the probes: the name of the thread that ran the last head write.
+   *
+   * @return the thread name, empty before the first write
+   */
+  String lastHeadWriteThread() {
+    return lastHeadWriteThread;
+  }
+
+  /**
+   * D-479 (third review), for the probes: how many window frames wait.
+   *
+   * @return the count
+   */
+  int pendingWindowCount() {
+    synchronized (pendingLock) {
+      return pendingWindows.size();
+    }
+  }
+
+  /**
+   * D-479 (third review), for the probes: how many window frames were dropped since the process started because more
+   * than {@link #maxPendingWindows()} waited.
+   *
+   * @return the count
+   */
+  long windowFramesDropped() {
+    return windowFramesDropped.get();
+  }
+
+  /**
+   * D-479 (third review): the most window frames that wait, the retention window in heights.
+   *
+   * @return the cap
+   */
+  static int maxPendingWindows() {
+    return MAX_PENDING_WINDOWS;
+  }
+
+  /**
+   * D-479 (third review), for the probes: how many drains were scheduled again since the process started because the
+   * one before took no write for longer than {@link #stuckDrainNanos}.
+   *
+   * @return the count
+   */
+  long drainsScheduledAgain() {
+    return drainsScheduledAgain.get();
+  }
+
+  /**
+   * D-479 (fourth review), for the probes: how many lines were written about a drain that took no step.
+   *
+   * @return the count
+   */
+  long stuckLinesWritten() {
+    return stuckLinesWritten.get();
+  }
+
+  /**
+   * D-479 (fourth review), for the probes: the last line written about a drain that took no step.
+   *
+   * @return the line, empty before the first
+   */
+  String lastStuckLine() {
+    return lastStuckLine;
+  }
+
+  /**
+   * D-479 (fourth review, 2026-10-12): the line about a drain that took no step, built in one place. It says what was
+   * measured (how long no write was taken, and the state the writer thread was read in) and no cause: a writer that is
+   * alive but slow (an fsync on a volume that stalls) and one that is gone look the same from here.
+   *
+   * @param idleMillis how long no write was taken
+   * @param times how many drains were scheduled again so far
+   * @param writerThreadState the state of the writer thread as read
+   * @return the line
+   */
+  static String stuckLine(final long idleMillis, final long times, final String writerThreadState) {
+    return "AERE PERSISTENTA-SIGILII: no writer step for "
+        + idleMillis
+        + " ms: the writer is blocked or gone (writer thread: "
+        + writerThreadState
+        + "); another drain is scheduled, "
+        + times
+        + " so far (this line is written at the 1st, 2nd, 4th, 8th... of them).";
+  }
+
+  /** D-479 (fourth review): the state of the production writer thread as READ now; nothing is guessed. */
+  private String writerThreadState() {
+    final Thread t = writerThread;
+    if (t == null) {
+      return "not the production writer, not read";
+    }
+    return (t.isAlive() ? "alive, " : "not alive, ") + t.getState();
+  }
+
+  /**
+   * D-479: wait until every write handed to the writer so far is done, at most {@code timeoutMillis}.
+   *
+   * @param timeoutMillis the longest wait
+   * @return true when nothing is pending any more (always true without a background writer)
+   */
+  public boolean flush(final long timeoutMillis) {
+    final long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+    synchronized (pendingLock) {
+      while (drainScheduled || !pendingHeads.isEmpty() || !pendingWindows.isEmpty()) {
+        final long left = deadline - System.nanoTime();
+        if (left <= 0) {
+          return false;
+        }
+        try {
+          java.util.concurrent.TimeUnit.NANOSECONDS.timedWait(pendingLock, left);
+        } catch (final InterruptedException e) {
+          Thread.currentThread().interrupt();
+          return false;
+        }
+      }
+      return true;
+    }
+  }
+
+  /** D-479: the rows a SEALSTORE-2 snapshot would write (the queue rules compare them). */
+  private static int rowsOf(final NavigableMap<Integer, List<SchemeSeal>> rounds) {
+    int total = 0;
+    for (final List<SchemeSeal> rows : rounds.values()) {
+      total += rows.size();
+    }
+    return total;
+  }
+
+  /**
+   * D-479: one head write for a block key. Without a writer it runs here, as before. With one, the queue leaves in the
+   * head file and the previous slot exactly what the calling-thread path would have left there, because every rule
+   * below is the rule {@link #persist} and {@link #persistRounds} apply against the file, applied against the write
+   * that would have reached the file just before this one:
+   *
+   * <ol>
+   *   <li>a height BELOW one that waits is dropped: by the time it would run, the file holds that higher height, and
+   *       both writers skip a lower one ({@code blockNumber < persistedBlock}).
+   *   <li>(a) the same key as the LAST write waiting: the waiting one stays when this one holds fewer rows, or as many
+   *       below H_fin; otherwise this one replaces it. The calling-thread path wrote the waiting state first and judged
+   *       this one against it: fewer rows are skipped, and at the same count the file is rewritten only from H_fin (where
+   *       a verified seal can replace an unverified one at the same count, and the bytes are compared). Below H_fin a
+   *       SEALSTORE-2 state with as many rows can carry other bytes (the rows are the VERIFIED Falcon seals and their
+   *       extras, and the round cap can swap a round), and the calling-thread path keeps the file then: so does this.
+   *       On the paths of today the rows of a key mostly grow (SEALSTORE-1: one slot per index while the record lives;
+   *       SEALSTORE-2: the round cap removes the round with the fewest verified seals), so this mostly replaces. A state
+   *       CAN be smaller: on a tie in verified seals the round cap removes the larger round, which may carry more extras
+   *       than the round that came in, and a record pruned and heard again starts over. Then the waiting one stays, as
+   *       the calling-thread path kept the file.
+   *   <li>(b) the same key EARLIER in the queue, with only writes of the same height after it (rule 1 holds the rest):
+   *       the old one leaves and this one goes to the back, whatever its rows. The calling-thread path wrote another hash
+   *       of that height in between, so it wrote this one over it; the old state of this key reaches no file in either
+   *       path (the previous slot only ever takes a LOWER height).
+   *   <li>(c) the head writes of at most two heights wait: this one and the highest height waiting BELOW it, whose last
+   *       state the rotation puts into the previous slot (D-330). Every lower height would only have been written and
+   *       rotated away. The height below is the highest one WAITING, never {@code blockNumber - 1}: a gap in the heights
+   *       heard keeps it, and it is what the previous slot holds on the calling-thread path too.
+   *   <li>(d) of the OTHER keys of this height only the FIRST one waiting stays, beside this one. The calling-thread path
+   *       wrote every key that came in between, and each was written over by the next one of the same height (another
+   *       hash at the same height is written whatever its rows), so none of them is what the file ends with. The first
+   *       one stays because it stands for "another hash of this height was written before", against which this one is
+   *       judged: without it, a key the file already held would be judged against its own older state on the disk and
+   *       skipped, where the calling-thread path wrote it over another hash.
+   * </ol>
+   *
+   * <p>So at most two head writes wait per height, and at most four in all. Third review (2026-10-12): form 3 had (c)
+   * and not (d), so it bounded the HEIGHTS and not the keys of one height. A Byzantine validator that names a new
+   * digest at every Commit heard before the proposal (QbftRound.pqCacheSealsOfCommitWithoutProposal, at round 0 from
+   * H_r and at any round below it) made every one of them wait, each with an fsync: measured on form 3, 20000 digests
+   * left 20000 waiting, a writeHead in the consensus thread cost 4.6 ms with 40000 waiting, and under a sustained flood
+   * 2 of 30 honest heads reached the disk.
+   *
+   * <p>The window frames are not coalesced (each is a frame the journal must hold); they follow in order, one after
+   * every head write, at most {@link #maxPendingWindows()} of them waiting ({@link #writeWindow}).
+   *
+   * @param blockNumber the height of the block the write is for
+   * @param hash the on-chain hash of that block
+   * @param rows the rows the write would put in the head file
+   * @param write the write
+   */
+  void writeHead(final long blockNumber, final Hash hash, final int rows, final Runnable write) {
+    if (writer == null) {
+      runHead(write);
+      return;
+    }
+    synchronized (pendingLock) {
+      for (final PendingHead waiting : pendingHeads) {
+        if (waiting.blockNumber() > blockNumber) {
+          return;
+        }
+      }
+      final PendingHead last = pendingHeads.peekLast();
+      if (last != null && last.blockNumber() == blockNumber && last.hash().equals(hash)) {
+        if (rows < last.rows() || (rows == last.rows() && !judgeGoverns(blockNumber))) {
+          return;
+        }
+        pendingHeads.removeLastOccurrence(last);
+      } else {
+        pendingHeads.removeIf(p -> p.blockNumber() == blockNumber && p.hash().equals(hash));
+        // (d), third review: of the other keys of this height only the first one waiting stays beside this one
+        PendingHead firstAtHeight = null;
+        for (final PendingHead waiting : pendingHeads) {
+          if (waiting.blockNumber() == blockNumber) {
+            firstAtHeight = waiting;
+            break;
+          }
+        }
+        if (firstAtHeight != null) {
+          final PendingHead keep = firstAtHeight;
+          pendingHeads.removeIf(p -> p.blockNumber() == blockNumber && !p.equals(keep));
+        }
+      }
+      long below = -1L;
+      for (final PendingHead waiting : pendingHeads) {
+        if (waiting.blockNumber() < blockNumber) {
+          below = Math.max(below, waiting.blockNumber());
+        }
+      }
+      final long keepFrom = below;
+      pendingHeads.removeIf(p -> p.blockNumber() < keepFrom);
+      pendingHeads.addLast(new PendingHead(blockNumber, hash, rows, write));
+    }
+    scheduleDrain(false);
+  }
+
+  /**
+   * D-479: window frames, in order, here when there is no writer. Third review (2026-10-12): the drain takes one after
+   * every head write, and at most {@link #maxPendingWindows()} wait; beyond that the OLDEST goes, counted, and the line
+   * is written at the 1st, 2nd, 4th, 8th... frame dropped (a blocked disk would otherwise grow this queue by one frame
+   * per block for as long as it lasts, and write one line per block too).
+   */
+  private void writeWindow(final Runnable write) {
+    if (writer == null) {
+      runWindow(write);
+      return;
+    }
+    long dropped = 0L;
+    synchronized (pendingLock) {
+      pendingWindows.addLast(write);
+      while (pendingWindows.size() > MAX_PENDING_WINDOWS) {
+        pendingWindows.pollFirst();
+        dropped = windowFramesDropped.incrementAndGet();
+      }
+    }
+    if (dropped > 0L && Long.bitCount(dropped) == 1) {
+      LOG.warn(
+          "AERE FEREASTRA-SIGILII: {} window frame(s) dropped so far: more than {} waited for the seal writer (a"
+              + " slow or blocked disk); the oldest go first, and after a restart the finality window answers"
+              + " 'unavailable' for their heights.",
+          dropped,
+          MAX_PENDING_WINDOWS);
+    }
+    scheduleDrain(false);
+  }
+
+  private void runHead(final Runnable write) {
+    final Runnable hook = beforeHeadWriteForTesting;
+    if (hook != null) {
+      hook.run();
+    }
+    write.run();
+    lastHeadWriteThread = Thread.currentThread().getName();
+    headWritesRun.incrementAndGet();
+  }
+
+  private void runWindow(final Runnable write) {
+    final Runnable hook = beforeWindowWriteForTesting;
+    if (hook != null) {
+      hook.run();
+    }
+    write.run();
+  }
+
+  /**
+   * D-479: a new persistence epoch (enable, disable, clear). Every write queued before it was for the target before:
+   * the queue is dropped (each such write would do nothing, and kept it would stand in for a write of the new epoch
+   * under the same key), the drain flag goes back (a drain still running stops at its next step) and a waiting flush
+   * wakes up. The one place the epoch moves, under pendingLock.
+   */
+  private void newEpoch() {
+    synchronized (pendingLock) {
+      persistenceEpoch++;
+      pendingHeads.clear();
+      pendingWindows.clear();
+      drainScheduled = false;
+      pendingLock.notifyAll();
+    }
+  }
+
+  /**
+   * D-479: one drain at a time, bound to the epoch it starts in; a writer that refuses it, or none left, never costs
+   * the writes: they run here. Third review (2026-10-12): a flag that stays set with no write taken for longer than
+   * {@link #stuckDrainNanos} makes the next write schedule another drain, with a counter (a drain handed to an
+   * executor that never runs it, as the one {@link #afterError} schedules from a dying writer thread when no thread
+   * can replace it, was left to nobody). The production writer is one thread, so a drain scheduled again runs after
+   * the one before it, never beside it. Fourth review (2026-10-12), two changes:
+   *
+   * <ul>
+   *   <li>an Error from {@code execute} itself (an OutOfMemoryError "unable to create native thread", when the
+   *       executor must make a thread) is a REFUSAL, as a RuntimeException is: the line says which, and the writes
+   *       waiting are written HERE, in the calling thread, as before D-479. The flag this call set stays set while that
+   *       drain runs (no second drain starts beside it) and the drain puts it back, under pendingLock, when nothing
+   *       waits. Form 4 put the flag back and threw the Error on: in the consensus thread BftProcessor catches every
+   *       Throwable and halts mining, so the validator stopped taking part until a restart. The drain here holds no
+   *       lock of the store when it writes (pendingLock is taken and let go, then writeLock inside the write), exactly
+   *       as the writer thread and the calling-thread path before D-479.
+   *   <li>the line about a drain that took no step says only what was measured (how long, and the state the writer
+   *       thread was read in), not a cause, and is written at the 1st, 2nd, 4th, 8th... drain scheduled again.
+   * </ul>
+   *
+   * <p>NOT MEASURED: a drain run here beside one an executor still runs, which needs {@code execute} to fail while the
+   * writer thread is alive and still taking writes (the production executor makes no thread then; a heap exhausted
+   * while it queues the task could).
+   */
+  private void scheduleDrain(final boolean fromTheDyingWriter) {
+    final int epoch;
+    long idleNanos = -1L;
+    long again = 0L;
+    synchronized (pendingLock) {
+      final long now = System.nanoTime();
+      if (drainScheduled) {
+        if (now - drainProgressAt <= stuckDrainNanos) {
+          return;
+        }
+        idleNanos = now - drainProgressAt;
+        again = drainsScheduledAgain.incrementAndGet();
+      }
+      drainScheduled = true;
+      drainProgressAt = now;
+      epoch = persistenceEpoch;
+    }
+    if (idleNanos >= 0L && Long.bitCount(again) == 1) {
+      final String line =
+          stuckLine(java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(idleNanos), again, writerThreadState());
+      lastStuckLine = line;
+      stuckLinesWritten.incrementAndGet();
+      LOG.warn("{}", line);
+    }
+    final java.util.concurrent.Executor w = writer;
+    if (w == null) {
+      drainPending(epoch);
+      return;
+    }
+    try {
+      w.execute(() -> drainPending(epoch));
+    } catch (final RuntimeException refused) {
+      drainPending(epoch);
+    } catch (final Error e) {
+      // fifth review (2026-10-14): the drain on the spot is for the thread that WRITES (the consensus thread, as
+      // before D-479), never for the writer thread that is dying on an Error of its own: from afterError this
+      // branch ran drainPending on that very thread, whose next write threw the same Error, and afterError ->
+      // scheduleDrain -> drainPending went round again without bound. Here the flag goes back, the line says so,
+      // and the writes wait for the next caller, which drains them on the spot.
+      if (fromTheDyingWriter) {
+        synchronized (pendingLock) {
+          if (persistenceEpoch == epoch) {
+            drainScheduled = false;
+            pendingLock.notifyAll();
+          }
+        }
+        LOG.error(
+            "AERE PERSISTENTA-SIGILII: the seal writer could not take the drain ({}) and this is the writer thread"
+                + " that just stopped; the writes waiting go to the next caller, which writes them on the spot.",
+            e.toString());
+        return;
+      }
+      LOG.error(
+          "AERE PERSISTENTA-SIGILII: the seal writer could not take the drain ({}); the writes waiting are written"
+              + " on the spot, in the calling thread, as before D-479.",
+          e.toString());
+      drainPending(epoch);
+    }
+  }
+
+  /**
+   * D-479: the head writes first (liveness depends on them), then the window frames, until nothing waits or the epoch
+   * moves on; whoever moved it dropped the queue and the drain flag, and the writes of the new epoch go to their own
+   * drain, so two drains never take from one queue. Third review (2026-10-12): one window frame after every head
+   * write, so heads that keep coming (a slow disk, a flood) no longer hold the journal back for good. A
+   * RuntimeException costs one write; an Error goes on after {@link #afterError}.
+   */
+  private void drainPending(final int epoch) {
+    try {
+      boolean windowNext = false;
+      while (true) {
+        final PendingHead head;
+        final Runnable window;
+        synchronized (pendingLock) {
+          if (persistenceEpoch != epoch) {
+            // the epoch moved on: the queue and the drain flag belong to the new one
+            return;
+          }
+          if (windowNext && !pendingWindows.isEmpty()) {
+            head = null;
+            window = pendingWindows.pollFirst();
+          } else {
+            head = pendingHeads.pollFirst();
+            window = head == null ? pendingWindows.pollFirst() : null;
+          }
+          if (head == null && window == null) {
+            drainScheduled = false;
+            pendingLock.notifyAll();
+            return;
+          }
+          drainProgressAt = System.nanoTime();
+        }
+        windowNext = head != null;
+        try {
+          if (head != null) {
+            runHead(head.write());
+          } else {
+            runWindow(window);
+          }
+        } catch (final RuntimeException e) {
+          LOG.warn(
+              "AERE PERSISTENTA-SIGILII: a background seal write failed ({}); the next one rewrites the file.",
+              e.toString());
+        }
+      }
+    } catch (final Error e) {
+      afterError(epoch, e);
+      throw e;
+    }
+  }
+
+  /**
+   * D-479 (second review, 2026-10-12): the writer thread dies on an Error (an OutOfMemoryError, a StackOverflowError, a
+   * class that failed to initialise). Without this the drain flag stayed set and nothing was written again, in silence.
+   * The flag goes back (in the epoch the drain belongs to), a waiting flush wakes up, the line says which Error, and
+   * what still waits goes to a new drain: the single-thread executor puts a new thread in place of the dead one. The
+   * Error itself goes on. Fifth review (2026-10-14): when that new thread cannot be made ({@code execute} throws an
+   * Error on this dying thread), the writes are NOT drained here (form 5 did, and went round without bound when the
+   * next write threw the same Error); the flag goes back and the next caller drains them on the spot.
+   */
+  private void afterError(final int epoch, final Error e) {
+    boolean again = false;
+    synchronized (pendingLock) {
+      if (persistenceEpoch == epoch) {
+        drainScheduled = false;
+        pendingLock.notifyAll();
+        again = !pendingHeads.isEmpty() || !pendingWindows.isEmpty();
+      }
+    }
+    LOG.error(
+        "AERE PERSISTENTA-SIGILII: the seal writer stopped on {}; {}.",
+        e.toString(),
+        again ? "the writes still waiting go to a new writer thread" : "nothing else waits");
+    if (again) {
+      scheduleDrain(true);
     }
   }
 
@@ -613,14 +1303,41 @@ public final class PqSealCache {
       }
     }
     // Deliberately OUTSIDE the map lock: a file write must never be able to stall a caller that only
-    // wants to read the cache.
-    if (roundsToPersist != null) {
-      persistRounds(blockNumber, onchainBlockHash, roundsToPersist);
+    // wants to read the cache. D-479: and, with a background writer, not the caller either; the snapshots above
+    // are copies, and each write carries the persistence epoch of this call.
+    final int epochAtCall = persistenceEpoch;
+    final NavigableMap<Integer, List<SchemeSeal>> roundsSnapshot = roundsToPersist;
+    final List<PqSealWindowStore.Heard> windowSnapshot = windowToJournal;
+    if (roundsSnapshot != null) {
+      writeHead(
+          blockNumber,
+          onchainBlockHash,
+          rowsOf(roundsSnapshot),
+          () -> {
+            if (persistenceEpoch == epochAtCall) {
+              persistRounds(blockNumber, onchainBlockHash, roundsSnapshot);
+            }
+          });
     } else {
-      persist(blockNumber, onchainBlockHash, toPersist);
+      writeHead(
+          blockNumber,
+          onchainBlockHash,
+          toPersist.size(),
+          () -> {
+            if (persistenceEpoch == epochAtCall) {
+              persist(blockNumber, onchainBlockHash, toPersist);
+            }
+          });
     }
     // the head file first (liveness depends on it), the window journal after (best effort)
-    persistWindow(windowToJournal);
+    if (!windowSnapshot.isEmpty()) {
+      writeWindow(
+          () -> {
+            if (persistenceEpoch == epochAtCall) {
+              persistWindow(windowSnapshot);
+            }
+          });
+    }
   }
 
   /** Same indices and the same signature bytes, in the same (canonical) order. */
@@ -825,7 +1542,18 @@ public final class PqSealCache {
       }
     }
     if (roundsToPersist != null) {
-      persistRounds(blockNumber, onchainBlockHash, roundsToPersist);
+      // D-479: through the same writer as record(), under the same block key
+      final int epochAtCall = persistenceEpoch;
+      final NavigableMap<Integer, List<SchemeSeal>> extrasSnapshot = roundsToPersist;
+      writeHead(
+          blockNumber,
+          onchainBlockHash,
+          rowsOf(extrasSnapshot),
+          () -> {
+            if (persistenceEpoch == epochAtCall) {
+              persistRounds(blockNumber, onchainBlockHash, extrasSnapshot);
+            }
+          });
     }
   }
 
@@ -988,7 +1716,17 @@ public final class PqSealCache {
     // second review of step 4: a height already handed to the window journal does not reach it again on its own, so
     // seals resolved after that would be lost at a restart; the round's record goes to the journal now (the reader
     // merges frames of one (n, r, hash) slot by slot)
-    persistWindow(lateFrames);
+    // D-479: through the same writer as record()
+    final int epochAtCall = persistenceEpoch;
+    final List<PqSealWindowStore.Heard> lateSnapshot = new ArrayList<>(lateFrames);
+    if (!lateSnapshot.isEmpty()) {
+      writeWindow(
+          () -> {
+            if (persistenceEpoch == epochAtCall) {
+              persistWindow(lateSnapshot);
+            }
+          });
+    }
     return matched.size();
   }
 
@@ -1295,7 +2033,19 @@ public final class PqSealCache {
    * Drop everything held in memory. For tests, and for a deliberate operator reset. The file, if
    * one exists, is deliberately left alone: it is rewritten by the next commit this node hears.
    */
-  public synchronized void clear() {
+  public void clear() {
+    // D-479: what waits is written first, bounded and OUTSIDE the map lock (a caller of the map never waits on the disk
+    // here), as the calling-thread path had written it already; then, under the map lock, a new epoch drops the rest
+    // (a write queued before clear() never lands after it) and the memory goes as before
+    flush(FLUSH_ON_STOP_MILLIS);
+    synchronized (this) {
+      clearLocked();
+    }
+  }
+
+  /** The reset of {@link #clear}, under the map lock. */
+  private void clearLocked() {
+    newEpoch();
     byKey.clear();
     pending.clear();
     pendingByAuthor.clear();

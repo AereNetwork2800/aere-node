@@ -31,8 +31,10 @@ import org.hyperledger.besu.datatypes.Address;
 import org.hyperledger.besu.datatypes.Hash;
 import org.hyperledger.besu.ethereum.p2p.rlpx.wire.MessageData;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -313,6 +315,45 @@ public final class AereDecidedConsensus extends AereDecidedHook {
   private final AtomicLong failures = new AtomicLong();
 
   /**
+   * AERE D-412, project 2(c): what the journal of decisions needs from the block layer. The production
+   * implementation is the node's block codec and its block importer (full validation).
+   */
+  public interface JournalBlocks {
+    /**
+     * Encode a sealed block.
+     *
+     * @param block the block
+     * @return its RLP
+     */
+    Bytes encode(QbftBlock block);
+
+    /**
+     * Decode a sealed block with the ON-CHAIN header functions: its {@code getHash()} must be the
+     * block's hash on chain, the one the journal recorded (the QBFT codec's own reader uses the
+     * committed-seal functions, whose hash differs).
+     *
+     * @param rlp the RLP
+     * @return the block
+     */
+    QbftBlock decode(Bytes rlp);
+
+    /**
+     * Import a block through the node's importer (full validation).
+     *
+     * @param block the block
+     * @return true when imported
+     */
+    boolean importBlock(QbftBlock block);
+  }
+
+  private volatile AereDecisionJournal journal;
+  private volatile JournalBlocks journalBlocks;
+  private volatile long journalChainId;
+  private final AtomicLong journalWrites = new AtomicLong();
+  private final AtomicLong journalFailures = new AtomicLong();
+  private final AtomicLong journalRefused = new AtomicLong();
+
+  /**
    * The wiring of one validator.
    *
    * @param chain the node's chain, decided head, sets and network
@@ -580,6 +621,158 @@ public final class AereDecidedConsensus extends AereDecidedHook {
         && ownCommit
             .getDigest()
             .equals(AereVoteCounts.Target.atRound(blockInterface, imported, n, round).digest());
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // the journal of decisions (project 2(c))
+  // ------------------------------------------------------------------------------------------
+
+  /**
+   * Attach the journal of decisions: from now on every own decision is journaled before its import
+   * ({@link #beforeOwnImport}), and {@link #restoreFromJournal} can read it back.
+   *
+   * @param journal the journal
+   * @param blocks encode, decode and import a sealed block
+   * @param chainId the chain id the records carry
+   */
+  public void attachJournal(
+      final AereDecisionJournal journal, final JournalBlocks blocks, final long chainId) {
+    this.journalChainId = chainId;
+    this.journalBlocks = Objects.requireNonNull(blocks, "blocks");
+    this.journal = Objects.requireNonNull(journal, "journal");
+  }
+
+  @Override
+  public void beforeOwnImport(
+      final QbftBlock sealed, final int round, final List<Commit> counted) {
+    final AereDecisionJournal j = journal;
+    final JournalBlocks b = journalBlocks;
+    if (j == null || b == null) {
+      return;
+    }
+    final long n = sealed.getHeader().getNumber();
+    try {
+      if (!chain.provable(n)) {
+        return;
+      }
+      final List<Bytes> raw = new ArrayList<>(counted.size());
+      for (final Commit c : counted) {
+        raw.add(c.encode());
+      }
+      j.write(
+          new AereDecisionJournal.JournalRecord(
+              journalChainId, n, sealed.getHash(), round, raw, b.encode(sealed)));
+      journalWrites.incrementAndGet();
+    } catch (final IOException | RuntimeException e) {
+      journalFailures.incrementAndGet();
+      LOG.error(
+          "AERE ALARM {}: the decision at {} (round {}) was NOT journaled ({}); the import goes on, and a restart before"
+              + " D is durable would run this height again",
+          AereDecisionJournal.CODE_WRITE,
+          n,
+          round,
+          e.getMessage());
+    }
+  }
+
+  /**
+   * At startup, before the state machine runs: every journaled decision above D and within the window
+   * is judged again by the LIVE collector (its commits through {@link AereDecisionEvidence#observeCommit},
+   * the predicate of AereVoteCounts; nothing here re-implements a check), its block is taken from the
+   * chain or, when the process died between the journal and the import, re-imported from the record
+   * through the node's importer (full validation), and one evaluation then moves D exactly as live
+   * (Q1). A record that does not decode, whose block hash does not match, or whose block the importer
+   * refuses is skipped and counted; one that the collector does not accept simply proves nothing.
+   * Runs on the calling thread and schedules nothing, so no evaluation runs concurrently with it.
+   *
+   * @return how many times D moved
+   */
+  public int restoreFromJournal() {
+    final AereDecisionJournal j = journal;
+    final JournalBlocks b = journalBlocks;
+    if (j == null || b == null) {
+      return 0;
+    }
+    try {
+      final long d = syncCollector();
+      final List<AereDecisionJournal.JournalRecord> records = new ArrayList<>(j.readAll());
+      Collections.reverse(records); // lowest height first
+      int fed = 0;
+      for (final AereDecisionJournal.JournalRecord r : records) {
+        final long n = r.number();
+        if (n <= d || n > d + window || !chain.provable(n)) {
+          continue;
+        }
+        try {
+          for (final Bytes raw : r.commits()) {
+            evidence.observeCommit(Commit.decode(raw));
+          }
+          Optional<QbftBlock> kept = chain.storedBlock(r.hash());
+          if (kept.isEmpty()) {
+            final QbftBlock block = b.decode(r.sealedBlock());
+            if (!block.getHash().equals(r.hash()) || block.getHeader().getNumber() != n) {
+              journalRefused.incrementAndGet();
+              LOG.warn("AERE D-412 journal: the record at {} carries a block that is not {}; skipped", n, r.hash());
+              continue;
+            }
+            if (!b.importBlock(block)) {
+              journalRefused.incrementAndGet();
+              LOG.warn("AERE D-412 journal: the importer refused the journaled block {} at {}; skipped", r.hash(), n);
+              continue;
+            }
+            kept = chain.storedBlock(r.hash());
+          }
+          if (kept.isPresent()) {
+            addCandidate(stored, MAX_STORED_CANDIDATES_PER_HEIGHT, n, r.hash());
+            fed++;
+          }
+        } catch (final RuntimeException e) {
+          journalRefused.incrementAndGet();
+          LOG.warn("AERE D-412 journal: the record at {} could not be used: {}", n, e.getMessage());
+        }
+      }
+      final int moved = evaluate();
+      LOG.info(
+          "AERE D-412 journal: {} record(s), {} fed above D={} (window {}); D moved {} time(s), now {}; {} skipped",
+          records.size(),
+          fed,
+          d,
+          window,
+          moved,
+          chain.decided(),
+          journalRefused.get());
+      return moved;
+    } catch (final RuntimeException e) {
+      failed("journal restore", e);
+      return 0;
+    }
+  }
+
+  /**
+   * Decisions journaled.
+   *
+   * @return the count
+   */
+  public long journalWrites() {
+    return journalWrites.get();
+  }
+
+  /**
+   * Decisions that could not be journaled (each alarmed).
+   *
+   * @return the count
+   */
+  public long journalFailures() {
+    return journalFailures.get();
+  }
+
+  /**
+   * Journal records skipped at a restore.
+   *
+   * @return the count
+   */
+  public long journalRefused() {
+    return journalRefused.get();
   }
 
   // ------------------------------------------------------------------------------------------

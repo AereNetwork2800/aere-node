@@ -18,6 +18,7 @@ import static java.util.Collections.emptyList;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hyperledger.besu.consensus.qbft.core.validation.ValidationTestHelpers.createEmptyRoundChangePayloads;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.when;
 
 import org.hyperledger.besu.consensus.common.bft.BftHelpers;
@@ -78,6 +79,10 @@ public class AereD437ParentBindingTest {
     when(protocolSchedule.getBlockValidator(any())).thenReturn(blockValidator);
     when(proposerSelector.selectProposerForRound(any()))
         .thenReturn(validators.getNode(0).getAddress());
+    // AERE D-602 (2026-11-03): from H_hdr the proposal validator also re-stamps the proposed block with the message
+    // round and refuses it unless its digest is unchanged; this block interface keeps every block as it is.
+    when(blockInterface.replaceRoundForCommitBlock(any(), anyInt()))
+        .thenAnswer(invocation -> invocation.getArgument(0));
   }
 
   private QbftBlock block(final Hash parent) {

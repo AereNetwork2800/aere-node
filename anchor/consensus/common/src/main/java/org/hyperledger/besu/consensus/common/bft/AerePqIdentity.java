@@ -15,9 +15,11 @@
  *                          first block sealed by ids; a member without a v3 row is a configuration
  *                          FAULT that throws, never a silent drop
  *   local(address, h)      this node's own identity at height h (coinbase, proposer check)
- *   isLocal(candidate, a)  whether a 20-byte value is this node, in either form
+ *   isLocal(c, a, h)       whether a 20-byte value is this node at height h, i.e. equals local(a, h)
  *   transportTargets(ids)  the RLPx node-key addresses to send consensus messages to, from the rows'
- *                          transport field; empty when some id lists none (send to every peer then)
+ *                          transport field in EVERY installed epoch that lists the id (D-571: the
+ *                          message carries no height here); empty when some epoch lists an id with
+ *                          none (send to every peer then)
  *
  * DISARMED unless installed: with no configuration every function is the identity, so a build that
  * carries this class and is never configured behaves exactly as before, byte for byte.
@@ -459,27 +461,23 @@ public final class AerePqIdentity {
   }
 
   /**
-   * Whether a 20-byte value is this node, as an address or as its id in any epoch.
+   * Whether a 20-byte value is this node AT A HEIGHT: exactly the value {@link #local} gives this node at
+   * that height (its address below H_id or without a link; from H_id, the id its address links to by the
+   * rule of the inherited link, in the epoch in force at the height, an id linked again excluded).
    *
-   * @param candidate the value
+   * <p>D-571 (2026-10-29): the earlier form took no height and accepted the direct link of the local key in
+   * ANY installed epoch, so a node left on a node key whose link a newer epoch replaced, or whose link was
+   * only in an epoch not yet in force, still took itself for the row's validator, while {@link #local} (the
+   * proposer check) did not: the node did not propose, but voted. Each caller passes the height of the set
+   * it compares with.
+   *
+   * @param candidate the value (an address below H_id, an id from it)
    * @param localEcdsa the node's ECDSA address
-   * @return whether it is this node
+   * @param height the height of the set the candidate is a member of
+   * @return whether it is this node at that height
    */
-  public static boolean isLocal(final Address candidate, final Address localEcdsa) {
-    if (candidate.equals(localEcdsa)) {
-      return true;
-    }
-    final Config c = config;
-    if (c == null) {
-      return false;
-    }
-    for (final PqRegistryV3.Registry r : c.epochs().values()) {
-      final Optional<PqRegistryV3.Row> row = r.rowOfEcdsa(localEcdsa.getBytes().toArrayUnsafe());
-      if (row.isPresent() && candidate.equals(Address.wrap(Bytes.wrap(row.get().id())))) {
-        return true;
-      }
-    }
-    return false;
+  public static boolean isLocal(final Address candidate, final Address localEcdsa, final long height) {
+    return candidate.equals(local(localEcdsa, height));
   }
 
   /**
@@ -536,24 +534,44 @@ public final class AerePqIdentity {
   /**
    * The RLPx node-key addresses consensus messages for these recipients go to.
    *
+   * <p>D-571 (2026-10-29, the review of the branch): an id reaches its transport in EVERY installed
+   * epoch that lists it, not only in the last one. The message carries no height here, and the last
+   * epoch is not the one in force while a relink waits for its bind height: a node still serving a row
+   * on its old key would hear no Besu peer until then, and an epoch that moved the transport of more
+   * than f rows would stop consensus from the day it was installed. An extra recipient that is a
+   * validator only gets a message it would receive through gossip anyway; a transport that an older
+   * epoch gave and a newer one moved stays a recipient while the older epoch is installed, so whoever
+   * holds that key, validator or not, also receives the targeted messages (they are signed: the cost is
+   * one more reader, not a forged vote).
+   *
    * @param recipients validator identities (ids or addresses)
-   * @return the transport addresses; EMPTY when some id lists no transport, meaning "every peer"
+   * @return the transport addresses, each once; EMPTY when some installed epoch lists a recipient id
+   *     with no transport, meaning "every peer"
    */
   public static Optional<Collection<Address>> transportTargets(final Collection<Address> recipients) {
     final Config c = config;
     if (c == null) {
       return Optional.of(recipients);
     }
-    final PqRegistryV3.Registry head = c.epochs().lastEntry().getValue();
     final List<Address> out = new ArrayList<>();
     for (final Address a : recipients) {
-      final Optional<PqRegistryV3.Row> row = head.rowOf(a.getBytes().toArrayUnsafe());
-      if (row.isEmpty()) {
+      boolean listed = false;
+      for (final PqRegistryV3.Registry r : c.epochs().values()) {
+        final Optional<PqRegistryV3.Row> row = r.rowOf(a.getBytes().toArrayUnsafe());
+        if (row.isEmpty()) {
+          continue;
+        }
+        listed = true;
+        if (row.get().transport() == null) {
+          return Optional.empty();
+        }
+        final Address t = Address.wrap(Bytes.wrap(row.get().transport()));
+        if (!out.contains(t)) {
+          out.add(t);
+        }
+      }
+      if (!listed && !out.contains(a)) {
         out.add(a); // a classical address (below H_id), sent to as before
-      } else if (row.get().transport() == null) {
-        return Optional.empty();
-      } else {
-        out.add(Address.wrap(Bytes.wrap(row.get().transport())));
       }
     }
     return Optional.of(out);

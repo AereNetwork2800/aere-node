@@ -205,7 +205,10 @@ public class BlockPropagationManagerDecidedTest {
               chain,
               H_EV,
               AereD412DecidedWiringProbe.isValidatorNode(
-                  false, validator ? set : List.of(set.get(1)), local),
+                  false,
+                  validator ? set : List.of(set.get(1)),
+                  local,
+                  chain.getChainHeadBlockNumber() + 1L),
               dir,
               alarms::add,
               f -> false);

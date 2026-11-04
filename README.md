@@ -105,15 +105,16 @@ Both patches target upstream commit `d2032017bb3b8cb215a97303980a1e4a643f7180`, 
 | `patches/0008-aere-pq-aip22.patch` | AIP-22 stages 1 to 3 (post-quantum validator ids from block 20,836,228) and the rest of the fleet distribution of 2026-09-29 | the tree after 0007 |
 | `patches/0009-aere-pq-seal-judge-snap-cap.patch` | the fleet distribution of 2026-10-02: the heard-seal judge and the pending-commit buffer (both act from the AIP-22 stage 4 height, block 24,300,000 on chain 2800, in force since 2026-10-25; announced on 2026-10-22), the snap-request cap | the tree after 0008 |
 | `patches/0010-aere-pq-round-bound-commit-seal.patch` | the fleet distribution of 2026-10-14: AIP-22 stage R, the round-bound post-quantum commit seal and the v3 anchor certificate, inert below the height `aere.pq.commitRoundBlock`, which is block 24,148,752 on chain 2800, in force there since 2026-10-24 (announced on 2026-10-22; not yet set at 2026-10-14), and 6,157,024 on testnet 28001 since 2026-10-14 | the tree after 0009 |
+| `patches/0011-aere-pq-decided-consensus-and-hardening.patch` | the fleet distribution of 2026-11-04: the journal of decisions (rule D), a node's identity judged at a height, the proposal round check, the post-quantum seal store written off the consensus thread and the BFT start/stop lifecycle; it also corrects sixteen in-file licence notices that named the wrong patch | the tree after 0010 |
 
-`run-node.sh` applies 0001 and 0003 to 0010, in that order; 0002 is for the testnet only. A node
+`run-node.sh` applies 0001 and 0003 to 0011, in that order; 0002 is for the testnet only. A node
 built without 0008 follows the chain up to block 20,836,227 and refuses block 20,836,228. (Note added 2026-10-09: 0009 is not needed to follow
 the chain today; it keeps the recipe equal to what the fleet runs, see `RUN-A-NODE.md`. Note added
 2026-10-14: the same holds for 0010 while `aere.pq.commitRoundBlock` is unset on chain 2800, which
 `run-node.sh` does not set; when the founder sets that height, a node without 0010 stops at the block
 before it, see `RUN-A-NODE.md`, "Patch 0010". Note added 2026-10-22: that height is block 24,148,752 on
 chain 2800, carried by `run-node.sh` since 2026-10-21; a node built without 0010 stops at block
-24,148,751, derived from the code.) (Note added 2026-10-26: block 24,148,752 was reached on 2026-10-24 and block 24,300,000, the AIP-22 stage 4 height, on 2026-10-25, so both stages are in force on chain 2800, and a node that follows it today is built from 0001 and 0003 to 0010, which is what `run-node.sh` builds.)
+24,148,751, derived from the code.) (Note added 2026-10-26: block 24,148,752 was reached on 2026-10-24 and block 24,300,000, the AIP-22 stage 4 height, on 2026-10-25, so both stages are in force on chain 2800, and a node that follows it today is built from 0001 and 0003 to 0010, which is what `run-node.sh` builds.) (Note added 2026-11-04: `run-node.sh` applies 0011 too since that date. 0011 changes what a validator does (it journals its own decisions, judges its own identity at a height, refuses to prepare a proposal whose header round is not the round of its message, and writes its seal store off the consensus thread), not the checks a follower applies to a block it imports; a node built from 0001 and 0003 to 0010 was at the tip of chain 2800 on that date (block 25,751,421 at 20:01Z, following it block for block). It keeps the recipe equal to what the validators run, see `RUN-A-NODE.md`, "Patch 0011".)
 
 Patch 0003 is a different kind of thing from the first two and is described in `anchor/README.md`.
 It changes twenty upstream files and adds fifty-five, and it changes one build file by one line.

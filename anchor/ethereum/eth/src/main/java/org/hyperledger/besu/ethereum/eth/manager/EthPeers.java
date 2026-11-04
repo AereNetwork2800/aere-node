@@ -16,7 +16,7 @@
  *
  * This file was modified by contributors to the Aere Network, as required by section 4(b) of the
  * Apache License 2.0. The copyright header above is the upstream one and is left exactly as it was
- * found, as section 4(c) requires. The change itself is in patches/0009-aere-pq-seal-judge-snap-cap.patch.
+ * found, as section 4(c) requires. The change itself is in patches/0008-aere-pq-aip22.patch.
  */
 package org.hyperledger.besu.ethereum.eth.manager;
 

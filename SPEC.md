@@ -49,6 +49,14 @@ below 24,300,000 it was the signer of the ECDSA envelope. Since 2026-10-31 12:27
 proposal whose block number differs from its payload height (AIP-22, correction of 2026-11-01 to rule 3 of section 4).
 The amendment above is kept as it was written; section 2.7 carries a dated parenthesis; nothing removed.
 
+Amended 2026-11-04 (patch 0011, the distribution the Besu-derived validators of chain 2800 run since that date). It
+changes no rule a follower applies to an imported block. One rule of the primary client changes what a validator
+accepts: from `H_fin` (or `H_hdr` where that comes first) it does not prepare a proposal whose header names another
+round than the proposal message (section 2.6, dated note). The other changes (the journal of a validator's own
+decisions, its identity judged at the height of the set it is compared with, the seal store written off the
+consensus thread, the start/stop lifecycle of the BFT coordinator) are internal to a validator and are described in
+the patch message; nothing removed.
+
 ## 0. Conventions, and how every statement here is grounded
 
 Every normative statement in this document carries one of three markers:
@@ -78,7 +86,7 @@ Primary sources in this bundle:
 |---|---|
 | Genesis, byte for byte as the fleet runs it | `genesis.json` |
 | Operator instructions, follower configuration | `RUN-A-NODE.md` |
-| Client changes vs upstream Besu | `patches/0001..0010` (0002 testnet only), `precompiles/`, `anchor/` |
+| Client changes vs upstream Besu | `patches/0001..0011` (0002 testnet only), `precompiles/`, `anchor/` |
 | Falcon validator registries | `registries/` |
 | NIST test vectors for the precompiles | `vectors/` |
 | From-genesis import proof and its measured boundaries | `IMPORT-PROOF-STARE-2026-08-15.md` |
@@ -450,6 +458,18 @@ take effect at AIP-22 stage 4 (AIP-22, Errata entry of that date). The hybrid (F
 every anchor certificate is v2 since block 17,047,600 (2026-09-04). Between 2026-09-01 and
 2026-09-08 this paragraph read "post-quantum in EMISSION only"; that was true for those days and
 is history now. What remains classical is named in section 3.1.
+
+*Note added 2026-11-04 (patch 0011; source: `anchor/consensus/qbft-core/.../ProposalValidator.java`):* from
+`H_fin`, or from the stage 5 header height `H_hdr` where that comes first, a validator of the primary client does
+not prepare a proposal whose header names another round than the proposal message: the block given the message
+round in its header must keep its digest, and a block that cannot be given that round is refused. The reason is
+the rule above: from `H_fin` the author of a commit is the id its ECDSA commit seal resolves to over the proposal
+digest, while the seal is computed over the block with the message round, so such a proposal gathers no commit
+quorum and the validators that prepared it stay on it (reproduced on a four-validator rehearsal network on
+2026-11-02). On chain 2800 the nine validators of the primary client apply the check since 2026-11-04; whether the
+second client refuses such a proposal is not measured, and with nine of the ten refusing it no quorum of seven can
+prepare it. Below both heights nothing changes: such a block is given the message round at sealing and commits.
+The check acts on proposal messages; no rule a follower applies to an imported block changes.
 
 ### 2.7 Verifiable post-quantum finality of every block (AIP-21; live on chain 2800 since 2026-09-22)
 

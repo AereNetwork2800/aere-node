@@ -33,6 +33,7 @@ import org.hyperledger.besu.ethereum.mainnet.block.access.list.BlockAccessList;
 
 import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -233,6 +234,17 @@ public class RoundState {
     return commitMessages.values().stream()
         .map(cp -> cp.getSignedPayload().getPayload().getCommitSeal())
         .collect(Collectors.toList());
+  }
+
+  /**
+   * AERE D-412, project 2(c): the commit messages this round counted, signed and whole, in the order
+   * they were added (one per author). The journal of decisions keeps exactly these, so that at a
+   * restart the decision is judged again by the same predicate that judged them live.
+   *
+   * @return the counted commit messages (a copy)
+   */
+  public List<Commit> getCommitMessages() {
+    return List.copyOf(commitMessages.values());
   }
 
   /**

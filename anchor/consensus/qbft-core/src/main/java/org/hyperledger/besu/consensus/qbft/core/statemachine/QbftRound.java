@@ -653,6 +653,12 @@ public class QbftRound {
           blockToImport.getHash());
     }
 
+    // AERE D-412, project 2(c): the decision is journaled durably BEFORE the block exists in the chain, so a process that
+    // dies between the import and the durable write of D restarts knowing (and able to prove) what it decided at this
+    // height, instead of running it again (D2.2). Synchronous, on this thread.
+    AereDecidedHook.current()
+        .beforeOwnImport(
+            blockToImport, getRoundIdentifier().getRoundNumber(), roundState.getCommitMessages());
     final QbftBlockImporter blockImporter =
         protocolSchedule.getBlockImporter(blockToImport.getHeader());
     final boolean result =

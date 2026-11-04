@@ -19,6 +19,7 @@ import org.hyperledger.besu.consensus.common.bft.AereDecidedBlockChoiceRule;
 import org.hyperledger.besu.consensus.common.bft.AereDecidedHead;
 import org.hyperledger.besu.consensus.common.bft.AerePqHeaderSeal;
 import org.hyperledger.besu.consensus.common.bft.AerePqIdentity;
+import org.hyperledger.besu.consensus.common.bft.BftBlockHeaderFunctions;
 import org.hyperledger.besu.consensus.common.bft.BftEventQueue;
 import org.hyperledger.besu.consensus.common.bft.BftExtraDataCodec;
 import org.hyperledger.besu.consensus.common.bft.PqAnchorConfig;
@@ -28,14 +29,20 @@ import org.hyperledger.besu.consensus.common.bft.events.NewChainHead;
 import org.hyperledger.besu.consensus.common.bft.network.ValidatorMulticaster;
 import org.hyperledger.besu.consensus.common.validator.ValidatorProvider;
 import org.hyperledger.besu.consensus.qbft.AereDecidedChainView;
+import org.hyperledger.besu.consensus.qbft.adaptor.QbftBlockAdaptor;
 import org.hyperledger.besu.consensus.qbft.core.statemachine.AereDecidedConsensus;
+import org.hyperledger.besu.consensus.qbft.core.statemachine.AereDecisionJournal;
+import org.hyperledger.besu.consensus.qbft.core.types.QbftBlock;
 import org.hyperledger.besu.consensus.qbft.core.types.QbftBlockCodec;
 import org.hyperledger.besu.consensus.qbft.core.types.QbftBlockInterface;
+import org.hyperledger.besu.consensus.qbft.core.types.QbftProtocolSchedule;
 import org.hyperledger.besu.consensus.qbft.core.validation.PqCommitEnforcement;
 import org.hyperledger.besu.datatypes.Address;
 import org.hyperledger.besu.ethereum.chain.Blockchain;
 import org.hyperledger.besu.ethereum.chain.MutableBlockchain;
+import org.hyperledger.besu.ethereum.core.Block;
 import org.hyperledger.besu.ethereum.core.BlockHeader;
+import org.hyperledger.besu.ethereum.rlp.BytesValueRLPInput;
 import org.hyperledger.besu.ethereum.rlp.RLP;
 
 import java.nio.file.Path;
@@ -49,6 +56,7 @@ import java.util.function.Function;
 import java.util.function.LongPredicate;
 import java.util.function.Predicate;
 
+import org.apache.tuweni.bytes.Bytes;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -250,20 +258,25 @@ public final class AereD412DecidedWiring {
    * Whether this node is a validator for rule D: it seals (holds a validator's post-quantum key) or
    * it is in the set at the head.
    *
+   * <p>D-571 (2026-10-29): the set at the head is the set that seals head + 1, so this node is looked
+   * for in it as {@link AerePqIdentity#local} names it at head + 1, not by its link in any epoch.
+   *
    * @param signingEnabled whether this node seals
    * @param validatorsAtHead the set at the head
    * @param localAddress this node's ECDSA address
+   * @param height the height the set at the head seals (head + 1)
    * @return true for a validator
    */
   public static boolean isValidatorNode(
       final boolean signingEnabled,
       final Collection<Address> validatorsAtHead,
-      final Address localAddress) {
+      final Address localAddress,
+      final long height) {
     if (signingEnabled) {
       return true;
     }
     for (final Address a : validatorsAtHead) {
-      if (AerePqIdentity.isLocal(a, localAddress)) {
+      if (AerePqIdentity.isLocal(a, localAddress, height)) {
         return true;
       }
     }
@@ -449,6 +462,10 @@ public final class AereD412DecidedWiring {
    * @param anchorConfig the anchor configuration (anchor heights)
    * @param decision what a stored anchor's certificate decides (Q3; {@link #certifiedDecision})
    * @param blockCodec encodes a block (its size in the collector)
+   * @param extraDataCodec decodes a journaled block with the ON-CHAIN header functions (the codec's own reader uses the
+   *     committed-seal functions, whose hash is not the block's hash on chain)
+   * @param dataDirectory the node's data directory (the journal of decisions lives there)
+   * @param protocolSchedule gives the importer a journaled block is re-imported through
    * @return the installed wiring
    */
   public static AereDecidedConsensus installConsensus(
@@ -460,21 +477,54 @@ public final class AereD412DecidedWiring {
       final BftEventQueue eventQueue,
       final PqAnchorConfig anchorConfig,
       final AereCertifiedDecision decision,
-      final QbftBlockCodec blockCodec) {
-    return AereDecidedChainView.install(
-        blockchain,
-        head,
-        validatorProvider,
-        blockInterface,
-        echoMulticaster,
-        h -> eventQueue.add(new NewChainHead(h)),
-        anchorConfig::anchorAppliesAt,
-        decision.over(blockchain),
-        PqCommitEnforcement.fromSystemConfig(),
-        blockchain::getChainHeadBlockNumber,
-        b -> RLP.encode(out -> blockCodec.writeTo(b, out)).size(),
-        AereDecidedChainView.singleThreadExecutor(),
-        Clock.systemUTC());
+      final QbftBlockCodec blockCodec,
+      final BftExtraDataCodec extraDataCodec,
+      final Path dataDirectory,
+      final QbftProtocolSchedule protocolSchedule) {
+    final AereDecidedConsensus consensus =
+        AereDecidedChainView.install(
+            blockchain,
+            head,
+            validatorProvider,
+            blockInterface,
+            echoMulticaster,
+            h -> eventQueue.add(new NewChainHead(h)),
+            anchorConfig::anchorAppliesAt,
+            decision.over(blockchain),
+            PqCommitEnforcement.fromSystemConfig(),
+            blockchain::getChainHeadBlockNumber,
+            b -> RLP.encode(out -> blockCodec.writeTo(b, out)).size(),
+            AereDecidedChainView.singleThreadExecutor(),
+            Clock.systemUTC());
+    // AERE D-412, project 2(c): the journal of decisions, written before each own import and read back now, before the
+    // state machine runs: a decision whose durable D was lost in the window import -> D is proved again by the live
+    // collector (Q1), and a journaled block that never reached the chain is re-imported through the importer.
+    consensus.attachJournal(
+        AereDecisionJournal.in(dataDirectory, anchorConfig.chainId()),
+        new AereDecidedConsensus.JournalBlocks() {
+          @Override
+          public Bytes encode(final QbftBlock block) {
+            return RLP.encode(out -> blockCodec.writeTo(block, out));
+          }
+
+          @Override
+          public QbftBlock decode(final Bytes rlp) {
+            return new QbftBlockAdaptor(
+                Block.readFrom(
+                    new BytesValueRLPInput(rlp, false),
+                    BftBlockHeaderFunctions.forOnchainBlock(extraDataCodec)));
+          }
+
+          @Override
+          public boolean importBlock(final QbftBlock block) {
+            return protocolSchedule
+                .getBlockImporter(block.getHeader())
+                .importBlock(block, Optional.empty());
+          }
+        },
+        anchorConfig.chainId());
+    consensus.restoreFromJournal();
+    return consensus;
   }
 
   /**

@@ -85,6 +85,10 @@ public class AereD412RoundHookTest {
     private final List<QbftBlock> decided = new ArrayList<>();
     private final List<Integer> decidedRounds = new ArrayList<>();
     private final List<Long> heightAtDecision = new ArrayList<>();
+    private final List<Long> heightBeforeImport = new ArrayList<>();
+    private final List<QbftBlock> journaled = new ArrayList<>();
+    private final List<Integer> journaledRounds = new ArrayList<>();
+    private final List<Integer> journaledCommits = new ArrayList<>();
     private int observed;
 
     @Override
@@ -95,6 +99,14 @@ public class AereD412RoundHookTest {
     @Override
     public void ownCommit(final Commit localCommit) {
       ownCommits.add(localCommit);
+    }
+
+    @Override
+    public void beforeOwnImport(final QbftBlock sealed, final int round, final List<Commit> counted) {
+      journaled.add(sealed);
+      journaledRounds.add(round);
+      journaledCommits.add(counted.size());
+      heightBeforeImport.add(context.getBlockchain().getChainHeadBlockNumber());
     }
 
     @Override
@@ -168,6 +180,18 @@ public class AereD412RoundHookTest {
         .as("control: at round 0, where this node never voted, the same commit is no vote")
         .isFalse();
     assertThat(hook.ownCommits).as("still one own commit").hasSize(1);
+    // D-412, project 2(c), J1: the decision is handed to the journal BEFORE the import (the chain still at 0), with the
+    // block the chain then holds, the committing round and the commits it counted. Plant "scrie-dupa-import" -> RED.
+    assertThat(hook.heightBeforeImport)
+        .as("J1: the journal is written before the block is in the chain")
+        .containsExactly(0L);
+    assertThat(hook.journaled.get(0).getHash())
+        .as("the journaled block is the block the chain then holds")
+        .isEqualTo(hook.decided.get(0).getHash());
+    assertThat(hook.journaledRounds).containsExactly(ROUND);
+    assertThat(hook.journaledCommits.get(0))
+        .as("with at least a quorum of counted commits")
+        .isGreaterThanOrEqualTo(quorum);
     assertThat(hook.observed)
         .as("the controller showed the hook every message it received (proposal, prepares, commits)")
         .isGreaterThanOrEqualTo(1 + 2 * (quorum - 1));

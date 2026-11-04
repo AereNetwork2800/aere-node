@@ -31,6 +31,7 @@ import org.hyperledger.besu.consensus.common.bft.BftExtraData;
 import org.hyperledger.besu.consensus.common.bft.FalconSeal;
 import org.hyperledger.besu.consensus.common.bft.PqAnchor;
 import org.hyperledger.besu.consensus.common.bft.PqAnchorConfig;
+import org.hyperledger.besu.consensus.common.bft.PqRegistryV3;
 import org.hyperledger.besu.consensus.common.bft.PqSealCache;
 import org.hyperledger.besu.consensus.common.bft.PqSignerRegistry;
 import org.hyperledger.besu.consensus.common.bft.events.BftEvent;
@@ -43,6 +44,7 @@ import org.hyperledger.besu.consensus.qbft.adaptor.QbftBlockInterfaceAdaptor;
 import org.hyperledger.besu.consensus.qbft.adaptor.QbftBlockchainAdaptor;
 import org.hyperledger.besu.consensus.qbft.core.statemachine.AereDecidedConsensus;
 import org.hyperledger.besu.consensus.qbft.core.statemachine.AereDecidedHook;
+import org.hyperledger.besu.consensus.qbft.core.types.QbftProtocolSchedule;
 import org.hyperledger.besu.datatypes.Address;
 import org.hyperledger.besu.datatypes.Hash;
 import org.hyperledger.besu.ethereum.chain.MutableBlockchain;
@@ -84,6 +86,9 @@ public class AereD412DecidedWiringTest {
   private final Address local = Address.fromHexString("0x00000000000000000000000000000000000000b1");
   private final Address other = Address.fromHexString("0x00000000000000000000000000000000000000b2");
   private long tag;
+
+  /** The height the set at the head seals; with the identity disarmed it only names the argument. */
+  private static final long SEALS = 1L;
 
   @Test
   public void anUnsetActivationHeightIsTodaysNode() {
@@ -134,12 +139,12 @@ public class AereD412DecidedWiringTest {
 
   @Test
   public void aReaderGetsNoDecidedHeadAndKeepsTotalDifficulty() {
-    assertThat(AereD412DecidedWiring.isValidatorNode(false, List.of(other), local)).isFalse();
-    assertThat(AereD412DecidedWiring.isValidatorNode(false, List.of(), local)).isFalse();
-    assertThat(AereD412DecidedWiring.isValidatorNode(true, List.of(other), local))
+    assertThat(AereD412DecidedWiring.isValidatorNode(false, List.of(other), local, SEALS)).isFalse();
+    assertThat(AereD412DecidedWiring.isValidatorNode(false, List.of(), local, SEALS)).isFalse();
+    assertThat(AereD412DecidedWiring.isValidatorNode(true, List.of(other), local, SEALS))
         .as("a node that seals is a validator")
         .isTrue();
-    assertThat(AereD412DecidedWiring.isValidatorNode(false, List.of(other, local), local))
+    assertThat(AereD412DecidedWiring.isValidatorNode(false, List.of(other, local), local, SEALS))
         .as("a node in the set at the head is a validator")
         .isTrue();
     final MutableBlockchain chain = chain();
@@ -148,12 +153,60 @@ public class AereD412DecidedWiringTest {
         AereD412DecidedWiring.installHead(
             chain,
             2L,
-            AereD412DecidedWiring.isValidatorNode(false, List.of(other), local),
+            AereD412DecidedWiring.isValidatorNode(false, List.of(other), local, SEALS),
             tmp.resolve("reader"),
             m -> {},
             f -> true);
     assertThat(head).as("a reader has no decided head").isEmpty();
     assertThat(chain.getBlockChoiceRule()).as("and keeps total difficulty").isSameAs(before);
+  }
+
+  /**
+   * D-571: the set at the head seals head + 1, and the node is looked for in it as AerePqIdentity.local
+   * names it at that height. A second epoch at {@code bindB} moves row X's ECDSA link from this node's
+   * key to another: up to bindB - 1 this node is row X, from bindB it is not (the proposer check already
+   * said so), and a node on the new key is row X only from bindB. The earlier form took no height and
+   * accepted the link of any installed epoch, so it answered true on both sides of bindB.
+   */
+  @Test
+  public void aValidatorIsJudgedByItsLinkAtTheHeightTheSetSeals() {
+    final Address idX = Address.fromHexString("0x00000000000000000000000000000000000000d1");
+    final Address moved = Address.fromHexString("0x00000000000000000000000000000000000000c1");
+    final long hId = 10L;
+    final long bindB = 100L;
+    final java.util.TreeMap<Long, PqRegistryV3.Registry> epochs = new java.util.TreeMap<>();
+    epochs.put(hId, epochLinking(hId, idX, local));
+    epochs.put(bindB, epochLinking(bindB, idX, moved));
+    AerePqIdentity.uninstall();
+    AerePqIdentity.install(new AerePqIdentity.Config(hId, epochs));
+    try {
+      assertThat(AereD412DecidedWiring.isValidatorNode(false, List.of(idX), local, bindB - 1)).isTrue();
+      assertThat(AereD412DecidedWiring.isValidatorNode(false, List.of(idX), local, bindB))
+          .as("a key whose link a newer epoch replaced is no voter from that epoch")
+          .isFalse();
+      assertThat(AereD412DecidedWiring.isValidatorNode(false, List.of(idX), moved, bindB - 1))
+          .as("a key linked only by an epoch not yet in force is no voter before it")
+          .isFalse();
+      assertThat(AereD412DecidedWiring.isValidatorNode(false, List.of(idX), moved, bindB)).isTrue();
+    } finally {
+      AerePqIdentity.uninstall();
+    }
+  }
+
+  /** One row (id, ECDSA link), built from the records: only the link rule is under test. */
+  private static PqRegistryV3.Registry epochLinking(
+      final long bindHeight, final Address id, final Address link) {
+    final PqRegistryV3.Row row =
+        new PqRegistryV3.Row(
+            0,
+            id.getBytes().toArrayUnsafe(),
+            new java.util.TreeMap<>(),
+            null,
+            Map.of(),
+            link.getBytes().toArrayUnsafe(),
+            null);
+    return new PqRegistryV3.Registry(
+        2800L, bindHeight, 1, List.of(row), List.of(Bytes32.ZERO), Bytes32.ZERO, Bytes32.ZERO);
   }
 
   @Test
@@ -164,7 +217,7 @@ public class AereD412DecidedWiringTest {
         AereD412DecidedWiring.installHead(
             chain,
             3L,
-            AereD412DecidedWiring.isValidatorNode(false, List.of(other, local), local),
+            AereD412DecidedWiring.isValidatorNode(false, List.of(other, local), local, SEALS),
             tmp.resolve("validator"),
             alarms::add,
             f -> false);
@@ -203,8 +256,14 @@ public class AereD412DecidedWiringTest {
               queue,
               PqAnchorConfig.never(28001L),
               AereD412DecidedWiring.certifiedDecision(PqAnchorConfig.never(28001L), codec, vp, 2L),
-              new QbftBlockCodecAdaptor(codec));
+              new QbftBlockCodecAdaptor(codec),
+              codec,
+              tmp.resolve("wired"),
+              mock(QbftProtocolSchedule.class));
       assertThat(AereDecidedHook.current()).as("the wiring is the process hook").isSameAs(wiring);
+      assertThat(wiring.journalRefused())
+          .as("2(c): an empty journal restores nothing and skips nothing")
+          .isZero();
       final Hash two = chain.getBlockHashByNumber(2L).orElseThrow();
       assertThat(head.get().advance(two, AereDecidedHead.Proof.Q1))
           .isEqualTo(AereDecidedHead.Outcome.ADVANCED);
