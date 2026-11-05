@@ -466,9 +466,12 @@ round in its header must keep its digest, and a block that cannot be given that 
 the rule above: from `H_fin` the author of a commit is the id its ECDSA commit seal resolves to over the proposal
 digest, while the seal is computed over the block with the message round, so such a proposal gathers no commit
 quorum and the validators that prepared it stay on it (reproduced on a four-validator rehearsal network on
-2026-11-02). On chain 2800 the nine validators of the primary client apply the check since 2026-11-04; whether the
-second client refuses such a proposal is not measured, and with nine of the ten refusing it no quorum of seven can
-prepare it. Below both heights nothing changes: such a block is given the message round at sealing and commits.
+2026-11-02). On chain 2800 the nine validators of the primary client apply the check since 2026-11-04, and the
+second client refuses such a proposal by its own round rule and does not prepare it (measured on 2026-11-03 on a
+rehearsal network with both clients, three primary-client validators and one second-client validator: the proposal was
+refused by every honest validator and the block was decided in the next round), so all ten validators refuse it.
+(Corrected 2026-11-05: until that date this note said the second client's behaviour was not measured.) Below both
+heights nothing changes: such a block is given the message round at sealing and commits.
 The check acts on proposal messages; no rule a follower applies to an imported block changes.
 
 ### 2.7 Verifiable post-quantum finality of every block (AIP-21; live on chain 2800 since 2026-09-22)

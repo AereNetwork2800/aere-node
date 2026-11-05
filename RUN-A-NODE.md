@@ -358,9 +358,10 @@ validator does:
   a validator does not prepare a proposal whose header names another round than its message. From the
   stage 4 height such a block cannot gather a commit quorum, and the validators that prepared it stayed
   on it until they were restarted (reproduced on a four-validator rehearsal network on 2026-11-02).
-  The check acts before any Prepare and changes no block a follower imports. Whether the second,
-  Nethermind-derived client refuses such a proposal has not been measured; on chain 2800 nine of the
-  ten validators run the check, so no quorum of seven can prepare such a proposal.
+  The check acts before any Prepare and changes no block a follower imports. The second,
+  Nethermind-derived client refuses such a proposal by its own round rule (measured on 2026-11-03 on a
+  rehearsal network with both clients), so on chain 2800 all ten validators refuse it. (Corrected
+  2026-11-05: until that date this item said the second client's behaviour was not measured.)
 - **the post-quantum seal store** is written by one writer thread instead of the single consensus
   event thread (the fsync stays); measured on the validators' disks, the synchronous write cost 6 to
   16 ms per heard commit, several times per block.
