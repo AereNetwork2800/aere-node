@@ -19,7 +19,7 @@
 //                   keccak256(RLP["AERE-PQ-COMMIT-1", chainId, parentNumber, parentHash]).
 //   4. VALIDATORS   the validator bound to each sealing key was in the QBFT validator set of the PARENT block, the block the
 //                   seals sign, read from that block's own header (bound to its hash), and each counts once per scheme, so the
-//                   seals are those of distinct validators of that block (D-477, 2026-10-01: until then the set was asked of
+//                   seals are those of distinct validators of that block (2026-10-01: until then the set was asked of
 //                   the endpoint at the anchor's height and cached per window of 1000 blocks, and duplicates counted).
 //   5. ON-CHAIN PIN each manifest's hash, keccak256(addr||pk over rows), equals slot 0 of the immutable
 //                   anchor contract named in the index, and that contract's code is the 11-byte
@@ -28,13 +28,13 @@
 //                   Falcon-512 seal over keccak256(RLP["AERE-PQ-PROPOSAL-1", chainId, height, round, digest])
 //                   verifies against the v3 registry key of its index, and that index is the header's
 //                   coinbase, or, in a block re-proposed in a round r > 0, the proposer QBFT expects for
-//                   round r (2026-09-25, D-406), on the most recent headers (PROPOSER_HEADERS, default 20);
+//                   round r (2026-09-25), on the most recent headers (PROPOSER_HEADERS, default 20);
 //                   and, as the nodes judge every header from H_hdr, the round is a canonical integer
 //                   at most 1024 and the coinbase is the proposer of some round 0..r at that height.
 //                   Where no header carries it BELOW the chain's stage 5 height H_hdr the tool says so and this leg does not
 //                   change the verdict; from H_hdr (25,080,000 on 2800, 3,131,000 on 28001; HEADER_SEAL_BLOCK=<height|none>)
-//                   a header without it is a FAIL, as the nodes refuse it (2026-10-31, D-401).
-//   7. ROUND        (1(b), D-470, learned 2026-10-07; active on testnet 28001 since block 6,157,024 and on chain 2800 since
+//                   a header without it is a FAIL, as the nodes refuse it (2026-10-31).
+//   7. ROUND        (1(b), learned 2026-10-07; active on testnet 28001 since block 6,157,024 and on chain 2800 since
 //                   block 24,148,752, 2026-10-24) from a chain's round height H_r the certificate is
 //                   v3, RLP[3, round, [[scheme, idx, sig], ...]] under "AERE-PQ-ANCHOR-3", and every seal in it is over
 //                   keccak256(RLP["AERE-PQ-COMMIT-2", chainId, parentNumber, round, parentHash]) for the ONE round it names, so a
@@ -118,7 +118,7 @@ let slhDsa = null;
 try { slhDsa = (await import('@noble/post-quantum/slh-dsa.js')).slh_dsa_sha2_128s; } catch { slhDsa = null; }
 const verifySlhDsa = (pk, msg, sig) => { if (!slhDsa) return false; try { return slhDsa.verify(new Uint8Array(sig), new Uint8Array(msg), new Uint8Array(pk)); } catch { return false; } };
 const COMMIT_DOMAIN = 'AERE-PQ-COMMIT-1';
-// v3 (1(b), D-470, PROIECT-1B 1.1/1.3/1.4, learned 2026-10-07): from a chain's round height H_r the commit seal is ROUND-BOUND,
+// v3 (1(b), PROIECT-1B 1.1/1.3/1.4, learned 2026-10-07): from a chain's round height H_r the commit seal is ROUND-BOUND,
 // keccak256(RLP["AERE-PQ-COMMIT-2", chainId, n, r, hash(n)]), and the anchor certificate is RLP[3, r, [[scheme, idx, sig], ...]] with
 // the round written once, under its own domain "AERE-PQ-ANCHOR-3". One certificate, one round: every seal in it is over M_r of the
 // PARENT for that r. The tool dispatches on the first element of the certificate: a LIST is v1, the scalar 2 is v2, the scalar 3 is
@@ -145,7 +145,7 @@ const COMMIT_ROUND_DEFAULT = CHAIN_ID === 28001 ? 6157024 : 24148752;
 const COMMIT_ROUND_BLOCK = process.env.COMMIT_ROUND_BLOCK === undefined ? (CHAIN_ID === 28001 || CHAIN_ID === 2800 ? COMMIT_ROUND_DEFAULT : null)
   : (/^(none|unset|)$/i.test(process.env.COMMIT_ROUND_BLOCK) ? null : Number(process.env.COMMIT_ROUND_BLOCK));
 if (COMMIT_ROUND_BLOCK !== null && !(Number.isInteger(COMMIT_ROUND_BLOCK) && COMMIT_ROUND_BLOCK > 0)) { console.error('FAIL: COMMIT_ROUND_BLOCK must be a positive block height or "none"'); stop(1); }
-// V per chain (2026-10-19, AIP-25 C5, D-539): aere.pq.anchorV2Block, the height from which every anchor below H_r carries the
+// V per chain (2026-10-19, AIP-25 C5): aere.pq.anchorV2Block, the height from which every anchor below H_r carries the
 // scheme-tagged v2 certificate. Both clients: "A v2 certificate is refused below this height and a v1 one from it"
 // (PqAnchorConfig.PROPERTY_ANCHOR_V2_BLOCK; PqAnchorDigestRule / PqAnchorSealsRule and PqAnchorRule.cs judge the form by height). 2800:
 // 17,047,600 (the first hybrid anchor, 2026-09-04); 28001: 176,000 (2026-09-03); the same values cloud-gateway/orar-ancore.mjs carries
@@ -157,7 +157,7 @@ const ANCHOR_V2_BLOCK = process.env.ANCHOR_V2_BLOCK === undefined ? ANCHOR_V2_DE
 if (ANCHOR_V2_BLOCK !== null && !(Number.isInteger(ANCHOR_V2_BLOCK) && ANCHOR_V2_BLOCK > 0)) { console.error('FAIL: ANCHOR_V2_BLOCK must be a positive block height or "none"'); stop(1); }
 // H_r is above the v2 height on every chain that has one; both clients refuse any other configuration at startup (ROUND-01)
 if (COMMIT_ROUND_BLOCK !== null && (ANCHOR_V2_BLOCK === null || COMMIT_ROUND_BLOCK <= ANCHOR_V2_BLOCK)) { console.error('FAIL: COMMIT_ROUND_BLOCK=' + COMMIT_ROUND_BLOCK + ' needs the v2 height below it (ANCHOR_V2_BLOCK is ' + (ANCHOR_V2_BLOCK === null ? 'unset' : ANCHOR_V2_BLOCK) + '); both clients refuse that configuration at startup'); stop(1); }
-// H_hdr per chain (2026-10-31, D-401): AIP-22 stage 5, the height from which every header carries element 6 (the proposer's Falcon-512
+// H_hdr per chain (2026-10-31): AIP-22 stage 5, the height from which every header carries element 6 (the proposer's Falcon-512
 // seal) and both clients refuse a header without it. Testnet 28001 from block 3,131,000 (2026-09-23), chain 2800 from block 25,080,000
 // (2026-10-30). Until this date this tool did not know H_hdr and counted a header without element 6 as "before stage 5" at ANY height;
 // element 6 is outside the block hash, so an endpoint that cut it changed nothing the hash checks, and on chain 2800 above H_hdr the
@@ -182,14 +182,14 @@ const K6_HEIGHT = 14961456;
 // that did not know the step would call that anchor wrong; one that hides it would be lying. MIN_SEALS_SCHEDULE
 // ("h:k,h:k") overrides for experiments and for other chains.
 // 28001, 2026-09-22: step 2988864:4, the per-scheme minimum becomes the QBFT quorum (4 of 5), AIP-22 stage 1 rehearsal.
-// 2800, corrected 2026-10-01 (D-478): the schedule is the fleet's own, transcribed from the published follower configuration
-// (RUN-A-NODE.md and SPEC.md: -Daere.pq.anchorMinSeals=13014000:0,13034000:3,14961456:6,17102384:0,17102416:6,20715632:7). Until this
+// 2800, corrected 2026-10-01: the schedule is the fleet's own, transcribed from the published follower configuration
+// (RUN-A-NODE.md and SPEC.md: the seal threshold schedule 13014000:0,13034000:3,14961456:6,17102384:0,17102416:6,20715632:7). Until this
 // date the tool asked for 3 from the first anchor, so the warm-up anchors 13,014,000 .. 13,033,999, where the fleet required no seal
 // (K=0; some carry two), came out FAIL: a false accusation of the same family as the two dated windows below.
 const K_DEFAULT = CHAIN_ID === 28001 ? [[64, 0], [128, 3], [168032, 0], [168064, 3], [2988864, 4]] : [[13014000, 0], [13034000, 3], [K6_HEIGHT, 6], [17102384, 0], [17102416, 6], [20715632, 7]];
 const K_SCHEDULE = (process.env.MIN_SEALS_SCHEDULE || '').split(',').filter(Boolean).map(p => p.split(':').map(Number)).sort((a, b) => a[0] - b[0]);
 if (!K_SCHEDULE.length) K_SCHEDULE.push(...K_DEFAULT);
-// D-338 (2026-09-04): the SCHEMES the certificate must carry, by height of the PARENT (the seals are made when the
+// 2026-09-04: the SCHEMES the certificate must carry, by height of the PARENT (the seals are made when the
 // parent is committed), exactly as both clients read them. Without this the tool verified only the seals it found,
 // so a certificate that dropped a whole scheme passed. SCHEME_SCHEDULE ("h:scheme+scheme,...") overrides.
 // 28001, 2026-09-23: AIP-22 stage 2 rehearsal from 3,070,656 - Falcon-512 at every anchor (every 32nd block again),
@@ -210,7 +210,7 @@ const schemesAt = (hh) => stepAt(hh).map(s => s.name);
 // the schemes an anchor at height a must carry at K: the step in force at the PARENT (seals are made on the parent's commit),
 // filtered by each scheme's own grid; the grid is counted from ANCHOR_FROM, the same anchor block both clients use
 const schemesRequiredForAnchor = (a) => stepAt(a - 1).filter(s => s.interval === 0 || (a - ANCHOR_FROM) % s.interval === 0).map(s => s.name);
-// D-478 (2026-10-01): the two DATED historical windows of chain 2800 in which the anchor rules were not (fully) in force, as the
+// 2026-10-01: the two DATED historical windows of chain 2800 in which the anchor rules were not (fully) in force, as the
 // production client names them. TRANSCRIBED, not deduced, from the Besu-derived client's PqAnchorLapse (published in the node package:
 // anchor/consensus/common/src/main/java/org/hyperledger/besu/consensus/common/bft/PqAnchorLapse.java, the WINDOWS list at lines
 // 235-259, CHAIN_ID at :82, the spacing at :85, isDisarmed at :333, historicMinSeals at :357; the index rules it relaxes are
@@ -292,12 +292,12 @@ const commitMessageRound = (parentNumber, round, parentHash) =>
   keccak(rlpEncode([Buffer.from(COMMIT_DOMAIN_2, 'ascii'), scalar(CHAIN_ID), scalar(parentNumber), scalar(round), parentHash]));
 // a scalar read from its RLP bytes as an unsigned integer (the canonical-form check is the round trip of the whole certificate below)
 const scalarOf = (b) => (b.length ? BigInt('0x' + Buffer.from(b).toString('hex')) : 0n);
-// the value of a row's scheme tag or index on the v1 / v2 path: the WHOLE scalar (D-538), never its first byte; its width and form are
+// the value of a row's scheme tag or index on the v1 / v2 path: the WHOLE scalar, never its first byte; its width and form are
 // judged before it is read (decodeV1V2)
 const rowScalar = (b) => Number(scalarOf(b));
 // QBFT quorum of a set of n validators, as both clients compute it (BftHelpers.calculateRequiredValidatorQuorum: ceil(2n/3))
 const quorumOf = (n) => Math.floor((2 * n + 2) / 3);
-// D-538 (2026-10-19, AIP-25 C4): the rows of a v1 or v2 certificate, decoded as both clients decode them: the Besu-derived client through
+// 2026-10-19 (AIP-25 C4): the rows of a v1 or v2 certificate, decoded as both clients decode them: the Besu-derived client through
 // its strict RLP reader (QbftExtraDataCodec: readIntScalar refuses a leading zero byte and more than 4 bytes, and the whole extraData must
 // re-encode to the bytes received; PqAnchorV2.decode: version 2, at most 64 rows, scheme tag within a byte and known, index not negative),
 // the second client through PqAnchor.DecodeCertificate (v1: no leading zero byte, the lone 0x00 included, index at most int.MaxValue,
@@ -445,10 +445,10 @@ if (ANCHOR_V2_BLOCK !== null && ANCHOR_V2_BLOCK < ANCHOR_FROM) { console.error('
 console.log('certificate form by height: ' + (ANCHOR_V2_BLOCK === null
   ? 'v1 at every anchor (no v2 height for chain ' + CHAIN_ID + ' in this tool; pass ANCHOR_V2_BLOCK=<V> if the chain has one)'
   : 'v1 below the v2 height V=' + ANCHOR_V2_BLOCK + ', v2 from V' + (COMMIT_ROUND_BLOCK === null ? '' : ', v3 from H_r=' + COMMIT_ROUND_BLOCK)));
-// D-336 (2026-09-04): the interval can change at scheduled heights ("h:interval,h:interval", ANCHOR_INTERVAL_SCHEDULE);
+// 2026-09-04: the interval can change at scheduled heights ("h:interval,h:interval", ANCHOR_INTERVAL_SCHEDULE);
 // every scheduled interval is a multiple of 32 and every change height is on the new grid, so the anchors of a later
 // regime are a subset of the earlier ones. Default: no change (every 32nd block). Same rule as both clients.
-// D-336 (2026-09-04): the interval can change at scheduled heights ("h:interval,h:interval"); every scheduled
+// 2026-09-04: the interval can change at scheduled heights ("h:interval,h:interval"); every scheduled
 // interval is a multiple of 32 and every change height is on the new grid, so the anchors of a later regime are
 // a subset of the earlier ones. Same rule as both clients.
 //
@@ -484,7 +484,7 @@ let DERIVED_INTERVAL = 0;
 if (!INTERVAL_SCHEDULE.length) {
   const seen = [];
   const LOOKBACK = Number(process.env.ANCHOR_LOOKBACK || 1100); // two 512-intervals and a margin
-  // D-478: inside the dated lapse where nothing was in force (chain 2800 only) headers carry a certificate element on blocks off
+  // inside the dated lapse where nothing was in force (chain 2800 only) headers carry a certificate element on blocks off
   // the grid too, so they cannot space it; those heights are stepped over and do not count toward the lookback
   // and two headers on the two sides of such a range do not measure the spacing (their distance spans the range), so a header found
   // above it is dropped when the lookback crosses it, and the spacing is taken from two consecutive headers on one side
@@ -523,7 +523,7 @@ if (anchor < ANCHOR_FROM) { console.error('FAIL: no anchor at or below ' + top +
 {
   const b = await rpc('eth_getBlockByNumber', ['0x' + anchor.toString(16), false]);
   const vanity = rlpRead(hex(b.extraData), 0).item[0].item;
-  // D-478: inside the dated lapse where nothing was in force the vanity IS the client string, as the production client accepts it
+  // inside the dated lapse where nothing was in force the vanity IS the client string, as the production client accepts it
   if (lapseOff(anchor)) console.log('anchor ' + anchor + ' falls in a dated lapse of chain 2800 (' + lapseAt(anchor).date + ', ' + lapseAt(anchor).first + '..' + lapseAt(anchor).last + '): the anchor rules were not in force there');
   else if (vanity.length !== 32 || Buffer.from(vanity).includes(Buffer.from('besu'))) { console.error('FAIL: block ' + anchor + ' does not look like an anchor (vanity is the client string, not a digest)'); stop(1); }
 }
@@ -606,12 +606,12 @@ const memberOf = (addr, h) => {
   return e.link.get(addr) ?? addr;
 };
 
-// D-477 (2026-10-01): a certificate's seals sign M(p) for the PARENT p = h - 1, so they are judged against the validator set of
+// 2026-10-01: a certificate's seals sign M(p) for the PARENT p = h - 1, so they are judged against the validator set of
 // p, as both clients judge them (the validators of the parent block). That set is read here from element 1 of p's OWN header,
 // which the caller first re-encodes in its on-chain form (SPEC 2.3) to the hash the seals sign: an endpoint cannot hand this tool
 // a set of its choosing. Until this date the set was asked of the endpoint at the ANCHOR's height and cached per window of 1000
 // blocks, so across a set vote up to 1000 blocks were judged on the wrong set: the seal of a member removed later was refused (the
-// tool accused a sound chain, the family of D-372) and the seal of a member added later was counted. There is no cache: the set is
+// tool accused a sound chain, the family of the 2026-09-11 unpublished epoch) and the seal of a member added later was counted. There is no cache: the set is
 // read for each parent. Before the identity height the list holds ECDSA addresses, from it post-quantum ids (AIP-22 stage 3),
 // matched below through the same translation as before.
 async function validatorsAt(p, pItems) {
@@ -627,9 +627,9 @@ let ok = 0, bad = 0, sealsTotal = 0, sealsValid = 0;
 // tocmai urmase instructiunea noastra de pe site. Un NEMASURAT nemeritat e la fel de mincinos ca un verde
 // nemeritat: se numara separat si iese cu alt cod.
 let unmeasured = 0;
-// D-477: anchors whose parent header could not be read or did not re-encode to its own hash, so the set it lists was not read
+// anchors whose parent header could not be read or did not re-encode to its own hash, so the set it lists was not read
 let setUnmeasured = 0;
-// D-478: anchors in the dated lapse where nothing was in force: judged only by what the nodes still require there, never VERIFIED
+// anchors in the dated lapse where nothing was in force: judged only by what the nodes still require there, never VERIFIED
 let lapseNotEnforced = 0;
 // 2026-09-26: the most recent anchor whose certificate VERIFIED here (anchors are walked newest first). Its PARENT is the
 // block the certificate's seals signed (AIP-15/22: the certificate signs the parent's commit message); printed in the summary
@@ -654,13 +654,13 @@ for (let i = 0; i < COUNT; i++) {
   const ex = hex(b.extraData);
   const items = rlpRead(ex, 0).item;
   const vanity = Buffer.from(items[0].item);
-  // D-478, the lapse where nothing was in force (chain 2800, 2026-08-10): the nodes accept the header as written after ONE check that
+  // the lapse where nothing was in force (chain 2800, 2026-08-10): the nodes accept the header as written after ONE check that
   // is not relaxed at any height, that the certificate (possibly absent: empty) decodes as [index, signature] pairs with non-negative,
   // pairwise DISTINCT indices (PqAnchorSealsRule.acceptAsWrittenInsideLapse, PqAnchor.hasDistinctNonNegativeIndices). Nothing else
   // is judged, so nothing is verified: the answer is NOT ENFORCED, counted apart from VERIFIED and from FAIL.
   if (lapseOff(h)) {
     const w = lapseAt(h);
-    // 2026-10-19 (D-538): the pairs decoded as on every other v1 anchor (decodeV1V2: canonical scalars, an index within 0..2^31-1 in at
+    // 2026-10-19: the pairs decoded as on every other v1 anchor (decodeV1V2: canonical scalars, an index within 0..2^31-1 in at
     // most 4 bytes, a signature, the canonical RLP form), since both clients decode them so inside the lapse too; until this date an
     // index was read as its bytes with a leading zero admitted. The ORDER is still not required here, only the distinctness below.
     let pairs = null, whyNot = 'it is not an RLP list';
@@ -695,7 +695,7 @@ for (let i = 0; i < COUNT; i++) {
   }
   const cert = items[5];
   const toNested = (node) => (node.list ? node.item.map(toNested) : Buffer.from(node.item));
-  // D-477: the parent's header is the source of the set the seals are judged against, so it must be readable, must re-encode
+  // the parent's header is the source of the set the seals are judged against, so it must be readable, must re-encode
   // (on-chain form: round 0, commit seals empty, certificate and proposer seal omitted) to the hash the endpoint reports for it,
   // and that hash must be the parent this anchor names. The first two are this run's gap (another endpoint may serve it); the
   // third is a header that is not this anchor's parent, so the anchor is not judged on it.
@@ -784,7 +784,7 @@ for (let i = 0; i < COUNT; i++) {
     // every extra row in canonical order, the scheme (08), its Falcon companion (08), its key (06) and its signature (07); at the end
     // every required scheme (05). All or nothing: the first failure names the code. Every seal is over M_r of the PARENT for the ONE
     // round the certificate names, with the keys in force at the parent (the v3 epoch from KEYS_FROM, else the key manifest); the
-    // validator of a row must be in the set of the PARENT (D-477) and counts once per scheme.
+    // validator of a row must be in the set of the PARENT and counts once per scheme.
     // 2026-10-09: TWO PASSES, as the fixed order R2 says (every Falcon row, then every extra row). Until this date there was one pass over
     // the rows in wire order (index, scheme): a certificate with two defects, a bad extra row at a LOW index and a bad or non-member Falcon
     // seal at a HIGH index, was 08 here instead of 07 or 06. Same verdict, different code. The doors to the parent (its set, its keys)
@@ -852,7 +852,7 @@ for (let i = 0; i < COUNT; i++) {
       ok++;
       // PROIECT-1B 4.2 #1: "PARENT DECIDED IN ROUND r" only when at least the QBFT quorum of the PARENT's set sealed it in that one
       // round (every seal verified above, over M_r, each member counted once), which is what QBFT calls a decision; below the quorum
-      // the line says CERTIFIED (participation). The machine-readable form is fixed (the collector of the live gate D-470,
+      // the line says CERTIFIED (participation). The machine-readable form is fixed (the collector of the live gate,
       // consensus-pqc/d412-reparatie/r1b/aduna-fapte-vii-2800.mjs, parses exactly it): "PARENT DECIDED IN ROUND r (m members of n,
       // quorum Q)". It is still not a finality claim: finality is the chain's rule, not a measurement of this tool.
       const decided = n3 > 0 && Q !== null && members >= Q;
@@ -870,7 +870,7 @@ for (let i = 0; i < COUNT; i++) {
     continue;
   }
   // v1 opens with a LIST ([idx, sig]); v2 opens with the SCALAR 2. Nothing else is accepted.
-  // D-539 (2026-10-19, AIP-25 C5): the form by height FIRST, in both directions, as both clients judge it (a v2 below V and a v1 from V
+  // 2026-10-19 (AIP-25 C5): the form by height FIRST, in both directions, as both clients judge it (a v2 below V and a v1 from V
   // are refused whatever the rest of the bytes, as R1 refuses a v3 below H_r with 01 before it decodes anything). Until this date the
   // bytes chose the form below H_r, so a v1 certificate (Falcon-512 only) at an anchor at or above V was judged as v1 and admitted.
   const formWanted = certificateFormAt(h);
@@ -884,11 +884,11 @@ for (let i = 0; i < COUNT; i++) {
         : 'anchor ' + h + ' is below the v2 height V=' + ANCHOR_V2_BLOCK + ', where the certificate is v1 (a list of [index, signature]); this one opens with a scalar (the scheme-tagged form)'));
     continue;
   }
-  // D-538 (2026-10-19, AIP-25 C4): the rows decoded as both clients decode them (decodeV1V2). Until this date the scheme tag and the index
+  // 2026-10-19 (AIP-25 C4): the rows decoded as both clients decode them (decodeV1V2). Until this date the scheme tag and the index
   // of a row were read from their FIRST byte: the tag 0x0101 was Falcon-512 and the index 0x0100 was 1, where both clients refuse the row.
   const decoded = decodeV1V2(cert, isV2, ex.subarray(items[4].next, items[5].next));
   if (decoded.why) { bad++; console.log(h + '  FAIL: certificate decoding (v' + (isV2 ? 2 : 1) + '): ' + decoded.why); continue; }
-  // D-429 in both clients: from V an EMPTY scheme-tagged certificate is refused at every threshold (the first client's codec cannot
+  // in both clients: from V an EMPTY scheme-tagged certificate is refused at every threshold (the first client's codec cannot
   // represent RLP[2, []], the second refuses it by name); until 2026-10-19 this tool admitted it where K is 0 (on 2800 the one such
   // height at or above V is the dated step 17,102,384, whose anchor carries nine Falcon-512 seals).
   if (isV2 && decoded.rows.length === 0) { bad++; console.log(h + '  FAIL: an empty scheme-tagged certificate RLP[2, []] at anchor ' + h + ' (v2 height V=' + ANCHOR_V2_BLOCK + '): refused at every threshold, K=' + minSealsAt(h) + ' here, as the nodes refuse it'); continue; }
@@ -900,10 +900,10 @@ for (let i = 0; i < COUNT; i++) {
   const msg = commitMessage(h - 1, hex(parent.hash));
   let valid = 0, invalid = [], notValidator = [], unknownIndex = [], unknownScheme = [], unbound = [], noKey = [], duplicate = [];
   const perScheme = {}; // scheme name -> valid seals, each from a DISTINCT validator
-  const countedBy = {}; // scheme name -> the validators already counted (D-477: a validator counts once per scheme, as in both clients)
+  const countedBy = {}; // scheme name -> the validators already counted (a validator counts once per scheme, as in both clients)
   const falconIdx = new Set();
   const rowsOf = decoded.rows;
-  // D-478: the one order the production client accepts, at every height outside the lapse where nothing was in force (the window
+  // the one order the production client accepts, at every height outside the lapse where nothing was in force (the window
   // where only the threshold was lowered included): v1, indices strictly increasing (PqAnchor.hasStrictlyIncreasingIndices, which also
   // makes a repeated index unrepresentable); v2, (index, scheme) strictly increasing (PqAnchorV2.CANONICAL)
   const orderOk = rowsOf.every((r, i) => i === 0 || (isV2
@@ -921,7 +921,7 @@ for (let i = 0; i < COUNT; i++) {
     if (!row) { unknownIndex.push(idx); continue; }
     const member = v3k ? row.id : memberOf(row.addr.toLowerCase(), h - 1);
     if (!vset.has(member)) { notValidator.push(idx); continue; }
-    // D-477: a second seal of the same validator in the same scheme is not counted again; the nodes refuse such a certificate
+    // a second seal of the same validator in the same scheme is not counted again; the nodes refuse such a certificate
     const seen = countedBy[name] || (countedBy[name] = new Set());
     if (seen.has(member)) { duplicate.push(name + '@' + idx); continue; }
     seen.add(member);
@@ -939,12 +939,12 @@ for (let i = 0; i < COUNT; i++) {
   const n = rowsOf.length;
   const MIN_SEALS = minSealsAt(h);
   const falconValid = perScheme['falcon-512'] || 0;
-  // D-338: every scheme the schedule REQUIRES at this anchor must reach K on its own; a scheme with NO seal at all is named
+  // every scheme the schedule REQUIRES at this anchor must reach K on its own; a scheme with NO seal at all is named
   // as missing, not silently skipped. When K is 0 at this height (a dated step) nothing is required. AIP-22 stage 2: a
   // scheme that is NAMED at the parent's step but not required at this anchor (off its own grid) is SURPLUS - its seals are
   // verified above like any other, but it need not reach K; a scheme present in the certificate that the step does not
   // name at all is refused, as both clients refuse it.
-  // D-539 (2026-10-19): a v1 certificate carries Falcon-512 only, and at a v1 height both clients judge Falcon-512 only; the scheme
+  // 2026-10-19: a v1 certificate carries Falcon-512 only, and at a v1 height both clients judge Falcon-512 only; the scheme
   // schedule is asked at a v2 height (PqAnchorSealsRule.judgeV2, PqAnchorRule.cs CheckV2). Until this date the schedule was asked at a v1
   // height too, so where it names a second scheme below V (28001: SLH-DSA from the parent 168,000, V = 176,000) a sound v1 anchor was a
   // FAIL "missing scheme" (measured 2026-10-19 on 28001: 20 of 20 anchors 175,360 .. 175,968; with this line, 20 of 20 verified).
@@ -1045,7 +1045,7 @@ let pinUnmeasured = 0;
 // fails it is not judged at all. Headers without element 6 (every header of a chain, or of heights, before stage 5) are counted
 // and named, never judged.
 //
-// RE-PROPOSAL (2026-09-25, D-406, measured on testnet 28001). A block PREPARED in one round and not committed before its timer is
+// RE-PROPOSAL (2026-09-25, measured on testnet 28001). A block PREPARED in one round and not committed before its timer is
 // re-proposed UNCHANGED in a later round r by the proposer of round r (QBFT's locked value: only element 3, the round, changes; the
 // coinbase stays the builder's), and the proposer seal put in the header at commit is the one of that round's proposer. Requiring
 // the coinbase refused every such header: block 3,314,873 stood 128 s, rounds 1 to 4 refused by every node with "a seal cannot
@@ -1059,7 +1059,7 @@ let pinUnmeasured = 0;
 // as they do: (1) the round in element 3 is a canonical RLP integer (no leading zero, at most 8 bytes, the shortest encoding;
 // Besu's strict decoding refuses any other form); (2) it is at most 1024 (no QBFT round timer, which doubles every round, gets
 // there, and upstream's selection computes in int); (3) the coinbase is the proposer of some round 0..min(r, n - 1) at this height,
-// i.e. it could have BUILT the block (the rotation is periodic in n; the second client has required this since D-331). Rule (3)
+// i.e. it could have BUILT the block (the rotation is periodic in n; the second client has required this since September 2026). Rule (3)
 // needs the parent's coinbase for every header; the headers judged are consecutive, so each parent is the next header down, read
 // once, and only the oldest needs one header more: PROPOSER_HEADERS + 1 reads in all, none per header beyond that.
 //
@@ -1112,7 +1112,7 @@ let propOk = 0, propBad = 0, propUnmeasured = 0, propAbsent = 0, propReproposed 
     const ex = hex(b.extraData);
     const items = rlpRead(ex, 0).item;
     if (items.length < 7) {
-      // D-401 (2026-10-31): from H_hdr a header without element 6 is refused by both clients, so here it is a FAIL, never "before stage 5"
+      // 2026-10-31: from H_hdr a header without element 6 is refused by both clients, so here it is a FAIL, never "before stage 5"
       if (HEADER_SEAL_BLOCK !== null && h >= HEADER_SEAL_BLOCK) { propBad++; console.log(h + '  FAIL: AIP-22 stage 5 is in force on chain ' + CHAIN_ID + ' from block ' + HEADER_SEAL_BLOCK + ', and this header carries no proposer seal (element 6 is missing); the nodes refuse such a header: not admitted'); continue; }
       propAbsent++; continue;
     }
@@ -1131,19 +1131,19 @@ let propOk = 0, propBad = 0, propUnmeasured = 0, propAbsent = 0, propReproposed 
     const row = ep && ep.byIndex[idx];
     if (!row) { propBad++; console.log(h + '  FAIL: proposer seal index ' + idx + ' names no row of a published v3 registry epoch in force at this height'); continue; }
     const sealId = row.id, coinbase = String(b.miner).toLowerCase();
-    // D-406 (1): the round is a canonical RLP integer. The decoder above keeps only the bytes, so the prefix is read from the raw
+    // re-proposal (1): the round is a canonical RLP integer. The decoder above keeps only the bytes, so the prefix is read from the raw
     // extraData, where element 3 starts right after element 2 ends; the header hash cannot see this (the round is zeroed in it)
     const rb = items[3].list ? null : Buffer.from(items[3].item);
     const p3 = ex[items[2].next];
     const notCanonical = rb === null ? 'it is a list' : rb.length > 8 ? 'longer than 8 bytes' : rb.length && rb[0] === 0 ? 'a leading zero byte'
       : (rb.length === 0 ? p3 !== 0x80 : rb.length === 1 && rb[0] < 0x80 ? p3 !== rb[0] : p3 !== 0x80 + rb.length) ? 'not the shortest RLP encoding' : null;
     if (notCanonical) { propBad++; console.log(h + '  FAIL: the round in element 3 (RLP 0x' + ex.subarray(items[2].next, items[3].next).toString('hex') + ') is not a canonical RLP integer (' + notCanonical + '); the nodes refuse this form: not admitted'); continue; }
-    // D-406 (2): the round bound, read as a BigInt so an absurd value is named as it is, not rounded
+    // re-proposal (2): the round bound, read as a BigInt so an absurd value is named as it is, not rounded
     const roundBig = rb.length ? BigInt('0x' + rb.toString('hex')) : 0n;
     if (roundBig > 1024n) { propBad++; console.log(h + '  FAIL: the round ' + roundBig + ' in element 3 is above 1024 (no QBFT round timer gets there; both clients refuse it from H_hdr): not admitted'); continue; }
     const round = Number(roundBig);
     if (!items[1].list || items[1].item.length === 0 || items[1].item.some(x => x.list || x.item.length !== 20)) { propBad++; console.log(h + '  FAIL: the validator list in element 1 of this header is malformed, so the proposers of this height cannot be derived: not admitted'); continue; }
-    // D-406 (3): the builder. The parent is the next header down (already read by the loop, or read once for the oldest)
+    // re-proposal (3): the builder. The parent is the next header down (already read by the loop, or read once for the oldest)
     const pr = await header(h - 1);
     if (!pr.b) { propBad++; console.log(h + '  FAIL: the parent header ' + (h - 1) + ' could not be read (' + pr.why + '), so the proposers of this height cannot be derived: not admitted'); continue; }
     const parent = pr.b;
@@ -1160,7 +1160,7 @@ let propOk = 0, propBad = 0, propUnmeasured = 0, propAbsent = 0, propReproposed 
     if (builder < 0) { propBad++; console.log(h + '  FAIL: the coinbase ' + b.miner + ' is not the proposer of any round 0..' + round + ' at this height (from the validators of this header and the coinbase ' + parentCoinbase + ' of block ' + (h - 1) + '), so it did not build the block: not admitted'); continue; }
     let reproposal = null;
     if (coinbase !== sealId) {
-      // D-406: only a re-proposal in a round above 0 may carry another validator's seal, and only the one of that round's proposer
+      // only a re-proposal in a round above 0 may carry another validator's seal, and only the one of that round's proposer
       const said = h + '  FAIL: proposer seal index ' + idx + ' is id ' + sealId + ', but the coinbase is ' + b.miner;
       if (round === 0) { propBad++; console.log(said + ' and the round is 0 (only a block re-proposed in a later round carries the seal of that round\'s proposer): a seal cannot vouch for another proposer'); continue; }
       const expected = expectedProposer(vals, parentCoinbase, round);
@@ -1187,7 +1187,7 @@ console.log(propChecked === 0
 console.log('seals: ' + sealsValid + '/' + sealsTotal + ' cryptographically valid and validator-bound   manifests: ' + (manifests.length - manifestBad) + '/' + manifests.length + ' self-consistent');
 const all = bad === 0 && manifestBad === 0 && unmeasured === 0 && setUnmeasured === 0 && propBad === 0 && propUnmeasured === 0 && pinUnmeasured === 0;
 if (pinUnmeasured) console.log('UNMEASURED: the on-chain pin of ' + pinUnmeasured + ' manifest(s) could not be proven here (no verified anchor in this run, or the endpoint served no state proof for the certified parent). This says nothing about the chain; try another endpoint (RPC=...).');
-// D-478: an anchor in the dated lapse where nothing was in force is NOT counted as verified. The VERIFIED line counts only the anchors
+// an anchor in the dated lapse where nothing was in force is NOT counted as verified. The VERIFIED line counts only the anchors
 // actually judged, the lapse ones get their own line, and a run in which every anchor read fell in the lapse verified nothing: it says
 // so and exits 2 (nothing measured), never 0 with a VERIFIED line over anchors where nothing was checked.
 const nothingVerified = all && ok === 0 && lapseNotEnforced > 0;
