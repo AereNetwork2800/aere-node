@@ -57,6 +57,13 @@ decisions, its identity judged at the height of the set it is compared with, the
 consensus thread, the start/stop lifecycle of the BFT coordinator) are internal to a validator and are described in
 the patch message; nothing removed.
 
+Amended 2026-11-11 (sections 3.5 and 3.6.1; nothing removed). The domains that the published recipe adds were not all named
+here: the four v3 registry domains of AIP-22 stage 3 (patch 0008; in force on chain 2800 since block 20,836,228, 2026-09-30)
+and the round-bound forms of the two node-local seal files of patch 0010 (from `H_r`) were in the published patches and absent
+from this document from those dates until today. Section 3.6.1 now gives the v3 pre-images exactly, and section 3.5 the two
+node-local forms. The check that should have caught the gap looked only for domains ending in `-1`; it now derives every
+`AERE-PQ-<NAME>-<version>` domain from the published patches and requires each here.
+
 ## 0. Conventions, and how every statement here is grounded
 
 Every normative statement in this document carries one of three markers:
@@ -974,6 +981,13 @@ Falcon key to a validator address with two signatures over two distinct pre-imag
   every seal is verified again at startup against the registry epoch bound at its height, and a client
   is free to implement the journal differently or not at all (the second client writes the same
   format; source: AIP-21, "The window on disk").
+- Note added 2026-11-11: from `H_r` (patch 0010, AIP-22 stage R) both node-local files have a second, round-bound form, because
+  the commit seals of those heights name their round. The head file holds the seals of EVERY round the node heard for its head,
+  as `RLP["AERE-PQ-SEALSTORE-2", chainId, n, hash, [[r, [[scheme, index, signature], ...]], ...]]` with the rounds strictly
+  increasing (source: `PqSealStore.java`); a seal-window frame is one per `(n, r, hash)`, its payload
+  `RLP["AERE-PQ-SEALWINDOW-2", chainId, n, r, hash, [[index, signature], ...]]` (source: `PqSealWindowStore.java`). Below
+  `H_r` the frames are form 1, byte for byte as before, and a reader drops a frame whose form is wrong for its height. Neither
+  is consensus data: what is read back is verified again, and a client may implement both differently or not at all.
 
 ### 3.6 The canonical registry hash
 
@@ -1005,6 +1019,38 @@ hash.
 Registry loading is strict: `count` must be present, indices exactly `0..count-1` with no gap and
 no extra, address binding all-or-nothing, hex even-length and strictly hexadecimal; an ambiguous
 file refuses rather than hashes (source: `PqRegistryHash.java`, `Registry` javadoc).
+
+#### 3.6.1 The v3 registry (AIP-22 stage 3; added 2026-11-11)
+
+From `aere.pq.identityBlock` (block 20,836,228 on chain 2800) a registry epoch may be a v3 registry: rows keyed by a
+post-quantum validator id rather than an ECDSA address, each row carrying one or more keys (Falcon-512, SLH-DSA-SHA2-128s)
+with a possession proof per key. Its hashes, exactly (source: `anchor/consensus/common/.../PqRegistryV3.java`, class
+javadoc, normative; the same text is in AIP-22 and in the public tool `aere.network/tools/registry-v3.mjs`, which must produce the same bytes
+from the same vector files):
+
+```
+row pre-image  = "AERE-PQ-ROW-3" || u8(3) || u64be(chainId) || u64be(bindHeight) || u32be(count)
+                 || u32be(index) || id(20) || u8(nKeys)
+                 || for each key in ascending wire id: u8(wireId) || u32be(len pk) || pk
+                                                       || u32be(len pop) || pop
+                 || u8(hasTransport) [|| transport(20)]
+row hash       = keccak256(row pre-image)            (rotation and ecdsa are NOT in it)
+Merkle root    = binary tree over the row hashes in index order; node = keccak256(0x01 || l || r);
+                 an odd node at any level is paired with itself; one row: the root is its hash
+registry hash  = keccak256("AERE-PQ-REGISTRY-3" || u64be(chainId) || u64be(bindHeight)
+                 || u32be(count) || root)
+pop message    = keccak256("AERE-PQ-POP-3" || u8(3) || u64be(chainId) || u64be(bindHeight)
+                 || u32be(count) || u32be(index) || id(20) || u8(wireId) || u32be(len pk) || pk)
+rotate message = keccak256("AERE-PQ-ROTATE-3" || new row hash)
+claim digest   = keccak256(0x19 || 0x00 || context || new row hash), context = the low 20 bytes
+                 of keccak256("AERE-PQ-CLAIM-1" || u64be(chainId)), the EIP-191 envelope of v2
+```
+
+The public key in the pre-images is the standard encoding: Falcon-512 897 bytes (header `0x09` and the 896-byte `h`
+polynomial the v1/v2 registries store), SLH-DSA-SHA2-128s 32 bytes. The rotate message is signed by EVERY key the previous
+epoch's row of the same id held, and is required on a row whose keys changed and absent otherwise. The Merkle node tag
+`0x01` keeps an inner node from being read as a row hash, and the count bound into the registry hash keeps a duplicated odd
+leaf from making a tree of count+1 rows hash like one of count (source: `PqRegistryV3.java`).
 
 ### 3.7 Guards a validator-capable build enforces at startup
 
