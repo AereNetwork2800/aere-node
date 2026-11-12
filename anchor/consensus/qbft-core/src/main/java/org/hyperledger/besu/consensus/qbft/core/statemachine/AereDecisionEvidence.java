@@ -773,6 +773,81 @@ public final class AereDecisionEvidence {
   }
 
   /**
+   * AERE D-609 (2026-11-07): retain for the echo the proof of a decided height in [D - W, D] that this node journaled before a
+   * restart (its own decision; {@code AereDecidedConsensus.restoreFromJournal}). The commits are judged by a FRESH collector
+   * over (n - 1, n], built from this one's block interface, enforcement, verifier generation and sizes (all final), so the
+   * predicate is that of {@link #observeCommit} and {@link #quorumFor}, nothing re-implemented; the judging runs OUTSIDE this
+   * collector's lock (it is not cheap, and the QBFT thread uses this collector meanwhile), and a Q1 found there is retained
+   * through {@link #markDecided}, which at or below D only retains. D does not move and nothing is held at any other height.
+   *
+   * <p>Form 3 (2026-11-07, review of D-609): the judge's set is the one the caller read for n (the set written in the canonical
+   * block, as the echo reads it), not this collector's sets: those ask the vote tally, which for a height below the ~100 it
+   * caches walked back to the epoch block and evicted the head's entries. The judge knows that set for n's parent only, so it
+   * can decide n and nothing else; the receiver of an echo judges the commits again with its own sets.
+   *
+   * @param b the stored canonical block at a height in [D - W, D]
+   * @param commits the journaled commits of that decision
+   * @param deciding the set that decides b
+   * @return true when a proof of that height is now retained
+   */
+  public boolean retainJournaledProof(
+      final QbftBlock b, final List<Commit> commits, final Collection<Address> deciding) {
+    final long n = b.getHeader().getNumber();
+    if (!retainable(n)) {
+      return false;
+    }
+    final JournaledSet own = new JournaledSet(n, parentOf(b), deciding);
+    final AereDecisionEvidence judge =
+        new AereDecisionEvidence(
+            blockInterface, own, enforcement, verifierGeneration, sizeOf, n - 1, 1);
+    for (final Commit c : commits) {
+      judge.observeCommit(c);
+    }
+    final Optional<Proof> proof = judge.quorumFor(b);
+    if (proof.isEmpty() || proof.get().height() != n) {
+      return false;
+    }
+    synchronized (this) {
+      if (!retainable(n)) {
+        return false;
+      }
+      markDecided(proof.get());
+      return retained.containsKey(n);
+    }
+  }
+
+  /** AERE D-609: a decided height in [D - W, D] whose proof is not retained yet. */
+  private synchronized boolean retainable(final long n) {
+    return n <= decided && n >= decided - window && !retained.containsKey(n);
+  }
+
+  /**
+   * AERE D-609 form 3: the sets of a judge of ONE journaled height n: the set that decides n after n's parent, and the same set
+   * as the admission at n; nothing for any other block or height.
+   */
+  private static final class JournaledSet implements ValidatorSets {
+    private final long height;
+    private final Hash parent;
+    private final Collection<Address> set;
+
+    JournaledSet(final long height, final Hash parent, final Collection<Address> set) {
+      this.height = height;
+      this.parent = parent;
+      this.set = List.copyOf(set);
+    }
+
+    @Override
+    public Optional<Collection<Address>> afterBlock(final Hash onchainHash) {
+      return parent != null && parent.equals(onchainHash) ? Optional.of(set) : Optional.empty();
+    }
+
+    @Override
+    public Collection<Address> admission(final long h) {
+      return h == height ? set : List.of();
+    }
+  }
+
+  /**
    * The canonical head the LIVE heights are counted around ({@link #LIVE_BELOW}, {@link
    * #LIVE_ABOVE}). Heights above D + W that fall below the live heights are dropped.
    *

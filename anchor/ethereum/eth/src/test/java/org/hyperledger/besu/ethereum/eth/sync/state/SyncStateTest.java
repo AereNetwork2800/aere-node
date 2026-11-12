@@ -62,9 +62,16 @@ import org.hyperledger.besu.plugin.services.BesuEvents.InitialSyncCompletionList
 import org.hyperledger.besu.plugin.services.BesuEvents.SyncStatusListener;
 import org.hyperledger.besu.plugin.services.BesuEvents.TTDReachedListener;
 
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadInfo;
+import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -630,6 +637,371 @@ public class SyncStateTest {
             "a block import could not finish while a sync-status listener waited for it: "
                 + "checkInSync() is taking the monitor that replaceSyncTarget() holds (D-426)")
         .isTrue();
+  }
+
+  /**
+   * AERE D-604: no SyncState lock (its monitor, inSyncLock, an InSyncTracker monitor) may be held
+   * while an in-sync or a sync-status listener runs, on any of the paths that notify them: a new
+   * sync target, a block import, a cleared target. A listener that takes another lock while one of
+   * them is held closes a cycle with any thread that holds that lock and then calls checkInSync().
+   */
+  @Test
+  public void syncStateListenersRunWithNoSyncStateLockHeld() {
+    final Object inSyncLock = readField(syncState, "inSyncLock");
+    final Map<?, ?> trackers = (Map<?, ?>) readField(syncState, "inSyncTrackers");
+    final AtomicReference<String> path = new AtomicReference<>("none");
+    final List<String> inSyncCalls = new CopyOnWriteArrayList<>();
+    final List<String> syncStatusCalls = new CopyOnWriteArrayList<>();
+    final List<String> held = new CopyOnWriteArrayList<>();
+    syncState.subscribeInSync(
+        ignored -> {
+          inSyncCalls.add(path.get());
+          held.addAll(syncStateLocksHeld("in-sync listener on " + path.get(), inSyncLock, trackers));
+        });
+    syncState.subscribeSyncStatus(
+        ignored -> {
+          syncStatusCalls.add(path.get());
+          held.addAll(
+              syncStateLocksHeld("sync-status listener on " + path.get(), inSyncLock, trackers));
+        });
+
+    path.set("a new sync target");
+    syncState.setSyncTarget(syncTargetPeer.getEthPeer(), blockchain.getGenesisBlock().getHeader());
+    path.set("a block import");
+    advanceLocalChain(TARGET_CHAIN_HEIGHT);
+    path.set("a cleared target");
+    syncState.clearSyncTarget();
+
+    // control of the method: every path was taken, so an empty list below is a measurement
+    assertThat(inSyncCalls).contains("a new sync target", "a block import");
+    assertThat(syncStatusCalls).contains("a new sync target", "a cleared target");
+    assertThat(held)
+        .withFailMessage("D-604: a sync state listener ran holding a SyncState lock: %s", held)
+        .isEmpty();
+  }
+
+  /**
+   * AERE D-604: the cycle left by D-426, measured on 2026-11-04. A sync target is set (thread A,
+   * as PipelineChainDownloader does) and an in-sync listener takes the blockchain lock, as the
+   * transaction pool's listener does (TransactionPool.setEnabled -> getChainHeadBlockHeader ->
+   * getBlockHeaderSafe); meanwhile a block import (thread B) holds the blockchain lock and its
+   * block-added observer calls checkInSync(). With the listener called under inSyncLock, each
+   * thread waits for the other for good.
+   */
+  @Test
+  public void inSyncListenerTakingTheChainLockDoesNotDeadlockABlockImport() throws Exception {
+    final CountDownLatch listenerEntered = new CountDownLatch(1);
+    final CountDownLatch importerHoldsChainLock = new CountDownLatch(1);
+    final CountDownLatch listenerGotChainLock = new CountDownLatch(1);
+    final AtomicReference<Throwable> failure = new AtomicReference<>();
+    syncState.subscribeInSync(
+        ignored -> {
+          if (listenerEntered.getCount() == 0) {
+            return;
+          }
+          listenerEntered.countDown();
+          try {
+            if (!importerHoldsChainLock.await(10, TimeUnit.SECONDS)) {
+              failure.compareAndSet(null, new IllegalStateException("the importer never ran"));
+              return;
+            }
+            // stands for TransactionPool.setEnabled -> getChainHeadBlockHeader -> getBlockHeaderSafe
+            if (blockchain.getBlockHeaderSafe(blockchain.getChainHeadHash()).isPresent()) {
+              listenerGotChainLock.countDown();
+            }
+          } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+        });
+    final long headBefore = blockchain.getChainHeadBlockNumber();
+    final Thread syncTargetThread =
+        new Thread(
+            () -> {
+              try {
+                syncState.setSyncTarget(
+                    syncTargetPeer.getEthPeer(), blockchain.getGenesisBlock().getHeader());
+              } catch (final Throwable t) {
+                failure.compareAndSet(null, t);
+              }
+            },
+            "aere-d604-sync-target");
+    final Thread importer =
+        new Thread(
+            () -> {
+              try {
+                if (!listenerEntered.await(10, TimeUnit.SECONDS)) {
+                  failure.compareAndSet(
+                      null, new IllegalStateException("the in-sync listener was never called"));
+                  return;
+                }
+                // stands for DefaultBlockchain.appendBlock on an import thread: the chain lock is
+                // held while the block-added observers run
+                synchronized (blockchain) {
+                  importerHoldsChainLock.countDown();
+                  advanceLocalChain(headBefore + 1);
+                }
+              } catch (final Throwable t) {
+                failure.compareAndSet(null, t);
+              }
+            },
+            "aere-d604-importer");
+    syncTargetThread.setDaemon(true);
+    importer.setDaemon(true);
+    importer.start();
+    syncTargetThread.start();
+    importer.join(TimeUnit.SECONDS.toMillis(20));
+    syncTargetThread.join(TimeUnit.SECONDS.toMillis(5));
+
+    final long[] deadlocked = ManagementFactory.getThreadMXBean().findMonitorDeadlockedThreads();
+    final List<String> ours =
+        deadlocked == null
+            ? List.of()
+            : Arrays.stream(ManagementFactory.getThreadMXBean().getThreadInfo(deadlocked))
+                .filter(Objects::nonNull)
+                .map(ThreadInfo::getThreadName)
+                .filter(name -> name.startsWith("aere-d604-"))
+                .toList();
+    assertThat(ours)
+        .withFailMessage(
+            "D-604: deadlock between a block import and an in-sync listener that takes the chain"
+                + " lock: %s",
+            ours)
+        .isEmpty();
+    assertThat(importer.isAlive()).withFailMessage("the importer never finished").isFalse();
+    assertThat(syncTargetThread.isAlive())
+        .withFailMessage("setSyncTarget never returned")
+        .isFalse();
+    assertThat(failure.get()).withFailMessage("failure: %s", failure.get()).isNull();
+    assertThat(listenerGotChainLock.getCount())
+        .withFailMessage("the listener never got the chain lock")
+        .isZero();
+    assertThat(blockchain.getChainHeadBlockNumber()).isEqualTo(headBefore + 1);
+  }
+
+  /**
+   * AERE D-604: a change decided while a listener is still running is queued and delivered after
+   * it, in order, by the thread that is delivering; the thread that decided the change does not
+   * wait for the running listener, and no change is lost (the listener ends on the current state).
+   */
+  @Test
+  public void aChangeDecidedWhileAListenerRunsIsDeliveredAfterItInOrder() throws Exception {
+    final List<Boolean> seen = new CopyOnWriteArrayList<>();
+    final List<String> deliveredOn = new CopyOnWriteArrayList<>();
+    final CountDownLatch firstCall = new CountDownLatch(1);
+    final CountDownLatch catchUpDone = new CountDownLatch(1);
+    final AtomicBoolean catchUpFinishedWhileListenerRan = new AtomicBoolean();
+    final AtomicReference<Throwable> failure = new AtomicReference<>();
+    syncState.subscribeInSync(
+        inSync -> {
+          seen.add(inSync);
+          deliveredOn.add(Thread.currentThread().getName());
+          if (firstCall.getCount() == 0) {
+            return;
+          }
+          firstCall.countDown();
+          try {
+            catchUpFinishedWhileListenerRan.set(catchUpDone.await(5, TimeUnit.SECONDS));
+          } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+        });
+    final Thread importer =
+        new Thread(
+            () -> {
+              try {
+                if (!firstCall.await(10, TimeUnit.SECONDS)) {
+                  failure.compareAndSet(
+                      null, new IllegalStateException("the in-sync listener was never called"));
+                  return;
+                }
+                // brings the node in sync while the listener still runs for the earlier change
+                advanceLocalChain(TARGET_CHAIN_HEIGHT);
+                catchUpDone.countDown();
+              } catch (final Throwable t) {
+                failure.compareAndSet(null, t);
+              }
+            },
+            "aere-d604-catch-up");
+    importer.setDaemon(true);
+    importer.start();
+
+    syncState.setSyncTarget(syncTargetPeer.getEthPeer(), blockchain.getGenesisBlock().getHeader());
+    importer.join(TimeUnit.SECONDS.toMillis(30));
+
+    assertThat(importer.isAlive()).withFailMessage("the import never finished").isFalse();
+    assertThat(failure.get()).withFailMessage("failure: %s", failure.get()).isNull();
+    assertThat(catchUpFinishedWhileListenerRan)
+        .withFailMessage(
+            "D-604: the import that brought the node in sync waited for an in-sync listener that"
+                + " was still running")
+        .isTrue();
+    assertThat(seen).withFailMessage("the listener saw %s", seen).containsExactly(false, true);
+    assertThat(syncState.isInSync()).isTrue();
+    assertThat(deliveredOn)
+        .withFailMessage("delivered on %s", deliveredOn)
+        .containsOnly(Thread.currentThread().getName());
+  }
+
+  private List<String> syncStateLocksHeld(
+      final String where, final Object inSyncLock, final Map<?, ?> trackers) {
+    final List<String> held = new ArrayList<>();
+    if (Thread.holdsLock(syncState)) {
+      held.add(where + ": the SyncState monitor");
+    }
+    if (Thread.holdsLock(inSyncLock)) {
+      held.add(where + ": inSyncLock");
+    }
+    for (final Object tracker : trackers.values()) {
+      if (Thread.holdsLock(tracker)) {
+        held.add(where + ": an InSyncTracker monitor");
+      }
+    }
+    return held;
+  }
+
+  private static Object readField(final Object owner, final String name) {
+    try {
+      final Field field = owner.getClass().getDeclaredField(name);
+      field.setAccessible(true);
+      return field.get(owner);
+    } catch (final ReflectiveOperationException e) {
+      throw new IllegalStateException("SyncState has no field " + name, e);
+    }
+  }
+
+  /** A planted Error of a listener (AERE D-604 R1). */
+  private static final class AereD604ListenerError extends Error {
+    private static final long serialVersionUID = 1L;
+
+    AereD604ListenerError() {
+      super("D-604 R1 planted listener Error");
+    }
+  }
+
+  /**
+   * AERE D-604 R1: thread A delivers and its listener throws an Error while thread B's change (a
+   * cleared target) waits in the queue for A; nothing changes afterwards. The cleared target must
+   * still reach the listener, and the Error must still reach thread A.
+   */
+  @Test
+  public void aereD604R1AnErrorInAListenerDoesNotStrandAnotherThreadsChange() throws Exception {
+    final CountDownLatch drainerInListener = new CountDownLatch(1);
+    final CountDownLatch otherQueued = new CountDownLatch(1);
+    final List<String> seen = new CopyOnWriteArrayList<>();
+    final AtomicBoolean thrown = new AtomicBoolean();
+    syncState.subscribeSyncStatus(
+        status -> {
+          seen.add(status.isPresent() ? "target" : "empty");
+          if (thrown.compareAndSet(false, true)) {
+            drainerInListener.countDown();
+            try {
+              if (!otherQueued.await(3, TimeUnit.SECONDS)) {
+                seen.add("waited-out");
+              }
+            } catch (final InterruptedException e) {
+              Thread.currentThread().interrupt();
+            }
+            throw new AereD604ListenerError();
+          }
+        });
+    final AtomicReference<Throwable> onA = new AtomicReference<>();
+    final Thread a =
+        new Thread(
+            () -> {
+              try {
+                syncState.setSyncTarget(
+                    syncTargetPeer.getEthPeer(), blockchain.getGenesisBlock().getHeader());
+              } catch (final Throwable t) {
+                onA.set(t);
+              }
+            },
+            "aere-d604-r1-a");
+    final Thread b =
+        new Thread(
+            () -> {
+              syncState.clearSyncTarget();
+              otherQueued.countDown();
+            },
+            "aere-d604-r1-b");
+    a.setDaemon(true);
+    b.setDaemon(true);
+    a.start();
+    assertThat(drainerInListener.await(10, TimeUnit.SECONDS)).isTrue();
+    b.start();
+    b.join(TimeUnit.SECONDS.toMillis(10));
+    a.join(TimeUnit.SECONDS.toMillis(10));
+    final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    while (!seen.contains("empty") && System.nanoTime() < deadline) {
+      Thread.sleep(20);
+    }
+    // control of the method: the planted Error did reach thread A
+    assertThat(onA.get()).isInstanceOf(AereD604ListenerError.class);
+    assertThat(seen)
+        .withFailMessage(
+            "D-604 R1: the cleared target never reached the listener after another listener's Error:"
+                + " %s",
+            seen)
+        .contains("empty");
+  }
+
+  /**
+   * AERE D-604 R3: a sync progress is queued like a target status, so it cannot overtake an older
+   * status still in the queue while a listener holds the delivering thread. Decided order: target,
+   * empty, progress.
+   */
+  @Test
+  public void aereD604R3ASyncProgressIsNotOvertakenByAnOlderTargetStatus() throws Exception {
+    final List<String> seen = new CopyOnWriteArrayList<>();
+    final CountDownLatch blockerIn = new CountDownLatch(1);
+    final CountDownLatch release = new CountDownLatch(1);
+    final AtomicBoolean first = new AtomicBoolean(true);
+    syncState.subscribeInSync(
+        inSync -> {
+          if (first.compareAndSet(true, false)) {
+            blockerIn.countDown();
+            try {
+              if (!release.await(3, TimeUnit.SECONDS)) {
+                seen.add("blocker-waited-out");
+              }
+            } catch (final InterruptedException e) {
+              Thread.currentThread().interrupt();
+            }
+          }
+        });
+    syncState.subscribeSyncStatus(
+        status -> {
+          if (status.isEmpty()) {
+            seen.add("empty");
+          } else if (status.get().getHighestBlock() == 999L) {
+            seen.add("progress");
+          } else {
+            seen.add("target");
+          }
+        });
+    final Thread d =
+        new Thread(
+            () ->
+                syncState.setSyncTarget(
+                    syncTargetPeer.getEthPeer(), blockchain.getGenesisBlock().getHeader()),
+            "aere-d604-r3-d");
+    d.setDaemon(true);
+    d.start();
+    assertThat(blockerIn.await(10, TimeUnit.SECONDS)).isTrue();
+    syncState.clearSyncTarget();
+    syncState.setSyncProgress(0L, 777L, 999L);
+    release.countDown();
+    d.join(TimeUnit.SECONDS.toMillis(10));
+    final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    while (!seen.contains("progress") && System.nanoTime() < deadline) {
+      Thread.sleep(20);
+    }
+    final List<String> statuses = seen.stream().filter(s -> !s.startsWith("blocker")).toList();
+    assertThat(statuses)
+        .withFailMessage(
+            "D-604 R3: decided order target, empty, progress; a sync-status listener saw %s (all: %s)",
+            statuses,
+            seen)
+        .containsExactly("target", "empty", "progress");
   }
 
   private void advanceLocalChain(final long newChainHeight) {

@@ -54,6 +54,7 @@ import org.hyperledger.besu.ethereum.p2p.rlpx.wire.MessageData;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
 import org.slf4j.Logger;
@@ -73,6 +74,9 @@ public class QbftController implements QbftEventHandler {
   private final QbftMessageDecoder messageDecoder = new QbftMessageDecoder();
   private BaseQbftBlockHeightManager currentHeightManager;
   private final QbftBlockHeightManagerFactory qbftBlockHeightManagerFactory;
+  // AERE D-611 (2026-11-07): heights started on the head because an event of the current height (a discarded timer of it,
+  // or a message of a later height) found that height already on the chain
+  private final AtomicLong aereHeadRestarts = new AtomicLong();
 
   /**
    * Instantiates a new Qbft controller.
@@ -105,6 +109,11 @@ public class QbftController implements QbftEventHandler {
 
   private void handleMessage(final QbftMessage message, final boolean isReplayed) {
     final BftMessage<?> bftMessage = messageDecoder.decode(message, blockEncoder);
+    // AERE D-611: a message of a height above the current one, while the current height is already on the chain (a full queue
+    // also drops the height's timers); before the switch, so the message is handed to the height manager started here
+    if (started.get() && bftMessage.getRoundIdentifier().getSequenceNumber() > getCurrentChainHeight()) {
+      aereStartOnHeadIfBehind("message of a later height");
+    }
     switch (bftMessage) {
       case Proposal proposal ->
           consumeMessage(
@@ -368,6 +377,8 @@ public class QbftController implements QbftEventHandler {
     // was imported via peer sync while the timer was pending). Same guard as handleRoundExpiry.
     if (roundIdentifier.getSequenceNumber() <= blockchain.getChainHeadBlockNumber()) {
       LOG.debug("Discarding a block-timer which targets a height not above current chain height.");
+      // AERE D-611: if the CURRENT height is the one already on the chain, the height on the head is started
+      aereStartOnHeadIfBehind("block timer");
       return;
     }
     if (isMsgForCurrentHeight(roundIdentifier, getCurrentChainHeight())) {
@@ -386,6 +397,8 @@ public class QbftController implements QbftEventHandler {
     // the currentHeightManager, but CAN be the same directly following import).
     if (roundExpiry.getView().getSequenceNumber() <= blockchain.getChainHeadBlockNumber()) {
       LOG.debug("Discarding a round-expiry which targets a height not above current chain height.");
+      // AERE D-611: if the CURRENT height is the one already on the chain, the height on the head is started
+      aereStartOnHeadIfBehind("round expiry");
       return;
     }
 
@@ -397,6 +410,60 @@ public class QbftController implements QbftEventHandler {
           getCurrentHeightManager().getChainHeight(),
           roundExpiry.getView().getSequenceNumber());
     }
+  }
+
+  /**
+   * AERE D-611 (2026-11-07): an event of the current height (a discarded timer of it, or a message of a later height) found that
+   * height already on the chain; the height on the head is started now, through the path a new chain head takes.
+   *
+   * <p>Measured on 28099 (2026-11-07, D-609 rehearsal, DEBUG on this class): after a sync the mining coordinator restarts this
+   * controller on the old decided head D, and its event loop starts the event queue only a few milliseconds later; until then the
+   * queue drops every event but a block timer (BftEventQueue.add). D moved in exactly that window (the import that ended the sync
+   * also gave Q1 its stored block), its new chain head was dropped, the height's block timer was then discarded as "not above
+   * current chain height", and with an exact quorum nothing ever started a round again.
+   *
+   * <p>Called from the two places a timer of the current height is discarded and for every message of a height above the current
+   * one: a dead height is found at the first such event after the head moved. What it does not cover, written so it is not read
+   * as more: a full queue (BftEventQueue.add, "Queue size exceeded") drops timers and messages alike, so a dead height whose timers
+   * were all dropped is started only by the next message of a later height that the queue takes; while no such message arrives
+   * (no other validator above the dead height) it stays dead, as before.
+   *
+   * <p>A height is never started twice, nor below the head: nothing happens unless the current height's parent is strictly below
+   * the head, and the head is handed to {@link #handleNewBlockEvent}, with its guards (under rule D only D starts a height; a head
+   * at or below the current parent starts nothing). The head is the one the height guards measure: under rule D, D.
+   *
+   * @param what the event that found the height on the chain, for the log
+   */
+  private void aereStartOnHeadIfBehind(final String what) {
+    if (!started.get()) {
+      return;
+    }
+    final QbftBlockHeader head = blockchain.getChainHeadHeader();
+    // the parent through the chain height (parent + 1), not getParentBlockHeader: called for every message of a later height, the
+    // check asks the height manager nothing the controller does not already ask it (the upstream QbftControllerTest verifies that)
+    final long parent = getCurrentChainHeight() - 1;
+    if (parent >= head.getNumber()) {
+      return;
+    }
+    handleNewBlockEvent(new QbftNewChainHead(head));
+    if (getCurrentHeightManager().getParentBlockHeader().getNumber() == head.getNumber()) {
+      aereHeadRestarts.incrementAndGet();
+      LOG.info(
+          "AERE D-611: a {} found height {} already on the chain (head {}); the height on the head is started",
+          what,
+          parent + 1,
+          head.getNumber());
+    }
+  }
+
+  /**
+   * AERE D-611: heights started on the head because an event of the current height (a discarded timer of it, or a message of a
+   * later height) found that height already on the chain.
+   *
+   * @return the count
+   */
+  public long aereHeadRestarts() {
+    return aereHeadRestarts.get();
   }
 
   private void startNewHeightManager(final QbftBlockHeader parentHeader) {

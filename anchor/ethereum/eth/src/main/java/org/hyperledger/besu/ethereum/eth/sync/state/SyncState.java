@@ -41,10 +41,17 @@ import org.hyperledger.besu.util.Subscribers;
 
 import java.util.Map;
 import java.util.Optional;
+import java.util.Queue;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 public class SyncState {
+  private static final Logger LOG = LoggerFactory.getLogger(SyncState.class);
 
   private final Blockchain blockchain;
   private final EthPeers ethPeers;
@@ -54,6 +61,16 @@ public class SyncState {
   // causing a deadlock while synchronized on the object monitor.
   // (AERE D-426: upstream hyperledger/besu#11041, ported)
   private final Object inSyncLock = new Object();
+
+  // AERE D-604: no SyncState lock is held while a listener runs. A change is decided under the lock
+  // that guards it (inSyncLock, or this monitor for the sync target) and only queued there; the
+  // queue is delivered once the lock is released, in the order the changes were decided, by one
+  // thread at a time (deliverPendingNotifications). Before, the in-sync listeners ran under
+  // inSyncLock: the transaction pool's listener can wait for the blockchain lock, which a block
+  // import holds while its block-added observer waits for inSyncLock, and the two threads then
+  // stop each other for good.
+  private final Queue<Runnable> pendingNotifications = new ConcurrentLinkedQueue<>();
+  private final AtomicInteger notificationDeliveries = new AtomicInteger();
 
   private final AtomicLong inSyncSubscriberId = new AtomicLong();
   private final Map<Long, InSyncTracker> inSyncTrackers = new ConcurrentHashMap<>();
@@ -132,8 +149,13 @@ public class SyncState {
    * @return An {@code Unsubscriber} that can be used to stop listening for these events
    */
   public long subscribeInSync(final InSyncListener listener, final long syncTolerance) {
-    final InSyncTracker inSyncTracker = InSyncTracker.create(listener, syncTolerance);
     final long id = inSyncSubscriberId.incrementAndGet();
+    // AERE D-604: the tracker decides a change under inSyncLock and only queues it; the listener is
+    // called once the lock is released
+    final InSyncTracker inSyncTracker =
+        InSyncTracker.create(
+            inSync -> pendingNotifications.add(() -> notifyInSync(id, listener, inSync)),
+            syncTolerance);
     inSyncTrackers.put(id, inSyncTracker);
 
     return id;
@@ -185,7 +207,11 @@ public class SyncState {
     final SyncStatus status =
         new DefaultSyncStatus(
             startingBlock, currentBlock, highestBlock, Optional.empty(), Optional.empty());
-    syncStatusListeners.forEach(c -> c.onSyncStatusChanged(Optional.of(status)));
+    // AERE D-604 R3: queued like every other sync status, so that it cannot overtake a status
+    // decided before it and still in the queue; delivered once nothing is held
+    pendingNotifications.add(
+        () -> syncStatusListeners.forEach(c -> c.onSyncStatusChanged(Optional.of(status))));
+    deliverPendingNotifications();
   }
 
   public void setWorldStateDownloadStatus(final WorldStateDownloadStatus worldStateDownloadStatus) {
@@ -255,21 +281,27 @@ public class SyncState {
     replaceSyncTarget(Optional.empty());
   }
 
-  private synchronized void replaceSyncTarget(final Optional<SyncTarget> newTarget) {
-    if (syncTarget.equals(newTarget)) {
-      // Nothing to do
-      return;
+  private void replaceSyncTarget(final Optional<SyncTarget> newTarget) {
+    // AERE D-604: the target is swapped and its sync status queued under this monitor, so that
+    // concurrent replacements are published in the order they happened; the listeners are called
+    // once the monitor is released (checkInSync delivers the queue)
+    synchronized (this) {
+      if (syncTarget.equals(newTarget)) {
+        // Nothing to do
+        return;
+      }
+      syncTarget.ifPresent(this::removeEstimatedHeightListener);
+      syncTarget = newTarget;
+      newTarget.ifPresent(this::addEstimatedHeightListener);
+      publishSyncStatus(newTarget);
     }
-    syncTarget.ifPresent(this::removeEstimatedHeightListener);
-    syncTarget = newTarget;
-    newTarget.ifPresent(this::addEstimatedHeightListener);
-    publishSyncStatus(newTarget);
     checkInSync();
   }
 
   private void publishSyncStatus(final Optional<SyncTarget> newTarget) {
     final Optional<SyncStatus> syncStatus = syncStatus(newTarget);
-    syncStatusListeners.forEach(c -> c.onSyncStatusChanged(syncStatus));
+    pendingNotifications.add(
+        () -> syncStatusListeners.forEach(c -> c.onSyncStatusChanged(syncStatus)));
   }
 
   private Optional<SyncStatus> syncStatus(final Optional<SyncTarget> maybeTarget) {
@@ -332,6 +364,55 @@ public class SyncState {
           .values()
           .forEach(
               (syncTracker) -> syncTracker.checkState(localChain, syncTargetChain, bestPeerChain));
+    }
+    // AERE D-604: after inSyncLock is released
+    deliverPendingNotifications();
+  }
+
+  /**
+   * Delivers the queued notifications in the order they were queued, with no SyncState lock held
+   * (AERE D-604). One thread delivers at a time: a thread that finds a delivery in progress leaves
+   * its notifications to that thread, which keeps going until the queue is empty, so no
+   * notification is lost and none overtakes an earlier one. A notification may therefore run on
+   * another thread than the one whose change queued it, after that thread has returned.
+   */
+  private void deliverPendingNotifications() {
+    if (notificationDeliveries.getAndIncrement() != 0) {
+      return;
+    }
+    // AERE D-604 R1: an Error of a listener does not end the delivery. Another thread may have
+    // queued its change and returned while this one delivered, and nothing else delivers it while
+    // the node is idle: the queue is emptied first, then the first Error is thrown on.
+    Error failure = null;
+    int missed = 1;
+    do {
+      for (Runnable notification = pendingNotifications.poll();
+          notification != null;
+          notification = pendingNotifications.poll()) {
+        try {
+          notification.run();
+        } catch (final RuntimeException e) {
+          LOG.error("A sync state listener failed", e);
+        } catch (final Error e) {
+          if (failure == null) {
+            failure = e;
+          } else if (failure != e) {
+            failure.addSuppressed(e);
+          }
+        }
+      }
+      missed = notificationDeliveries.addAndGet(-missed);
+    } while (missed != 0);
+    if (failure != null) {
+      throw failure;
+    }
+  }
+
+  private void notifyInSync(
+      final long subscriberId, final InSyncListener listener, final boolean inSync) {
+    // a subscriber removed after its change was queued is not called any more
+    if (inSyncTrackers.containsKey(subscriberId)) {
+      listener.onInSyncStatusChange(inSync);
     }
   }
 

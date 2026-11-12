@@ -123,7 +123,7 @@ the section 4(b) notice of changed files), and each keeps its original notice pe
 
 <!-- GENERAT: lista de mai jos se rescrie de unealta de licentiere din depozitul de constructie -->
 
-## anchor/: every file that carries someone else's copyright (generated 2026-11-04)
+## anchor/: every file that carries someone else's copyright (generated 2026-11-12)
 
 This list is **generated from the files this package actually ships**, not written by hand: the
 previous hand-written table fell behind the tree on 2026-09-12 and seven upstream files went
@@ -132,8 +132,8 @@ repository, and the publisher refuses to ship a package whose list disagrees wit
 You do not need that tool to check the list: every row below names a file in this package, and
 `grep -i copyright` on it shows the same line.
 
-Measured 2026-11-04 over `anchor/`: **365 files**. **152** carry someone
-else's copyright alone, **117** carry a shared notice naming both upstream and us, and **44** name only
+Measured 2026-11-12 over `anchor/`: **367 files**. **152** carry someone
+else's copyright alone, **119** carry a shared notice naming both upstream and us, and **44** name only
 `contributors to the AERE Network`; 52 carry no copyright line at all.
 The first two groups are the table below. A shared notice is listed too: those are precisely the
 upstream files we changed, so section 4(b) has something to say about each of them.
@@ -147,6 +147,7 @@ notice (4(c)), and where we changed it the words **modified by Aere Network** ar
 | `anchor/app/src/main/java/org/hyperledger/besu/cli/options/AerePqEmergencyOptions.java` | `Copyright contributors to Besu / AERE Network.` | upstream, **modified by Aere Network** |
 | `anchor/app/src/main/java/org/hyperledger/besu/cli/options/SynchronizerOptions.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/app/src/main/java/org/hyperledger/besu/controller/AereD412DecidedWiring.java` | `Copyright contributors to Besu / AERE Network.` | upstream, **modified by Aere Network** |
+| `anchor/app/src/main/java/org/hyperledger/besu/controller/AereDecidedStateDir.java` | `Copyright contributors to Besu / AERE Network.` | upstream, **modified by Aere Network** |
 | `anchor/app/src/main/java/org/hyperledger/besu/controller/BesuControllerBuilder.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/app/src/main/java/org/hyperledger/besu/controller/PqTipAdoptionGate.java` | `Copyright contributors to Besu / AERE Network.` | upstream, **modified by Aere Network** |
 | `anchor/app/src/main/java/org/hyperledger/besu/controller/QbftBesuControllerBuilder.java` | `Copyright ConsenSys AG.` | upstream |
@@ -155,6 +156,7 @@ notice (4(c)), and where we changed it the words **modified by Aere Network** ar
 | `anchor/app/src/test/java/org/hyperledger/besu/controller/AereD412BuilderTest.java` | `Copyright contributors to Besu / AERE Network.` | upstream, **modified by Aere Network** |
 | `anchor/app/src/test/java/org/hyperledger/besu/controller/AereD412DecidedWiringProbe.java` | `Copyright contributors to Besu / AERE Network.` | upstream, **modified by Aere Network** |
 | `anchor/app/src/test/java/org/hyperledger/besu/controller/AereD412DecidedWiringTest.java` | `Copyright contributors to Besu / AERE Network.` | upstream, **modified by Aere Network** |
+| `anchor/app/src/test/java/org/hyperledger/besu/controller/AereDecidedStateDirTest.java` | `Copyright contributors to Besu / AERE Network.` | upstream, **modified by Aere Network** |
 | `anchor/app/src/test/java/org/hyperledger/besu/controller/AereRoundBoundRestartTest.java` | `Copyright contributors to Besu / AERE Network.` | upstream, **modified by Aere Network** |
 | `anchor/app/src/test/java/org/hyperledger/besu/controller/AereRoundFreeRestartTest.java` | `Copyright contributors to Besu / AERE Network.` | upstream, **modified by Aere Network** |
 | `anchor/app/src/test/java/org/hyperledger/besu/controller/PqTipAdoptionGateModeTest.java` | `Copyright contributors to Besu / AERE Network.` | upstream, **modified by Aere Network** |

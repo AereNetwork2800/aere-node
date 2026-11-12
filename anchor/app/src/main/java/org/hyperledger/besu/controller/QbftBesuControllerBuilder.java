@@ -707,7 +707,9 @@ public class QbftBesuControllerBuilder extends BesuControllerBuilder {
                 dataDirectory,
                 AereD412DecidedWiring.alarm(),
                 AereD412DecidedWiring.finalizedProves(
-                    blockchain, aereAnchorConfig, aereCertifiedDecision))
+                    blockchain, aereAnchorConfig, aereCertifiedDecision),
+                // AERE D-587: the node's address, recorded and compared by the rule-D state directory
+                localAddress.toHexString())
             .orElse(null);
 
     // AERE GARDA-PRAG (2026-08-02): refuse to start on a seal threshold that STOPS the chain.

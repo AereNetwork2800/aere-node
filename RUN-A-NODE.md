@@ -14,7 +14,7 @@ is a node nobody can sync from, and the bootnodes section says plainly how diali
 ## The one command
 
 If you have JDK 21 and git, one command verifies the genesis and the registries by sha256, fetches
-upstream Besu at the named commit, applies the mainnet patches in order (0001, then 0003 to 0011; 0002 is the
+upstream Besu at the named commit, applies the mainnet patches in order (0001, then 0003 to 0012; 0002 is the
 testnet's), builds the node, and
 starts a full node syncing chain 2800 from block 0:
 
@@ -384,6 +384,35 @@ tip of the public endpoint each time (block 25,764,343 at 22:10Z). **If you buil
 rebuilds it**, as with every change of the patch set.
 
 ---
+
+## Patch 0012: the fleet distribution of 2026-11-10 (2026-11-12)
+
+Since 2026-11-10 the Besu-derived validators of chain 2800 run a distribution built from the tree of
+patch 0011 plus the changes of two later deliveries;
+`patches/0012-aere-pq-decided-restart-recovery.patch` brings the recipe to that exact tree (the
+patch message describes each change). **None of them changes which blocks a node accepts.** What
+they change:
+
+- where a validator may keep the state of rule D (the decided head and the journal of decisions of
+  patch 0011): the directory named by `aere.pq.decided.stateDir` (environment
+  `AERE_PQ_DECIDED_STATE_DIR`); unset, the data directory, exactly as before. `run-node.sh` does
+  not set it;
+- the sync state calls its listeners with no sync lock held, which removes a deadlock between a
+  block import and the transaction pool; this concerns every node, followers included;
+- after a restart, a validator keeps for the echo the proofs of its own journaled decisions of the
+  decided window [D - W, D], judged again with the predicate that judges live commits;
+- a height that an event finds already on the chain is started on the head.
+
+Measured 2026-11-12 (the patch generator, in the operator repository) on the patch files of this
+package: patches 0001 and 0003 to 0012 applied with plain `git apply` on a pristine `d2032017`
+checkout reproduce the patch generator's tree with zero differences, and a second application of
+the same patch files with Git for Windows gives the same contents for all 6,342 files of that tree;
+the build from that tree has the same **3,610 classes** as the chain-2800 fleet distribution of
+2026-11-10, none only on one side, and **no class with different code** (`javap -p -c` on the
+42 pairs whose bytes differ: line-number tables only). The patch touches 10 files. Not yet
+measured: a follower built from exactly this recipe following chain 2800 from its own database (the
+next step). **If you built a node before, `run-node.sh` rebuilds it**, as with every change of the
+patch set.
 
 ## Sizing the JVM heap: bigger is not faster
 

@@ -6,7 +6,7 @@ against a newer base, 26.7.1: 97 lines would be lost, among them the registratio
 and /readiness probes in BesuCommand.java, and nothing would fail.
 
 Since 2026-10-01 this directory holds every source file that the published patches (patches/0001 and
-0003 to 0011, in the order run-node.sh applies them; 0009 added 2026-10-09, 0010 added 2026-10-14, 0011 added 2026-11-04) change or add, taken from the recipe itself:
+0003 to 0012, in the order run-node.sh applies them; 0009 added 2026-10-09, 0010 added 2026-10-14, 0011 added 2026-11-04, 0012 added 2026-11-12) change or add, taken from the recipe itself:
 the base tree with those patches applied. It is a reading copy; the patches remain the authoritative
 form, and a check in the operator repository compares the two file by file.
 

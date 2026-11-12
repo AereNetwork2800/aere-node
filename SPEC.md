@@ -93,7 +93,7 @@ Primary sources in this bundle:
 |---|---|
 | Genesis, byte for byte as the fleet runs it | `genesis.json` |
 | Operator instructions, follower configuration | `RUN-A-NODE.md` |
-| Client changes vs upstream Besu | `patches/0001..0011` (0002 testnet only), `precompiles/`, `anchor/` |
+| Client changes vs upstream Besu | `patches/0001..0012` (0002 testnet only), `precompiles/`, `anchor/` |
 | Falcon validator registries | `registries/` |
 | NIST test vectors for the precompiles | `vectors/` |
 | From-genesis import proof and its measured boundaries | `IMPORT-PROOF-STARE-2026-08-15.md` |

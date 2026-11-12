@@ -309,6 +309,12 @@ public final class AereDecidedConsensus extends AereDecidedHook {
   private final AtomicLong advances = new AtomicLong();
   private final AtomicLong echoes = new AtomicLong();
   private final AtomicLong echoesWithoutProof = new AtomicLong();
+  // AERE D-609 (2026-11-07): the journaled decided heights of [D - W, D] judged, retained and refused as not canonical at startup,
+  // by the window pass on its own thread
+  private final AtomicLong echoJournalJudged = new AtomicLong();
+  private final AtomicLong echoJournalRetained = new AtomicLong();
+  private final AtomicLong echoJournalNotCanonical = new AtomicLong();
+  private volatile Thread echoWindowRestore;
   private final AtomicLong replayed = new AtomicLong();
   private final AtomicLong rawRefused = new AtomicLong();
   private final AtomicLong ownCommitsNotCounted = new AtomicLong();
@@ -741,11 +747,141 @@ public final class AereDecidedConsensus extends AereDecidedHook {
           moved,
           chain.decided(),
           journalRefused.get());
+      // AERE D-609 (2026-11-07): the decided heights [D - W, D] of the journal are retained for the echo by a pass of their own,
+      // OFF the startup path and highest first, from the D the loop above left (it uses nothing at or below D)
+      startEchoWindowRestore(records, syncCollector());
       return moved;
     } catch (final RuntimeException e) {
       failed("journal restore", e);
       return 0;
     }
+  }
+
+  /**
+   * AERE D-609 (2026-11-07): after the restore, the node's own journaled decisions of the decided heights [D - W, D] are retained
+   * for the echo. The retained proofs the echo answers from live only in the collector's memory; after a COMMON restart the node
+   * ahead of a laggard had nothing to answer its RoundChange with, and a quorum made of exactly the two of them stood still
+   * (28099, 2026-11-05 and 2026-11-07: B0 at D - 1 or D - 2, B1 at D, "no retained proof", rounds up to 6). The pass runs on its
+   * own daemon thread, highest height first (the laggard asks for D first), because judging the window is not cheap: measured
+   * 2026-11-07 on 28099, 191 and 257 records of two commits each took 28 and 29 s, which on the startup thread delayed the state
+   * machine by as much. Until a height is retained, a RoundChange for it is answered with nothing, exactly as before this pass.
+   *
+   * @param records the journal's records, lowest height first
+   * @param d the decided head D after the restore
+   */
+  private void startEchoWindowRestore(
+      final List<AereDecisionJournal.JournalRecord> records, final long d) {
+    final List<AereDecisionJournal.JournalRecord> highestFirst = new ArrayList<>(records);
+    Collections.reverse(highestFirst);
+    final Thread t = new Thread(() -> restoreEchoWindow(highestFirst, d), "aere-d609-echo-window");
+    t.setDaemon(true);
+    echoWindowRestore = t;
+    t.start();
+  }
+
+  /**
+   * AERE D-609: one pass over the journaled decided heights [D - W, D]. A record is used only when its block is the CANONICAL
+   * block at its height and is stored; its commits are judged by {@link AereDecisionEvidence#retainJournaledProof} with the
+   * collector's own predicate. Nothing here moves D, imports a block, or touches a height above D (the loop of {@link
+   * #restoreFromJournal} keeps those for the live path); at most W + 1 records are judged.
+   *
+   * @param records the journal's records, highest height first
+   * @param d the decided head D
+   */
+  private void restoreEchoWindow(
+      final List<AereDecisionJournal.JournalRecord> records, final long d) {
+    final long t0 = System.nanoTime();
+    int restored = 0;
+    for (final AereDecisionJournal.JournalRecord r : records) {
+      final long n = r.number();
+      // form 3 (review of D-609): every read of a record is inside the try, the guard too (a provable() or retainedProof()
+      // that throws would otherwise end the pass's thread with no line in the journal)
+      try {
+        if (n > d || n < d - window || !chain.provable(n) || evidence.retainedProof(n).isPresent()) {
+          continue;
+        }
+        final Optional<Hash> canonical = chain.canonicalHash(n);
+        if (canonical.isEmpty() || !canonical.get().equals(r.hash())) {
+          echoJournalNotCanonical.incrementAndGet();
+          continue;
+        }
+        final Optional<QbftBlock> block = chain.storedBlock(r.hash());
+        if (block.isEmpty()) {
+          continue;
+        }
+        // form 3 (review of D-609): the set that decides n is read the way the echo reads it, written in the canonical block
+        // through the validator provider, NEVER from the vote tally: the tally caches about 100 heights, and below them every
+        // lookup walked back to the epoch block and evicted the head's entries, which the QBFT thread reads (form 2 on 28099:
+        // 11.2 s for 257 records with D near 4,600; the walk grows with the distance to the epoch block, 30,000 on 2800)
+        final Optional<Collection<Address>> deciding = chain.validatorsDeciding(n);
+        if (deciding.isEmpty()) {
+          continue;
+        }
+        final List<Commit> commits = new ArrayList<>(r.commits().size());
+        for (final Bytes raw : r.commits()) {
+          commits.add(Commit.decode(raw));
+        }
+        echoJournalJudged.incrementAndGet();
+        if (evidence.retainJournaledProof(block.get(), commits, deciding.get())) {
+          restored++;
+          echoJournalRetained.incrementAndGet();
+        }
+      } catch (final RuntimeException e) {
+        LOG.warn(
+            "AERE D-609 journal: the record at {} could not be retained for the echo: {}", n, e.getMessage());
+      }
+    }
+    LOG.info(
+        "AERE D-609 journal: {} decided height(s) of [{}, {}] retained for the echo ({} judged, {} not canonical) in {} ms,"
+            + " off the startup path",
+        restored,
+        Math.max(0L, d - window),
+        d,
+        echoJournalJudged.get(),
+        echoJournalNotCanonical.get(),
+        (System.nanoTime() - t0) / 1_000_000L);
+  }
+
+  /**
+   * AERE D-609: wait for the window pass started by {@link #restoreFromJournal} (for the proofs).
+   *
+   * @param millis how long to wait at most
+   * @return true when there is no pass running any more
+   * @throws InterruptedException when interrupted while waiting
+   */
+  public boolean awaitEchoWindowRestore(final long millis) throws InterruptedException {
+    final Thread t = echoWindowRestore;
+    if (t != null) {
+      t.join(millis);
+    }
+    return t == null || !t.isAlive();
+  }
+
+  /**
+   * AERE D-609: journaled decided heights of [D - W, D] judged for the echo after the restore.
+   *
+   * @return the count
+   */
+  public long echoJournalJudged() {
+    return echoJournalJudged.get();
+  }
+
+  /**
+   * AERE D-609: journaled decided heights of [D - W, D] retained for the echo after the restore.
+   *
+   * @return the count
+   */
+  public long echoJournalRetained() {
+    return echoJournalRetained.get();
+  }
+
+  /**
+   * AERE D-609: journaled records of [D - W, D] whose block is not the canonical block at their height.
+   *
+   * @return the count
+   */
+  public long echoJournalNotCanonical() {
+    return echoJournalNotCanonical.get();
   }
 
   /**

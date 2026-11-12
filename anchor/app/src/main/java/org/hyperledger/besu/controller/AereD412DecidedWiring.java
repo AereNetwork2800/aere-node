@@ -415,17 +415,48 @@ public final class AereD412DecidedWiring {
       final Path dataDirectory,
       final Consumer<String> alarm,
       final Predicate<BlockHeader> finalizedProves) {
+    return installHead(blockchain, hEv, validator, dataDirectory, alarm, finalizedProves, "");
+  }
+
+  /**
+   * {@link #installHead(MutableBlockchain, long, boolean, Path, Consumer, Predicate)} with this
+   * node's address, which the directory of rule D's durable state records and compares (AERE
+   * D-587: another node at the same data path does not adopt that state).
+   *
+   * @param blockchain the chain
+   * @param hEv H_ev
+   * @param validator whether this node is a validator ({@link #isValidatorNode})
+   * @param dataDirectory the node's data directory
+   * @param alarm the path a human reads
+   * @param finalizedProves the restart guard on the finalized tag ({@link #finalizedProves})
+   * @param nodeIdentity this node's address (0x...), or empty when unknown
+   * @return the decided head, or empty
+   */
+  public static Optional<AereDecidedHead> installHead(
+      final MutableBlockchain blockchain,
+      final long hEv,
+      final boolean validator,
+      final Path dataDirectory,
+      final Consumer<String> alarm,
+      final Predicate<BlockHeader> finalizedProves,
+      final String nodeIdentity) {
     if (!configured(hEv) || !validator) {
       LOG.info(
           "AERE D-412 rule D: {}; the block choice rule stays total difficulty on this node",
           configured(hEv) ? "not a validator (reader)" : "H_ev unset");
       return Optional.empty();
     }
+    // AERE D-587 (2026-11-05): rule D's durable state (this file and the journal of decisions) lives in the directory of
+    // aere.pq.decided.stateDir, the data directory when unset; it is moved there, or refused with a named code, before it
+    // is read (a host's local disk keeps both writes off a network volume that can stop, 2800 on 2026-11-04)
+    final Path aereStateDirectory =
+        AereDecidedStateDir.prepare(
+            dataDirectory, AereDecidedStateDir.fromSystem(dataDirectory), nodeIdentity);
     final AereDecidedHead head =
         new AereDecidedHead(
             blockchain,
             hEv,
-            dataDirectory.resolve(AereDecidedHead.FILE_NAME),
+            AereDecidedStateDir.headFile(aereStateDirectory),
             AereDecidedHead.DEFAULT_MAX_WALK,
             alarm);
     AereDecidedBlockChoiceRule.install(blockchain, head);
@@ -500,7 +531,7 @@ public final class AereD412DecidedWiring {
     // state machine runs: a decision whose durable D was lost in the window import -> D is proved again by the live
     // collector (Q1), and a journaled block that never reached the chain is re-imported through the importer.
     consensus.attachJournal(
-        AereDecisionJournal.in(dataDirectory, anchorConfig.chainId()),
+        AereDecisionJournal.in(AereDecidedStateDir.of(head.file(), dataDirectory), anchorConfig.chainId()),
         new AereDecidedConsensus.JournalBlocks() {
           @Override
           public Bytes encode(final QbftBlock block) {

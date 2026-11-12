@@ -16,6 +16,7 @@ package org.hyperledger.besu.consensus.qbft;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -25,6 +26,14 @@ import org.hyperledger.besu.consensus.common.bft.AerePqIdentity;
 import org.hyperledger.besu.consensus.common.bft.BftBlockHeaderFunctions;
 import org.hyperledger.besu.consensus.common.bft.BftBlockInterface;
 import org.hyperledger.besu.consensus.common.bft.BftExtraData;
+import org.hyperledger.besu.consensus.common.bft.BftEventQueue;
+import org.hyperledger.besu.consensus.common.bft.BftExecutors;
+import org.hyperledger.besu.consensus.common.bft.BftProcessor;
+import org.hyperledger.besu.consensus.common.bft.EventMultiplexer;
+import org.hyperledger.besu.consensus.common.bft.blockcreation.BftBlockCreatorFactory;
+import org.hyperledger.besu.consensus.common.bft.blockcreation.BftMiningCoordinator;
+import org.hyperledger.besu.consensus.common.bft.events.NewChainHead;
+import org.hyperledger.besu.consensus.qbft.adaptor.BftEventHandlerAdaptor;
 import org.hyperledger.besu.consensus.common.bft.BlockTimer;
 import org.hyperledger.besu.consensus.common.bft.ConsensusRoundIdentifier;
 import org.hyperledger.besu.consensus.common.bft.MessageTracker;
@@ -101,6 +110,7 @@ import java.util.Deque;
 import java.util.List;
 import java.util.Optional;
 import java.util.Random;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import java.util.function.LongPredicate;
@@ -1173,6 +1183,385 @@ public class QbftControllerDecidedHeadTest {
     assertThat(restarted.head.decided().hash()).isEqualTo(b3.getHash());
   }
 
+  // ------------------------------------------------------------------------------------------
+  // D-609 (2026-11-07): after a COMMON restart the decided window [D - W, D] answers the echo from the journal (28099, 5 Nov:
+  // B0 at D - 1, B1 at D, both restarted, an exact quorum of two, rounds up to 6). Each probe has its plant, set at run time by
+  // the D-609 harness: E1 "fereastra-nereluata" (the window pass skipped) -> RED; E2 "fara-margine" (the
+  // window's lower bound dropped) -> RED; E3 "fara-canonic" (a journaled sibling retained) -> RED; E4 "fara-predicat" (a record
+  // retained without the collector's quorum) -> RED; E5 "peste-D" (the pass reaches above D) -> RED.
+  // ------------------------------------------------------------------------------------------
+
+  /**
+   * E1: the node decided block 2 (its own decision, journaled; D moved onto it at the first restart, J3). It restarts AGAIN with
+   * D = 2 durable and the collector's memory gone, as the node ahead does in a common restart: a laggard's RoundChange for 2 is
+   * answered with the journaled commits, the laggard decides 2 on them alone, and the restored node's D and chain do not move.
+   */
+  @Test
+  public void d609E1TheDecidedWindowAnswersTheEchoAfterACommonRestart() throws InterruptedException {
+    final Block g = block(null, 1);
+    final Block b1 = block(g, 1);
+    final Block b2 = block(b1, 1);
+    final World a = new World(g, List.of(b1), H_EV, true);
+    attachJournal(a, true);
+    a.wiring.beforeOwnImport(
+        new QbftBlockAdaptor(b2),
+        0,
+        List.of(
+            commitBy(keys.get(0), b2, 0),
+            commitBy(keys.get(1), b2, 0),
+            commitBy(keys.get(2), b2, 0)));
+    AereDecidedHook.reset();
+    final World first = new World(g, List.of(b1), H_EV, a.dir);
+    attachJournal(first, true);
+    first.wiring.restoreFromJournal();
+    assertThat(first.wiring.awaitEchoWindowRestore(10_000L))
+        .as("control: the window pass ended within 10 s")
+        .isTrue();
+    assertThat(first.head.decided().hash())
+        .as("control: the first restart decided the journaled block (J3)")
+        .isEqualTo(b2.getHash());
+    AereDecidedHook.reset();
+    final World again = new World(g, List.of(b1, b2), H_EV, a.dir);
+    attachJournal(again, true);
+    assertThat(again.head.decided().hash())
+        .as("control: before the second restore, D = 2 is durable")
+        .isEqualTo(b2.getHash());
+    assertThat(again.wiring.evidence().retainedProof(2))
+        .as("control: the collector's memory is gone")
+        .isEmpty();
+    final long head = again.chain.getChainHeadBlockNumber();
+    again.wiring.restoreFromJournal();
+    assertThat(again.wiring.awaitEchoWindowRestore(10_000L))
+        .as("control: the window pass ended within 10 s")
+        .isTrue();
+    assertThat(again.wiring.evidence().retainedProof(2))
+        .as("E1: the proof of the decided height is retained for the echo from the journal")
+        .isPresent();
+    again.wiring.echoIfRoundChange(
+        new MessageFactory(keys.get(3), blockCodec)
+            .createRoundChange(new ConsensusRoundIdentifier(2, 1), Optional.empty()));
+    assertThat(again.echoed)
+        .as("E1: a laggard's RoundChange for D is answered with the journaled commits after a restart")
+        .hasSize(3);
+    assertThat(again.wiring.echoJournalRetained()).isEqualTo(1);
+    assertThat(again.head.decided().hash()).as("E1: D did not move").isEqualTo(b2.getHash());
+    assertThat(again.chain.getChainHeadBlockNumber()).as("E1: nothing was imported").isEqualTo(head);
+    final World laggard = new World(g, List.of(b1, b2), H_EV, false);
+    assertThat(laggard.head.decided().hash()).as("control: the laggard is at 1").isEqualTo(b1.getHash());
+    for (final MessageData m : again.echoed) {
+      final Commit c = CommitMessageData.fromMessageData(m).decode();
+      laggard.wiring.observe(c, () -> m);
+    }
+    laggard.drain();
+    assertThat(laggard.head.decided().hash())
+        .as("E1: the laggard decided D on the echoed journaled commits alone")
+        .isEqualTo(b2.getHash());
+  }
+
+  /**
+   * E2: the work is the window's, and only the window's: with D = 2 + W + 1, a journaled decision at D - W is judged and
+   * retained (the bound is inclusive, as the echo's), one at D - W - 1 is not even judged, and nothing else is retained.
+   */
+  @Test
+  public void d609E2OnlyTheDecidedWindowIsJudgedAtTheRestart() throws IOException, InterruptedException {
+    final Block g = block(null, 1);
+    final Block b1 = block(g, 1);
+    final List<Block> line = new ArrayList<>();
+    line.add(b1);
+    Block p = b1;
+    final long top = 2L + AereDecidedHead.DEFAULT_MAX_WALK + 1;
+    while (p.getHeader().getNumber() < top) {
+      p = block(p, 1);
+      line.add(p);
+    }
+    final Block b2 = line.get(1);
+    final Block b3 = line.get(2);
+    final World a = new World(g, List.of(b1), H_EV, true);
+    attachJournal(a, true);
+    for (final Block b : List.of(b2, b3)) {
+      a.wiring.beforeOwnImport(
+          new QbftBlockAdaptor(b),
+          0,
+          List.of(
+              commitBy(keys.get(0), b, 0), commitBy(keys.get(1), b, 0), commitBy(keys.get(2), b, 0)));
+    }
+    AereDecidedHead.writeDurably(
+        a.dir.resolve(AereDecidedHead.FILE_NAME),
+        new AereDecidedHead.Decided(top, p.getHash()),
+        AereDecidedHead.Proof.Q1);
+    AereDecidedHook.reset();
+    final World restarted = new World(g, line, H_EV, a.dir);
+    attachJournal(restarted, true);
+    assertThat(restarted.head.decided().number()).as("control: D = 2 + W + 1").isEqualTo(top);
+    restarted.wiring.restoreFromJournal();
+    assertThat(restarted.wiring.awaitEchoWindowRestore(10_000L))
+        .as("control: the window pass ended within 10 s")
+        .isTrue();
+    assertThat(restarted.wiring.echoJournalJudged())
+        .as("E2: only the record at D - W is judged; the one at D - W - 1 is not")
+        .isEqualTo(1);
+    assertThat(restarted.wiring.evidence().retainedProof(3))
+        .as("E2: the record at D - W is retained (the window is inclusive)")
+        .isPresent();
+    assertThat(restarted.wiring.evidence().retainedProof(2))
+        .as("E2: nothing below D - W is retained")
+        .isEmpty();
+    assertThat(restarted.head.decided().number()).as("E2: D did not move").isEqualTo(top);
+  }
+
+  /**
+   * E3: a journaled decision on a SIBLING of the canonical block at a height below D (stored as a fork) is never retained: an
+   * echo carrying it would hand a laggard a quorum on a fork. The canonical record at D is retained; D and the head do not move.
+   */
+  @Test
+  public void d609E3AJournaledSiblingOfTheCanonicalBlockIsNeverEchoed() throws InterruptedException {
+    final Block g = block(null, 1);
+    final Block b1 = block(g, 1);
+    final Block b2 = block(b1, 1);
+    final Block b3 = block(b2, 1);
+    final Block b2sibling = block(b1, 1);
+    final World a =
+        new World(g, List.of(b1, b2, b3), H_EV, true, new AereDecidedHead.Decided(3L, b3.getHash()));
+    attachJournal(a, true);
+    for (final Block b : List.of(b2sibling, b3)) {
+      a.wiring.beforeOwnImport(
+          new QbftBlockAdaptor(b),
+          0,
+          List.of(
+              commitBy(keys.get(0), b, 0), commitBy(keys.get(1), b, 0), commitBy(keys.get(2), b, 0)));
+    }
+    AereDecidedHook.reset();
+    final World restarted = new World(g, List.of(b1, b2, b3), H_EV, a.dir);
+    restarted.appendAll(List.of(b2sibling));
+    attachJournal(restarted, true);
+    assertThat(restarted.chain.getBlockHeader(b2sibling.getHash()))
+        .as("control: the sibling is stored, as a fork")
+        .isPresent();
+    assertThat(restarted.chain.getChainHeadHeader().getHash()).isEqualTo(b3.getHash());
+    restarted.wiring.restoreFromJournal();
+    assertThat(restarted.wiring.awaitEchoWindowRestore(10_000L))
+        .as("control: the window pass ended within 10 s")
+        .isTrue();
+    assertThat(restarted.wiring.evidence().retainedProof(2))
+        .as("E3: the journaled sibling of the canonical block is not retained")
+        .isEmpty();
+    assertThat(restarted.wiring.echoJournalNotCanonical())
+        .as("E3: one record refused as not canonical")
+        .isEqualTo(1);
+    restarted.wiring.echoIfRoundChange(
+        new MessageFactory(keys.get(3), blockCodec)
+            .createRoundChange(new ConsensusRoundIdentifier(2, 1), Optional.empty()));
+    assertThat(restarted.echoed).as("E3: no echo carries the sibling's commits").isEmpty();
+    assertThat(restarted.wiring.evidence().retainedProof(3))
+        .as("control: the canonical record at D is retained")
+        .isPresent();
+    restarted.wiring.echoIfRoundChange(
+        new MessageFactory(keys.get(2), blockCodec)
+            .createRoundChange(new ConsensusRoundIdentifier(3, 1), Optional.empty()));
+    assertThat(restarted.echoed).as("control: the echo for D carries the canonical commits").hasSize(3);
+    final Hash digest =
+        blockInterface.replaceRoundForCommitBlock(new QbftBlockAdaptor(b3), 0).getHash();
+    for (final MessageData m : restarted.echoed) {
+      assertThat(CommitMessageData.fromMessageData(m).decode().getDigest())
+          .as("control: each echoed commit is on the canonical block at D")
+          .isEqualTo(digest);
+    }
+    assertThat(restarted.head.decided().hash()).as("E3: D did not move").isEqualTo(b3.getHash());
+    assertThat(restarted.chain.getChainHeadHeader().getHash()).isEqualTo(b3.getHash());
+  }
+
+  /**
+   * E4: a journaled record at D that is not a quorum of one round of members (J2's three variants) is judged by the collector's
+   * predicate and retained for nothing: no echo is sent from it.
+   */
+  @Test
+  public void d609E4AJournaledRecordThatIsNotAQuorumIsNotEchoed() throws InterruptedException {
+    final Block g = block(null, 1);
+    final Block b1 = block(g, 1);
+    final Block b2 = block(b1, 1);
+    final List<List<Commit>> variants =
+        List.of(
+            List.of(commitBy(keys.get(0), b2, 0), commitBy(keys.get(1), b2, 0)),
+            List.of(
+                commitBy(keys.get(0), b2, 0),
+                commitBy(keys.get(1), b2, 0),
+                commitBy(keys.get(2), b2, 1)),
+            List.of(
+                commitBy(keys.get(0), b2, 0),
+                commitBy(keys.get(1), b2, 0),
+                commitBy(outsider, b2, 0)));
+    for (final List<Commit> commits : variants) {
+      AereDecidedHook.reset();
+      final World a =
+          new World(g, List.of(b1, b2), H_EV, true, new AereDecidedHead.Decided(2L, b2.getHash()));
+      attachJournal(a, true);
+      a.wiring.beforeOwnImport(new QbftBlockAdaptor(b2), 0, commits);
+      AereDecidedHook.reset();
+      final World restarted = new World(g, List.of(b1, b2), H_EV, a.dir);
+      attachJournal(restarted, true);
+      restarted.wiring.restoreFromJournal();
+      assertThat(restarted.wiring.awaitEchoWindowRestore(10_000L))
+          .as("control: the window pass ended within 10 s")
+          .isTrue();
+      assertThat(restarted.wiring.echoJournalJudged()).as("control: the record was judged").isEqualTo(1);
+      assertThat(restarted.wiring.evidence().retainedProof(2))
+          .as("E4: a record that is not Q commits of one round of members is not retained")
+          .isEmpty();
+      restarted.wiring.echoIfRoundChange(
+          new MessageFactory(keys.get(3), blockCodec)
+              .createRoundChange(new ConsensusRoundIdentifier(2, 1), Optional.empty()));
+      assertThat(restarted.echoed).as("E4: nothing is echoed from it").isEmpty();
+      assertThat(restarted.head.decided().hash()).isEqualTo(b2.getHash());
+    }
+  }
+
+  /**
+   * E5: a journaled decision ABOVE D stays with the live path of the restore, and when that path cannot make it durable (every
+   * write of the decided head fails, D-388) D stays where it is: the window pass, which runs after it, never judges a height
+   * above D, so the collector never runs ahead of the durable D.
+   */
+  @Test
+  public void d609E5TheWindowPassNeverReachesAboveTheDecidedHead() throws IOException, InterruptedException {
+    final Block g = block(null, 1);
+    final Block b1 = block(g, 1);
+    final Block b2 = block(b1, 1);
+    final World a = new World(g, List.of(b1), H_EV, true);
+    attachJournal(a, true);
+    a.wiring.beforeOwnImport(
+        new QbftBlockAdaptor(b2),
+        0,
+        List.of(
+            commitBy(keys.get(0), b2, 0),
+            commitBy(keys.get(1), b2, 0),
+            commitBy(keys.get(2), b2, 0)));
+    AereDecidedHook.reset();
+    final World restarted = new World(g, List.of(b1, b2), H_EV, a.dir);
+    attachJournal(restarted, true);
+    assertThat(restarted.head.decided().hash()).as("control: D = 1 before the restore").isEqualTo(b1.getHash());
+    Files.deleteIfExists(restarted.head.file());
+    Files.createDirectories(restarted.head.file().resolve("blocked"));
+    restarted.wiring.restoreFromJournal();
+    assertThat(restarted.wiring.awaitEchoWindowRestore(10_000L))
+        .as("control: the window pass ended within 10 s")
+        .isTrue();
+    assertThat(restarted.head.notDurableCount())
+        .as("control: the live path asked to move D onto the journaled decision and could not write it")
+        .isPositive();
+    assertThat(restarted.head.decided().hash()).as("control: D stayed 1").isEqualTo(b1.getHash());
+    assertThat(restarted.wiring.evidence().decidedHeight())
+        .as("E5: the collector follows the durable D, not a journaled decision above it")
+        .isEqualTo(1L);
+    assertThat(restarted.wiring.echoJournalJudged())
+        .as("E5: the window pass never judges a height above D")
+        .isZero();
+  }
+
+  // D-609 form 3 (2026-11-07, after the review): E6 "tally" (the pass asks the vote tally for the set, form 2) -> RED; E7
+  // "pe-firul-pornirii" (the pass run on the startup thread, form 1) -> RED.
+
+  /**
+   * E6: the window pass reads the set that decides each height the way the echo reads it (written in the canonical block, through
+   * the validator provider) and never asks the vote tally: below the ~100 heights the tally caches, every lookup walked back to the
+   * epoch block and evicted the head's entries, which the QBFT thread reads (form 2 on 28099: 11.2 s for 257 records).
+   */
+  @Test
+  public void d609E6TheWindowPassNeverAsksTheVoteTally() throws InterruptedException {
+    final Block g = block(null, 1);
+    final Block b1 = block(g, 1);
+    final Block b2 = block(b1, 1);
+    final World again = restartedWithTheDecisionAtTwo(g, b1, b2);
+    final List<String> asked = askedForTheSetOfTwo(again);
+    again.wiring.restoreFromJournal();
+    assertThat(again.wiring.awaitEchoWindowRestore(10_000L))
+        .as("control: the window pass ended within 10 s")
+        .isTrue();
+    assertThat(again.wiring.echoJournalJudged()).as("E6 control: the record was judged").isEqualTo(1L);
+    assertThat(again.wiring.evidence().retainedProof(2)).as("E6 control: and retained").isPresent();
+    assertThat(asked)
+        .as("E6: the set that decides 2 is never asked from the vote tally")
+        .noneMatch(s -> s.startsWith("tally "));
+  }
+
+  /**
+   * E7: the window is judged on the pass's own thread, never on the thread that restores the journal at startup (form 1 cost 28-29
+   * s there on 28099, and the state machine started that much later).
+   */
+  @Test
+  public void d609E7TheWindowIsJudgedOffTheStartupThread() throws InterruptedException {
+    final Block g = block(null, 1);
+    final Block b1 = block(g, 1);
+    final Block b2 = block(b1, 1);
+    final World again = restartedWithTheDecisionAtTwo(g, b1, b2);
+    final List<String> asked = askedForTheSetOfTwo(again);
+    again.wiring.restoreFromJournal();
+    assertThat(again.wiring.awaitEchoWindowRestore(10_000L))
+        .as("control: the window pass ended within 10 s")
+        .isTrue();
+    assertThat(again.wiring.echoJournalRetained()).as("E7 control: the record was retained").isEqualTo(1L);
+    assertThat(asked).as("E7 control: the pass read the set of its record").isNotEmpty();
+    assertThat(asked)
+        .as("E7: the window is judged off the startup thread")
+        .allMatch(s -> s.endsWith(" aere-d609-echo-window"));
+  }
+
+  /** E6/E7: the node journaled and decided 2, restarted once (J3), and is restarted again with D = 2 durable. */
+  private World restartedWithTheDecisionAtTwo(final Block g, final Block b1, final Block b2)
+      throws InterruptedException {
+    final World a = new World(g, List.of(b1), H_EV, true);
+    attachJournal(a, true);
+    a.wiring.beforeOwnImport(
+        new QbftBlockAdaptor(b2),
+        0,
+        List.of(
+            commitBy(keys.get(0), b2, 0),
+            commitBy(keys.get(1), b2, 0),
+            commitBy(keys.get(2), b2, 0)));
+    AereDecidedHook.reset();
+    final World first = new World(g, List.of(b1), H_EV, a.dir);
+    attachJournal(first, true);
+    first.wiring.restoreFromJournal();
+    assertThat(first.wiring.awaitEchoWindowRestore(10_000L))
+        .as("control: the first window pass ended within 10 s")
+        .isTrue();
+    assertThat(first.head.decided().hash())
+        .as("control: the first restart decided the journaled block (J3)")
+        .isEqualTo(b2.getHash());
+    AereDecidedHook.reset();
+    final World again = new World(g, List.of(b1, b2), H_EV, a.dir);
+    attachJournal(again, true);
+    assertThat(again.wiring.evidence().retainedProof(2))
+        .as("control: the collector's memory is gone")
+        .isEmpty();
+    return again;
+  }
+
+  /**
+   * E6/E7: who asks for the set that decides height 2, and on which thread: "tally" = the set after block 1 from the vote tally
+   * (getValidatorsAfterBlock), "written" = the set written in block 2 (getValidatorsForBlock).
+   */
+  private List<String> askedForTheSetOfTwo(final World w) {
+    final List<String> asked = new CopyOnWriteArrayList<>();
+    when(w.vp.getValidatorsAfterBlock(any()))
+        .thenAnswer(
+            inv -> {
+              final BlockHeader h = inv.getArgument(0);
+              if (h != null && h.getNumber() == 1L) {
+                asked.add("tally " + Thread.currentThread().getName());
+              }
+              return validators;
+            });
+    when(w.vp.getValidatorsForBlock(any()))
+        .thenAnswer(
+            inv -> {
+              final BlockHeader h = inv.getArgument(0);
+              if (h != null && h.getNumber() == 2L) {
+                asked.add("written " + Thread.currentThread().getName());
+              }
+              return validators;
+            });
+    return asked;
+  }
+
   /** The journal of a world, with an importer that appends to its chain (or refuses). */
   private AereDecisionJournal attachJournal(final World w, final boolean imports) {
     final AereDecisionJournal journal = AereDecisionJournal.in(w.dir, 2800L);
@@ -1205,6 +1594,246 @@ public class QbftControllerDecidedHeadTest {
   }
 
   /** A commit by a key on a block at a round, as the round counts it. */
+  // ------------------------------------------------------------------------------------------
+  // D-611 (2026-11-07): the new chain head of D lost while the BFT event queue is stopped (the mining coordinator's restart after a
+  // sync, 28099: until the event loop starts it, the queue drops every event but a block timer); the height's timer is then
+  // discarded as "not above current chain height" and nothing starts a round again. Each probe has its plant, set at run time by
+  // the D-611 harness: Q1 "fara-vindecare" (nothing that finds the height on the chain starts anything: the
+  // form of -2g) -> R1, R2, R3, G1, G2 RED; Q2 "fara-garzi" (a discarded timer starts the head without the guards) -> G1, G3 RED;
+  // Q3 "aceeasi-inaltime" (the dead height started again, below D) -> R1, R2, R3, G1, G2 RED; Q4 "capul-provizoriu" (the height
+  // started on the last head seen, the provisional one, past the rule-D guard) -> G2 RED; Q5 "fara-mesaj" (form 1 of this patch:
+  // a message of a later height starts nothing) -> R3 RED.
+  // ------------------------------------------------------------------------------------------
+
+  /**
+   * R1: the coordinator restarts after a sync: the controller starts on the old D and the event loop is submitted but not running
+   * yet, so the queue is still stopped. D moves in that window and the wiring posts its new chain head, which the stopped queue
+   * drops. The loop starts and the height's block timer arrives: the height on D is started.
+   */
+  @Test
+  public void d611R1TheNewHeadOfDDroppedByTheStoppedQueueIsTakenUpByTheHeightTimer() throws InterruptedException {
+    final Block g = block(null, 1);
+    final Block b1 = block(g, 1);
+    final Block b2 = block(b1, 1);
+    final World w = new World(g, List.of(b1, b2), H_EV, true);
+    assertThat(w.createdParents()).as("control: the controller works on D = 1").containsExactly(1L);
+    // the coordinator stopped it for the sync (BftMiningCoordinator.stop -> eventHandler.stop)
+    w.controller.stop();
+    final BftEventQueue queue = new BftEventQueue(1000);
+    final BftEventHandlerAdaptor handler = new BftEventHandlerAdaptor(w.controller);
+    final BftProcessor processor = new BftProcessor(queue, new EventMultiplexer(handler));
+    final BftExecutors executors = mock(BftExecutors.class);
+    final List<BftProcessor> submitted = new ArrayList<>();
+    doAnswer(
+            inv -> {
+              submitted.add(inv.getArgument(0));
+              return null;
+            })
+        .when(executors)
+        .executeBftProcessor(any());
+    final BftMiningCoordinator coordinator =
+        new BftMiningCoordinator(
+            executors, handler, processor, mock(BftBlockCreatorFactory.class), w.chain, queue);
+    coordinator.enable();
+    coordinator.start();
+    assertThat(w.createdParents())
+        .as("control: the restarted controller starts on the old D")
+        .containsExactly(1L, 1L);
+    assertThat(submitted)
+        .as("control: the event loop is submitted and not running yet")
+        .containsExactly(processor);
+    w.wiring.ownRoundDecided(new QbftBlockAdaptor(b2), 0);
+    w.drain();
+    assertThat(w.head.decided().hash()).as("control: D moved to 2 in the window").isEqualTo(b2.getHash());
+    assertThat(w.posted)
+        .as("control: the move of D posts its new chain head")
+        .extracting(BlockHeader::getHash)
+        .containsExactly(b2.getHash());
+    // what AereD412DecidedWiring.installConsensus does with it: h -> eventQueue.add(new NewChainHead(h))
+    queue.add(new NewChainHead(w.posted.get(0)));
+    assertThat(queue.size()).as("control: the stopped queue dropped the new chain head of D").isZero();
+    final Thread loop = new Thread(processor, "d611-bft-loop");
+    loop.start();
+    try {
+      queue.add(new BlockTimerExpiry(new ConsensusRoundIdentifier(2, 0)));
+      // a barrier above every height: once it has left the queue, the timer before it has been handled
+      queue.add(new BlockTimerExpiry(new ConsensusRoundIdentifier(99, 0)));
+      final long until = System.currentTimeMillis() + 10_000L;
+      while (!queue.isEmpty() && System.currentTimeMillis() < until) {
+        Thread.sleep(10L);
+      }
+      assertThat(queue.isEmpty()).as("control: the loop took the timer and the barrier").isTrue();
+    } finally {
+      processor.stop();
+      loop.join(10_000L);
+    }
+    assertThat(loop.isAlive()).as("control: the loop stopped").isFalse();
+    assertThat(w.log)
+        .as("control: the timer of the decided height reached no height manager")
+        .noneMatch(e -> e.startsWith("timer 2/"));
+    assertThat(w.createdParents())
+        .as("R1: the height on D is started after the new head of D was dropped by the stopped queue")
+        .containsExactly(1L, 1L, 2L);
+    coordinator.awaitStop();
+  }
+
+  /**
+   * R2: the block timer of height 2 already started its round; D moves to 2 and its new chain head is lost; the round's timer
+   * expires: the height on D is started.
+   */
+  @Test
+  public void d611R2ARoundExpiryOfTheDecidedHeightStartsTheHeightOnD() {
+    final Block g = block(null, 1);
+    final Block b1 = block(g, 1);
+    final Block b2 = block(b1, 1);
+    final World w = new World(g, List.of(b1, b2), H_EV, true);
+    w.controller.handleBlockTimerExpiry(new BlockTimerExpiry(new ConsensusRoundIdentifier(2, 0)));
+    assertThat(w.log).as("control: the block timer of height 2 reached its manager").contains("timer 2/0");
+    w.wiring.ownRoundDecided(new QbftBlockAdaptor(b2), 0);
+    w.drain();
+    assertThat(w.head.decided().hash()).as("control: D moved to 2").isEqualTo(b2.getHash());
+    w.controller.handleRoundExpiry(new RoundExpiry(new ConsensusRoundIdentifier(2, 0)));
+    assertThat(w.log).as("control: the expiry reached no height manager").doesNotContain("expiry 2/0");
+    assertThat(w.createdParents())
+        .as("R2: a round expiry of the decided height starts the height on D")
+        .containsExactly(1L, 2L);
+    assertThat(w.controller.aereHeadRestarts()).as("R2: one start counted").isEqualTo(1L);
+  }
+
+  /**
+   * R3 (form 2, note 1 of the review): the queue is FULL when D moves, so it drops the new chain head of D and the height's block
+   * timer alike (BftEventQueue.add, "Queue size exceeded"): no timer of the dead height is ever handled. Once the queue has
+   * drained, the next message of a later height (another validator's round change for height 3) starts the height on D, and the
+   * message itself is handed to the height so started.
+   */
+  @Test
+  public void d611R3AFullQueueDropsTheTimerTooAndAMessageOfALaterHeightStartsTheHeightOnD()
+      throws InterruptedException {
+    final Block g = block(null, 1);
+    final Block b1 = block(g, 1);
+    final Block b2 = block(b1, 1);
+    final World w = new World(g, List.of(b1, b2), H_EV, true);
+    assertThat(w.createdParents()).as("control: the controller works on D = 1").containsExactly(1L);
+    final BftEventQueue queue = new BftEventQueue(2);
+    queue.start();
+    // three timers above every height fill it (it takes an event while its size is at most the limit); they reach no height
+    for (int i = 0; i < 3; i++) {
+      queue.add(new BlockTimerExpiry(new ConsensusRoundIdentifier(99, i)));
+    }
+    assertThat(queue.size()).as("control: the queue is full").isEqualTo(3);
+    w.wiring.ownRoundDecided(new QbftBlockAdaptor(b2), 0);
+    w.drain();
+    assertThat(w.head.decided().hash()).as("control: D moved to 2").isEqualTo(b2.getHash());
+    assertThat(w.posted)
+        .as("control: the move of D posts its new chain head")
+        .extracting(BlockHeader::getHash)
+        .containsExactly(b2.getHash());
+    queue.add(new NewChainHead(w.posted.get(0)));
+    queue.add(new BlockTimerExpiry(new ConsensusRoundIdentifier(2, 0)));
+    assertThat(queue.size())
+        .as("control: the full queue dropped the new chain head of D and the height's block timer")
+        .isEqualTo(3);
+    final BftProcessor processor =
+        new BftProcessor(queue, new EventMultiplexer(new BftEventHandlerAdaptor(w.controller)));
+    final Thread loop = new Thread(processor, "d611-bft-loop-r3");
+    loop.start();
+    try {
+      final long until = System.currentTimeMillis() + 10_000L;
+      while (!queue.isEmpty() && System.currentTimeMillis() < until) {
+        Thread.sleep(10L);
+      }
+      assertThat(queue.isEmpty()).as("control: the loop drained the queue").isTrue();
+    } finally {
+      processor.stop();
+      loop.join(10_000L);
+    }
+    assertThat(loop.isAlive()).as("control: the loop stopped").isFalse();
+    assertThat(w.log)
+        .as("control: no timer of the dead height reached a height manager")
+        .noneMatch(e -> e.startsWith("timer 2/"));
+    assertThat(w.createdParents())
+        .as("control: after the drain nothing has started the dead height's successor")
+        .containsExactly(1L);
+    w.deliver(roundChange(keys.get(1), 3, 0));
+    assertThat(w.createdParents())
+        .as("R3: a message of a later height starts the height on D after the full queue dropped its timer")
+        .containsExactly(1L, 2L);
+    assertThat(w.controller.aereHeadRestarts()).as("R3: one start counted").isEqualTo(1L);
+    assertThat(w.log)
+        .as("R3: the message is handed to the height started on D")
+        .contains("roundchange 3/0 " + validators.get(1));
+  }
+
+  /** G1: once the height on D is started, more discarded timers and the lost new head arriving late start nothing. */
+  @Test
+  public void d611G1TheHeightOnDIsStartedOnceOnly() {
+    final Block g = block(null, 1);
+    final Block b1 = block(g, 1);
+    final Block b2 = block(b1, 1);
+    final World w = new World(g, List.of(b1, b2), H_EV, true);
+    w.wiring.ownRoundDecided(new QbftBlockAdaptor(b2), 0);
+    w.drain();
+    assertThat(w.head.decided().hash()).as("control: D moved to 2").isEqualTo(b2.getHash());
+    w.controller.handleBlockTimerExpiry(new BlockTimerExpiry(new ConsensusRoundIdentifier(2, 0)));
+    assertThat(w.createdParents())
+        .as("G1 control: the timer started the height on D")
+        .containsExactly(1L, 2L);
+    w.controller.handleBlockTimerExpiry(new BlockTimerExpiry(new ConsensusRoundIdentifier(2, 0)));
+    w.controller.handleRoundExpiry(new RoundExpiry(new ConsensusRoundIdentifier(2, 1)));
+    w.controller.handleNewBlockEvent(newHead(w.posted.get(0)));
+    assertThat(w.createdParents()).as("G1: a height is started once only").containsExactly(1L, 2L);
+    assertThat(w.controller.aereHeadRestarts()).as("G1: one start counted").isEqualTo(1L);
+  }
+
+  /**
+   * G2: with the canonical head at the provisional block 3 and D at 2, the discarded timer of height 2 starts the height on D's
+   * block: not on the provisional head, not below D. The import of block 3 posted its new chain head, which rule D ignored; the
+   * height is still not started on it (plant Q4 starts it on that last head seen).
+   */
+  @Test
+  public void d611G2TheHeightIsStartedOnDNeitherBelowItNorOnAProvisionalHead() {
+    final Block g = block(null, 1);
+    final Block b1 = block(g, 1);
+    final Block b2 = block(b1, 1);
+    final Block b3 = block(b2, 1);
+    final World w = new World(g, List.of(b1, b2, b3), H_EV, true);
+    assertThat(w.createdParents()).as("G2 control: the controller works on D = 1").containsExactly(1L);
+    assertThat(w.chain.getChainHeadHeader().getHash())
+        .as("G2 control: the canonical head is the provisional block 3")
+        .isEqualTo(b3.getHash());
+    w.controller.handleNewBlockEvent(newHead(b3.getHeader()));
+    assertThat(w.createdParents())
+        .as("G2 control: the new chain head of the provisional block started nothing")
+        .containsExactly(1L);
+    w.wiring.ownRoundDecided(new QbftBlockAdaptor(b2), 0);
+    w.drain();
+    assertThat(w.head.decided().hash()).as("G2 control: D is 2").isEqualTo(b2.getHash());
+    w.controller.handleBlockTimerExpiry(new BlockTimerExpiry(new ConsensusRoundIdentifier(2, 0)));
+    assertThat(w.createdParents()).as("G2: the height is started on D").containsExactly(1L, 2L);
+    assertThat(w.created.get(1).getHash())
+        .as("G2: on the block of D, not on the provisional head")
+        .isEqualTo(b2.getHash());
+  }
+
+  /** G3: a stale timer of an old height, with the controller already on D, starts nothing. */
+  @Test
+  public void d611G3AStaleTimerOfAnOldHeightStartsNothing() {
+    final Block g = block(null, 1);
+    final Block b1 = block(g, 1);
+    final Block b2 = block(b1, 1);
+    final World w = new World(g, List.of(b1, b2), H_EV, true);
+    w.wiring.ownRoundDecided(new QbftBlockAdaptor(b2), 0);
+    w.drain();
+    w.controller.handleNewBlockEvent(newHead(w.posted.get(0)));
+    assertThat(w.createdParents()).as("G3 control: D started the next height").containsExactly(1L, 2L);
+    w.controller.handleBlockTimerExpiry(new BlockTimerExpiry(new ConsensusRoundIdentifier(2, 0)));
+    w.controller.handleRoundExpiry(new RoundExpiry(new ConsensusRoundIdentifier(1, 0)));
+    assertThat(w.createdParents())
+        .as("G3: a stale timer of an old height starts nothing")
+        .containsExactly(1L, 2L);
+    assertThat(w.controller.aereHeadRestarts()).as("G3: nothing counted").isZero();
+  }
+
   private Commit commitBy(final NodeKey k, final Block b, final int round) {
     final QbftBlock qb = new QbftBlockAdaptor(b);
     final Hash digest = blockInterface.replaceRoundForCommitBlock(qb, round).getHash();
