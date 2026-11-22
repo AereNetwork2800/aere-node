@@ -95,8 +95,21 @@ import { accountAt, slotAt } from './mpt.mjs';
 // module stops where it is and node exits normally once its sockets are closed. Any OTHER uncaught error still ends the run as a
 // failure at once, so that nothing that went wrong in the background can be followed by a VERIFIED line.
 class StopVerify extends Error {}
+// 2026-11-22: an endpoint that does not ANSWER is not a finding about the chain. Until this date a request that got no answer (a reset
+// connection, a 502 page, a timeout, or the public endpoint's own rate limit: HTTP 429 with JSON-RPC -32005) ended the run here with
+// exit 1, the code that says the chain failed a check. rpc() now retries such a request, and if the endpoint still does not answer it
+// throws EndpointSilent: the run stops, says UNMEASURED and exits 2 (or 1, if a check of the chain had already failed above).
+class EndpointSilent extends Error {}
 process.on('uncaughtException', (e) => {
   if (e instanceof StopVerify) return;
+  if (e instanceof EndpointSilent) {
+    let failed = 0;
+    try { failed = bad + manifestBad + propBad; } catch { failed = 0; }
+    console.error('UNMEASURED: ' + e.message + '. The run stopped here; this says nothing about the chain'
+      + (failed ? ', but ' + failed + ' check(s) of the chain had already failed above' : '') + '. Run it again, or point RPC at another endpoint.');
+    process.exitCode = failed ? 1 : 2;
+    return;
+  }
   console.error(e);
   process.exit(1);
 });
@@ -279,9 +292,38 @@ const u64 = (n) => { const b = Buffer.alloc(8); b.writeBigUInt64BE(BigInt(n)); r
 const u32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32BE(n); return b; };
 const keccak = (b) => Buffer.from(keccak_256(b));
 
+// An ANSWER is judged as it is: a JSON-RPC result is returned, a JSON-RPC error (other than a rate limit) is thrown as before. What is
+// NOT an answer is retried, RPC_TRIES attempts in all (default 6), waiting RPC_WAIT_MS (default 500 ms) doubled each time, or the
+// endpoint's Retry-After (at most 15 s): no response or a timeout (RPC_TIMEOUT_MS, default 30 s), HTTP 429, an HTTP status of 500 or
+// above, a body that is not JSON, or JSON-RPC -32005 naming a limit. When every attempt fails: EndpointSilent (see above).
+const RPC_TRIES = Math.max(1, Math.min(10, Number(process.env.RPC_TRIES) || 6));
+const RPC_WAIT_MS = Math.max(0, Math.min(5000, Number(process.env.RPC_WAIT_MS ?? 500) || 0));
+const RPC_TIMEOUT_MS = Math.max(1000, Number(process.env.RPC_TIMEOUT_MS) || 30000);
 async function rpc(method, params) {
-  const r = await fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
-  const j = await r.json(); if (j.error) throw new Error(method + ': ' + JSON.stringify(j.error)); return j.result;
+  let last = '';
+  for (let a = 1; a <= RPC_TRIES; a++) {
+    let r = null, text = '';
+    try {
+      r = await fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+        signal: AbortSignal.timeout(RPC_TIMEOUT_MS) });
+      text = await r.text();
+    } catch (e) { r = null; last = 'no response: ' + String((e && e.cause && e.cause.code) || (e && e.message) || e).slice(0, 80); }
+    let wait = Math.min(8000, RPC_WAIT_MS * 2 ** (a - 1));
+    if (r) {
+      let j = null;
+      try { j = JSON.parse(text); } catch { j = null; }
+      const limited = r.status === 429 || !!(j && j.error && j.error.code === -32005 && /limit|too many/i.test(String(j.error.message)));
+      if (j && typeof j === 'object' && !limited && r.status < 500) {
+        if (j.error) throw new Error(method + ': ' + JSON.stringify(j.error));
+        return j.result;
+      }
+      last = 'HTTP ' + r.status + (limited ? ', rate limited' : j ? '' : ', the body is not JSON');
+      const ra = Number(r.headers.get('retry-after'));
+      if (ra > 0) wait = Math.min(15000, ra * 1000);
+    }
+    if (a < RPC_TRIES) await new Promise((ok) => setTimeout(ok, wait));
+  }
+  throw new EndpointSilent(method + ': the endpoint ' + RPC + ' did not answer after ' + RPC_TRIES + ' attempts (last: ' + last + ')');
 }
 
 // ---- the three messages, exactly as the node computes them -------------------------------------
@@ -1101,7 +1143,7 @@ let propOk = 0, propBad = 0, propUnmeasured = 0, propAbsent = 0, propReproposed 
   const got = new Map();
   const fetchHeader = async (n) => {
     try { const x = await rpc('eth_getBlockByNumber', ['0x' + n.toString(16), false]); return x ? { b: x } : { why: 'the endpoint returned no header' }; }
-    catch (e) { return { why: e.message }; }
+    catch (e) { return { why: e.message, silent: e instanceof EndpointSilent }; }
   };
   const header = async (n) => { if (!got.has(n)) got.set(n, await fetchHeader(n)); return got.get(n); };
   for (let k = 0; k < PROPOSER_HEADERS; k++) {
@@ -1145,6 +1187,9 @@ let propOk = 0, propBad = 0, propUnmeasured = 0, propAbsent = 0, propReproposed 
     if (!items[1].list || items[1].item.length === 0 || items[1].item.some(x => x.list || x.item.length !== 20)) { propBad++; console.log(h + '  FAIL: the validator list in element 1 of this header is malformed, so the proposers of this height cannot be derived: not admitted'); continue; }
     // re-proposal (3): the builder. The parent is the next header down (already read by the loop, or read once for the oldest)
     const pr = await header(h - 1);
+    // an endpoint that did not answer for the parent is this run's gap, like the header itself above; an ANSWER without it (null, or a
+    // JSON-RPC error) stays a FAIL: the endpoint served this header and declined its parent
+    if (!pr.b && pr.silent) { propUnmeasured++; console.log(h + '  PROPOSER SEAL NOT CHECKED HERE: the parent header ' + (h - 1) + ' could not be read (' + pr.why + ')'); continue; }
     if (!pr.b) { propBad++; console.log(h + '  FAIL: the parent header ' + (h - 1) + ' could not be read (' + pr.why + '), so the proposers of this height cannot be derived: not admitted'); continue; }
     const parent = pr.b;
     let parentBound = false;
