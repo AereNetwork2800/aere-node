@@ -395,9 +395,30 @@ function recoverClaim(digest, sig65) {
 }
 
 // ---- manifests: fetch or read, then prove each one self-consistent ------------------------------
+// 2026-11-22: a manifest or a v3 epoch that does not ARRIVE (no response, a timeout, HTTP 429 or 5xx) is retried like an RPC request
+// (RPC_TRIES, the same pauses), then the run stops UNMEASURED (EndpointSilent, exit 2). Until this date a network blip on the second
+// file, after the index had loaded, ended the run with exit 1. An ANSWER (a 404 for a file the published index names) stays a failure.
 async function loadText(loc) {
-  if (/^https?:\/\//.test(loc)) { const r = await fetch(loc); if (!r.ok) throw new Error('HTTP ' + r.status + ' for ' + loc); return r.text(); }
-  return fs.readFileSync(loc, 'utf8');
+  if (!/^https?:\/\//.test(loc)) return fs.readFileSync(loc, 'utf8');
+  let last = '';
+  for (let a = 1; a <= RPC_TRIES; a++) {
+    let r = null, wait = Math.min(8000, RPC_WAIT_MS * 2 ** (a - 1));
+    try { r = await fetch(loc, { signal: AbortSignal.timeout(RPC_TIMEOUT_MS) }); }
+    catch (e) { last = 'no response: ' + String((e && e.cause && e.cause.code) || (e && e.message) || e).slice(0, 80); }
+    if (r) {
+      if (r.ok) {
+        try { return await r.text(); } catch (e) { last = 'the body did not arrive: ' + String((e && e.message) || e).slice(0, 80); }
+      } else if (r.status === 429 || r.status >= 500) {
+        last = 'HTTP ' + r.status;
+        const ra = Number(r.headers.get('retry-after'));
+        if (ra > 0) wait = Math.min(15000, ra * 1000);
+      } else throw new Error('HTTP ' + r.status + ' for ' + loc);
+    }
+    if (a < RPC_TRIES) await new Promise((ok) => setTimeout(ok, wait));
+  }
+  const silent = new EndpointSilent('the file ' + loc + ' did not arrive after ' + RPC_TRIES + ' attempts (last: ' + last + ')');
+  try { silent.failedSoFar = bad + manifestBad + propBad; } catch { silent.failedSoFar = 0; }
+  throw silent;
 }
 const isUrl = /^https?:\/\//.test(MANIFESTS);
 const join = (a, b) => isUrl ? a.replace(/\/$/, '') + '/' + b : path.join(a, b);
