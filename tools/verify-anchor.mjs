@@ -103,8 +103,7 @@ class EndpointSilent extends Error {}
 process.on('uncaughtException', (e) => {
   if (e instanceof StopVerify) return;
   if (e instanceof EndpointSilent) {
-    let failed = 0;
-    try { failed = bad + manifestBad + propBad; } catch { failed = 0; }
+    const failed = Number(e.failedSoFar) || 0;
     console.error('UNMEASURED: ' + e.message + '. The run stopped here; this says nothing about the chain'
       + (failed ? ', but ' + failed + ' check(s) of the chain had already failed above' : '') + '. Run it again, or point RPC at another endpoint.');
     process.exitCode = failed ? 1 : 2;
@@ -323,7 +322,10 @@ async function rpc(method, params) {
     }
     if (a < RPC_TRIES) await new Promise((ok) => setTimeout(ok, wait));
   }
-  throw new EndpointSilent(method + ': the endpoint ' + RPC + ' did not answer after ' + RPC_TRIES + ' attempts (last: ' + last + ')');
+  const silent = new EndpointSilent(method + ': the endpoint ' + RPC + ' did not answer after ' + RPC_TRIES + ' attempts (last: ' + last + ')');
+  // the checks of the chain that had already failed travel with it (the browser page has no process handler and reads them here)
+  try { silent.failedSoFar = bad + manifestBad + propBad; } catch { silent.failedSoFar = 0; }
+  throw silent;
 }
 
 // ---- the three messages, exactly as the node computes them -------------------------------------
