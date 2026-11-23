@@ -32,6 +32,8 @@ are mode 600 and stay on the validators. The repository's secret gate passes on 
 | `manifest-18082816.json` | 18,082,816 | 10 | the head registry since 2026-09-10, passed as `aere.falcon.manifest`: the ten validators bound at 18,082,816 (the tenth, index 9, admitted to the set on 2026-09-11) |
 | `hibrid-10.properties` | 18,082,816 | 10 | the SLH-DSA-SHA2-128s public keys for the same ten indices (`formatVersion=hybrid-1`), passed as `aere.pq.hybridRegistry` since 2026-09-10; `hibrid-1.properties` is the nine-key file it replaces |
 | `hibrid-1.properties` | 17,047,568 | 9 | the SLH-DSA-SHA2-128s public keys of the same nine validators (`formatVersion=hybrid-1`), passed as `aere.pq.hybridRegistry` until 2026-09-10 (`hibrid-10.properties` since); needed from the first hybrid anchor, block 17,047,600; kept for provenance |
+| `epoca-v3-2800-20836228.json` | 20,836,228 | 10 | the version-3 registry epoch from the identity height (AIP-22 stage 3): each row binds a validator id to its ECDSA node key and its Falcon-512 and SLH-DSA keys; passed as `aere.pq.registryV3` |
+| `epoca-v3-2800-28495000.json` | 28,495,000 | 10 | a relegation epoch (added 2026-11-23): every row signed again for the new bind height, the post-quantum keys of every row unchanged, and one validator's transport (node) key new; passed beside the previous epoch in `aere.pq.registryV3` (a comma-separated list) with its digest in `aere.pq.registryV3.hashes` |
 
 `SHA256SUMS` carries the digests. Verify after copying:
 
