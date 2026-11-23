@@ -180,6 +180,19 @@ running validator of the fleet and on the served file on 2026-10-07). The option
 pins the epoch's identity hash, so a node given the wrong file refuses to start rather than following the
 chain with a wrong registry; the first-character check above applies to this file too.
 
+**Added 2026-11-23: a sixth file, the relegation epoch at 28,495,000.** One validator moves its transport (node) key; every row of
+the epoch is signed again for the new bind height and every post-quantum key is unchanged. `docker-compose.yml` now passes both
+epochs in `aere.pq.registryV3` and both pins in `aere.pq.registryV3.hashes`. Save it beside the first one:
+
+```bash
+cd /opt/aere/aere-pqc
+curl -fSL -o epoca-v3-2800-28495000.json https://aere.network/pq/manifests/registry-v3-28495000.json
+sha256sum epoca-v3-2800-28495000.json
+```
+
+Expected: `07063de386e5c4b66c9dffc7958058e3c4735ce99aea4aea3bf3da481a4b1773` (the same digest is in `registries/SHA256SUMS` of the `aere-node` package).
+Every node of the fleet carries it from 2026-11-23; a validator started from this kit carries it before block 28,495,000.
+
 **Every later epoch is added, never swapped.** When an epoch that admits a new validator is announced, the
 index at `https://aere.network/pq/manifests/index.json` lists it (`registry-v3-<height>.json`, with its
 sha256 and registry hash), and every node appends the file to `aere.pq.registryV3` and its
