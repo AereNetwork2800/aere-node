@@ -25,8 +25,11 @@ import org.hyperledger.besu.consensus.qbft.QbftExtraDataCodec;
 import org.hyperledger.besu.datatypes.Address;
 import org.hyperledger.besu.datatypes.Hash;
 import org.hyperledger.besu.ethereum.ProtocolContext;
+import org.hyperledger.besu.ethereum.chain.BlockAddedEvent;
+import org.hyperledger.besu.ethereum.chain.Blockchain;
 import org.hyperledger.besu.ethereum.core.BlockHeader;
 import org.hyperledger.besu.ethereum.mainnet.AttachedBlockHeaderValidationRule;
+import org.hyperledger.besu.ethereum.worldstate.WorldStateArchive;
 import org.hyperledger.besu.evm.account.Account;
 import org.hyperledger.besu.evm.worldstate.WorldState;
 
@@ -35,6 +38,7 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.apache.tuweni.units.bigints.UInt256;
 import org.slf4j.Logger;
@@ -476,25 +480,151 @@ public class FalconSealValidationRule implements AttachedBlockHeaderValidationRu
   private void tryActivateLateAnchor(
       final FalconSealSupport pqc, final BlockHeader parent, final ProtocolContext protocolContext) {
     try {
-      final Optional<WorldState> ws =
-          protocolContext.getWorldStateArchive().get(parent.getStateRoot(), parent.getHash());
-      if (ws.isEmpty()) {
+      // AERE-D619 (2026-11-10): the read goes through readLateAnchorSlot0, which CLOSES the world
+      // state it opens; see there. Same contract, same slot 0, same activateLateAnchor call.
+      final Optional<String> slot0Hex =
+          readLateAnchorSlot0(
+              protocolContext.getWorldStateArchive(), parent, pqc.anchorAddress());
+      if (slot0Hex.isEmpty()) {
         return;
       }
-      final Account account = ws.get().get(Address.fromHexString(pqc.anchorAddress()));
-      if (account == null) {
-        return;
-      }
-      final UInt256 slot0 = account.getStorageValue(UInt256.ZERO);
-      if (slot0 == null || slot0.isZero()) {
-        return;
-      }
-      pqc.activateLateAnchor(slot0.toBytes().toUnprefixedHexString());
+      pqc.activateLateAnchor(slot0Hex.get());
     } catch (final Exception e) {
       LOG.debug(
           "AERE PQC: late-anchor lookup skipped at parent {}: {}",
           parent.getNumber(),
           e.toString());
+    }
+  }
+
+  /**
+   * AERE-D619 (2026-11-10): read slot 0 of the late-anchor contract out of the world state of
+   * {@code header}, and CLOSE that world state before returning.
+   *
+   * <p>Measured on the D-030 reader (a -2i node importing chain 2800 from genesis, 2026-11-10): on
+   * Bonsai, {@link WorldStateArchive#get} returns a NEW world state over a layer storage that
+   * subscribes to the cached snapshot of that block. The three late-anchor reads (this rule, and the
+   * startup read and the AERE-D358 per-block retry in QbftBesuControllerBuilder) never closed it,
+   * so every cached snapshot of every block imported while the registry was PENDING stayed
+   * subscribed: when the cache scrubbed it, its close was deferred for ever, and it kept its RocksDB
+   * snapshot and ReadOptions alive. The heap histogram at 110,000 blocks held 112,210
+   * BonsaiWorldStateLayerStorage and 111,629 BonsaiSnapshotWorldStateKeyValueStorage; the heap
+   * filled (954 MB at ~730,000 blocks, 2,500 MB at ~2,300,000) and the import stopped without an
+   * ERROR. A node from genesis stays PENDING up to its anchor (13,889,290 on 2800).
+   *
+   * <p>Closing is the upstream pattern (PathBasedWorldStateProvider.getAccountProof): it closes the
+   * layer, which unsubscribes from the cached snapshot, which then closes when the cache scrubs it.
+   * Closing the HEAD world state (what {@code get} returns for the head when it is not cached) is a
+   * no-op, so the head is never closed under the importer. Nothing else changes: same account, same
+   * slot 0, empty for no world state / no contract / a zero slot, exceptions propagate to the
+   * caller's existing catch exactly as before.
+   *
+   * @param archive the world state archive
+   * @param header the block whose world state is read
+   * @param anchorAddress the 0x-hex late-anchor contract address
+   * @return slot 0 as unprefixed hex, or empty
+   * @throws Exception as the read itself (callers already catch Exception)
+   */
+  public static Optional<String> readLateAnchorSlot0(
+      final WorldStateArchive archive, final BlockHeader header, final String anchorAddress)
+      throws Exception {
+    final Optional<WorldState> maybeWorldState =
+        archive.get(header.getStateRoot(), header.getHash());
+    if (maybeWorldState.isEmpty()) {
+      return Optional.empty();
+    }
+    try (WorldState worldState = maybeWorldState.get()) {
+      final Account account = worldState.get(Address.fromHexString(anchorAddress));
+      if (account == null) {
+        return Optional.empty();
+      }
+      final UInt256 slot0 = account.getStorageValue(UInt256.ZERO);
+      if (slot0 == null || slot0.isZero()) {
+        return Optional.empty();
+      }
+      return Optional.of(slot0.toBytes().toUnprefixedHexString());
+    }
+  }
+
+  /**
+   * AERE-D619 (2026-11-10): the late-anchor activation at STARTUP, moved here VERBATIM out of
+   * QbftBesuControllerBuilder (which calls it with its own logger, so the log lines are the same
+   * lines on the same logger) so that a proof can RUN it: before, it lived in the controller's
+   * build method and no test executed it. Same read (readLateAnchorSlot0 of the chain head), same
+   * activation, same INFO line, same WARN on an exception.
+   *
+   * @param blockchain the chain whose head state is read
+   * @param protocolContext the protocol context holding the world state archive
+   * @param log the caller's logger
+   */
+  public static void lateAnchorActivateAtStartup(
+      final Blockchain blockchain, final ProtocolContext protocolContext, final Logger log) {
+    try {
+      final BlockHeader aereCap = blockchain.getChainHeadHeader();
+      readLateAnchorSlot0(
+              protocolContext.getWorldStateArchive(),
+              aereCap,
+              FalconSealSupport.instance().anchorAddress())
+          .ifPresent(
+              slot0Hex -> {
+                final boolean armat = FalconSealSupport.instance().activateLateAnchor(slot0Hex);
+                log.info(
+                    "AERE PQC: anchor activation at STARTUP from the chain head state {}: {}. "
+                        + "Without it, a simultaneous fleet restart with K>0 deadlocks the chain "
+                        + "for good (measured on a seven-node test network, 2026-08-05).",
+                    aereCap.getNumber(),
+                    armat ? "SUCCEEDED" : "failed, the import path remains the second chance");
+              });
+    } catch (final Exception e) {
+      log.warn(
+          "AERE PQC: the anchor activation at startup could not be done ({}); the import path "
+              + "remains the second chance, but after a fleet restart with K>0 that path never "
+              + "opens again.",
+          e.toString());
+    }
+  }
+
+  /**
+   * AERE-D619 (2026-11-10): the body of the AERE-D358 per-block retry observer, moved here VERBATIM
+   * out of the lambda QbftBesuControllerBuilder registers with observeBlockAdded (the lambda now
+   * only calls this, with its own counter and logger), so that a proof can RUN it on imported
+   * blocks: before, no test executed it, and it is the path a node from genesis takes on EVERY
+   * block while the registry is PENDING. Same pending check, same read (readLateAnchorSlot0 of the
+   * added block), same counter, same activation, same INFO and DEBUG lines.
+   *
+   * @param event the block-added event
+   * @param protocolContext the protocol context holding the world state archive
+   * @param retries the retry counter of the observer
+   * @param log the caller's logger
+   */
+  public static void lateAnchorRetryOnBlockAdded(
+      final BlockAddedEvent event,
+      final ProtocolContext protocolContext,
+      final AtomicLong retries,
+      final Logger log) {
+    final FalconSealSupport pqc = FalconSealSupport.instance();
+    if (!pqc.lateAnchorPending()) {
+      return;
+    }
+    try {
+      final BlockHeader h = event.getBlock().getHeader();
+      readLateAnchorSlot0(protocolContext.getWorldStateArchive(), h, pqc.anchorAddress())
+          .ifPresent(
+              slot0Hex -> {
+                final long n = retries.incrementAndGet();
+                final boolean armat = pqc.activateLateAnchor(slot0Hex);
+                if (armat || n == 1 || n % 100 == 0) {
+                  log.info(
+                      "AERE-D358: late-anchor activation retried at block {} (attempt {}): {}",
+                      h.getNumber(),
+                      n,
+                      armat
+                          ? "SUCCEEDED"
+                          : "still pending (contract present, hash mismatch or refused)");
+                }
+              });
+    } catch (final Exception e) {
+      log.debug("AERE-D358: retry could not read the head state ({})", e.toString());
     }
   }
 

@@ -181,8 +181,8 @@ public class AereC1DecisionVectorsTest {
     root.put("schema", "aere-c1-decizie-1");
     root.put(
         "descriere",
-        "AERE D-470 / 1(a), vectorii C1: ce decide certificatul unei ancore, calculat de clientul derivat din Besu"
-            + " (AereCertifiedDecision) pe chei Falcon-512 reale; al doilea client trebuie sa dea acelasi raspuns pe fiecare vector");
+        "AERE D-470 / 1(a), the C1 vectors: what the certificate of an anchor decides, computed by the Besu-derived client"
+            + " (AereCertifiedDecision) on real Falcon-512 keys; the second client must give the same answer on every vector");
     root.set("registry", registryJson());
     final ArrayNode out = root.putArray("cases");
     final List<String> wrong = new ArrayList<>();

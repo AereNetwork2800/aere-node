@@ -130,6 +130,24 @@ public interface RLPInput {
   int enterList();
 
   /**
+   * Enters the current list, counting elements and throwing if more than {@code maxElements} are
+   * present. Exits early after reading {@code maxElements+1} element headers.
+   *
+   * @param maxElements the maximum permitted element count
+   * @return the number of elements, guaranteed ≤ maxElements
+   * @throws RLPException if the list contains more than maxElements elements
+   */
+  default int enterList(final int maxElements) {
+    final int count = enterList();
+    if (count > maxElements) {
+      throw new RLPException(
+          String.format(
+              "List of %d elements exceeds the maximum permitted size of %d", count, maxElements));
+    }
+    return count;
+  }
+
+  /**
    * Exits the current list after all its items have been consumed.
    *
    * <p>Note that this method technically doesn't consume any input but must be called after having
@@ -178,6 +196,18 @@ public interface RLPInput {
    *     list (and {@link #leaveList()} hasn't been called) or if the next item has leading zeros.
    */
   BigInteger readBigIntegerScalar();
+
+  /**
+   * Reads a scalar from the input and returns it as a {@link BigInteger}, rejecting an over-wide
+   * encoding.
+   *
+   * @param maxSizeBytes the maximum number of bytes the encoded scalar may occupy.
+   * @return The next scalar item of this input as a {@link BigInteger}.
+   * @throws RLPException if the next item to read is a list, the input is at the end of its current
+   *     list (and {@link #leaveList()} hasn't been called), the next item has leading zeros, or the
+   *     next item is longer than {@code maxSizeBytes}.
+   */
+  BigInteger readBigIntegerScalar(int maxSizeBytes);
 
   /**
    * Reads a scalar from the input and return is as a {@link UInt64}.
@@ -407,12 +437,7 @@ public interface RLPInput {
    *     elements, or if any error happens when applying {@code valueReader} to read elements.
    */
   default <T> List<T> readList(final Function<RLPInput, T> valueReader, final int maxElements) {
-    final int size = enterList();
-    if (size > maxElements) {
-      throw new RLPException(
-          String.format(
-              "List of %d elements exceeds the maximum permitted size of %d", size, maxElements));
-    }
+    final int size = enterList(maxElements);
     final List<T> res = size == 0 ? List.of() : new ArrayList<>(size);
     for (int i = 0; i < size; i++) {
       try {

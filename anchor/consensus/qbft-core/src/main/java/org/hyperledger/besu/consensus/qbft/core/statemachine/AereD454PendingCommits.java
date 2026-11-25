@@ -16,18 +16,12 @@ package org.hyperledger.besu.consensus.qbft.core.statemachine;
 
 import org.hyperledger.besu.consensus.common.bft.AerePqFinality;
 import org.hyperledger.besu.consensus.qbft.core.messagewrappers.Commit;
-import org.hyperledger.besu.crypto.SECPSignature;
-import org.hyperledger.besu.crypto.SignatureAlgorithmFactory;
 import org.hyperledger.besu.datatypes.Address;
 import org.hyperledger.besu.datatypes.Hash;
-import org.hyperledger.besu.ethereum.core.Util;
-import org.hyperledger.besu.ethereum.rlp.BytesValueRLPInput;
-import org.hyperledger.besu.ethereum.rlp.RLPInput;
 
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Optional;
 import java.util.function.Predicate;
 
 import org.apache.tuweni.bytes.Bytes;
@@ -173,31 +167,16 @@ final class AereD454PendingCommits {
   }
 
   /**
-   * SELF when the envelope is signed by the same ECDSA key as the commit seal, FOREIGN otherwise
-   * (also when either does not recover).
+   * The envelope class of a commit: the ONE class function of the client, {@link AereEnvelopeClass#of} (AERE stage E (b), package
+   * E04, 2026-11-04, AIP-22 10.6 entry 9). Until this date this method held its own copy of a commit-only predicate (the envelope
+   * signer equal to the commit seal's signer), identical to the one in {@code AereDecisionEvidence}; from H_fin, where this class
+   * runs ({@link #governs}), the two predicates give the same class for every commit with an author.
    *
    * @param commit the commit
    * @param signed its encoded signed payload
    * @return {@link #SELF} or {@link #FOREIGN}
    */
   static int envelopeOf(final Commit commit, final Bytes signed) {
-    try {
-      final Optional<Address> sealSigner =
-          commit.getSignedPayload().getPayload().commitSealSigner();
-      if (sealSigner.isEmpty()) {
-        return FOREIGN;
-      }
-      final RLPInput in = new BytesValueRLPInput(signed, false);
-      in.enterList();
-      in.skipNext();
-      final SECPSignature envelope =
-          in.readBytes(SignatureAlgorithmFactory.getInstance()::decodeSignature);
-      final Address envelopeSigner =
-          Util.signatureToAddress(
-              envelope, commit.getSignedPayload().getPayload().hashForSignature());
-      return sealSigner.get().equals(envelopeSigner) ? SELF : FOREIGN;
-    } catch (final RuntimeException e) {
-      return FOREIGN;
-    }
+    return AereEnvelopeClass.of(commit, signed);
   }
 }

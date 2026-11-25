@@ -24,6 +24,7 @@
  */
 package org.hyperledger.besu.consensus.qbft.core.validation;
 
+import org.hyperledger.besu.consensus.common.bft.AerePqEcdsaFree;
 import org.hyperledger.besu.consensus.common.bft.AerePqIdentity;
 import org.hyperledger.besu.consensus.common.bft.ConsensusRoundIdentifier;
 import org.hyperledger.besu.consensus.common.bft.PqAnchorV3;
@@ -282,17 +283,37 @@ public final class AereVoteCounts {
           "did not contain expected digest " + target.digest() + " was " + payload.getDigest());
     }
 
-    final Address commitSealCreator =
-        AerePqIdentity.author(
-            Util.signatureToAddress(payload.getCommitSeal(), target.commitDigest()),
-            targetRound.getSequenceNumber());
+    // AERE stage E (b), E07 (2026-11-08; AIP-22 10.4 (b), "The counting rule"): from H_e the commit seal field holds 65 zero bytes
+    // and is never recovered; the author is the row the wire seal verified under at decoding (rule (i)), and the vote counts by
+    // its post-quantum seals alone: COMMIT-2 under that same row over the message of the block proposed at this round (rule (ii))
+    // and the extras the schedule requires (rule (iii)), both judged by the enforcement below, which must be armed (AERE-PQC-E-01
+    // arms it at or below H_e; a node without it cannot count a vote from H_e, and says so). Below H_e: today's ECDSA step.
+    if (AerePqEcdsaFree.active(targetRound.getSequenceNumber())) {
+      if (pqEnforcement == null || !pqEnforcement.armedAt(targetRound.getSequenceNumber())) {
+        return Judgement.refused(
+            "AERE-E07-COUNT: commit at height "
+                + targetRound.getSequenceNumber()
+                + " is at or above H_e, where a vote counts by its post-quantum seals alone, and no commit enforcement is armed"
+                + " - the vote does not count");
+      }
+    } else {
+      final Address commitSealCreator =
+          AerePqIdentity.author(
+              Util.signatureToAddress(payload.getCommitSeal(), target.commitDigest()),
+              targetRound.getSequenceNumber());
 
-    if (!commitSealCreator.equals(signedPayload.getAuthor())) {
-      return Judgement.refused(
-          "Seal was not created by the message transmitter "
-              + commitSealCreator
-              + " was "
-              + signedPayload.getAuthor());
+      // AERE D-668 (2026-11-21): a commit seal that does not recover is a null creator (Util.signatureToAddress); refused here
+      // with its own reason instead of a NullPointerException out of the vote count
+      if (commitSealCreator == null) {
+        return Judgement.refused("AERE-D668: the commit seal does not recover to an address");
+      }
+      if (!commitSealCreator.equals(signedPayload.getAuthor())) {
+        return Judgement.refused(
+            "Seal was not created by the message transmitter "
+                + commitSealCreator
+                + " was "
+                + signedPayload.getAuthor());
+      }
     }
 
     // AERE full-PQ: above the arming height a commit vote only counts with a valid post-quantum

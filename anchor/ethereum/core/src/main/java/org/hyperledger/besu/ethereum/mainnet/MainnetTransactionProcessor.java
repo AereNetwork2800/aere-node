@@ -38,6 +38,7 @@ import org.hyperledger.besu.ethereum.mainnet.feemarket.FeeMarket;
 import org.hyperledger.besu.ethereum.processing.TransactionProcessingResult;
 import org.hyperledger.besu.ethereum.transaction.TransactionInvalidReason;
 import org.hyperledger.besu.ethereum.trie.MerkleTrieException;
+import org.hyperledger.besu.ethereum.trie.pathbased.bonsai.worldview.MissingCodeException;
 import org.hyperledger.besu.evm.Code;
 import org.hyperledger.besu.evm.account.Account;
 import org.hyperledger.besu.evm.account.MutableAccount;
@@ -68,6 +69,11 @@ import org.slf4j.LoggerFactory;
 public class MainnetTransactionProcessor {
 
   private static final Logger LOG = LoggerFactory.getLogger(MainnetTransactionProcessor.class);
+
+  // AERE D-620 j2cm: the armed height is read when the protocol schedule is built, so an unreadable value refuses the start
+  static {
+    AereFailedTxSelfDestruct.forkBlock();
+  }
 
   private static final Set<Address> EMPTY_ADDRESS_SET = Set.of();
 
@@ -596,10 +602,19 @@ public class MainnetTransactionProcessor {
         coinbase.incrementBalance(coinbaseWeiDelta);
       }
 
+      // For a failed transaction all selfDestructs must have been rolled back by the frame.
+      // Guard here as defense-in-depth: if any leak path (e.g. regularGasLimitExceeded) leaves
+      // stale markers, we must not permanently delete accounts from the world state.
+      // AERE D-620 j2cm: upstream's fix only from aere.j2cm.forkBlock (AereFailedTxSelfDestruct); below it, or with the
+      // property absent, the form before the fix, so a delivery reaching the fleet one node at a time cannot split it
+      final Set<Address> effectiveSelfDestructs =
+          (txSucceeded || !AereFailedTxSelfDestruct.fixedAt(blockHeader.getNumber()))
+              ? initialFrame.getSelfDestructs()
+              : Set.of();
+
       // EIP-7708: Emit closure logs for accounts with remaining balance before deletion
       // Noop before Amsterdam
-      transferLogEmitter.emitClosureLogs(
-          worldState, initialFrame.getSelfDestructs(), initialFrame::addLog);
+      transferLogEmitter.emitClosureLogs(worldState, effectiveSelfDestructs, initialFrame::addLog);
 
       operationTracer.traceEndTransaction(
           worldState.updater(),
@@ -608,10 +623,10 @@ public class MainnetTransactionProcessor {
           initialFrame.getOutputData(),
           initialFrame.getLogs(),
           gasUsedByTransaction,
-          initialFrame.getSelfDestructs(),
+          effectiveSelfDestructs,
           0L);
 
-      initialFrame.getSelfDestructs().forEach(worldState::deleteAccount);
+      effectiveSelfDestructs.forEach(worldState::deleteAccount);
 
       if (clearEmptyAccounts) {
         worldState.clearAccountsThatAreEmpty();
@@ -653,7 +668,8 @@ public class MainnetTransactionProcessor {
             initialFrame.getExceptionalHaltReason(),
             partialBlockAccessView);
       }
-    } catch (final MerkleTrieException re) {
+    } catch (final MerkleTrieException | MissingCodeException re) {
+      // a fault of the local storage, the transaction itself is not invalid
       operationTracer.traceEndTransaction(
           worldState.updater(),
           transaction,

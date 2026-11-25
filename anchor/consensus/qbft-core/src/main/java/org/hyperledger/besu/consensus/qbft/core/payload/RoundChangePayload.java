@@ -20,6 +20,8 @@
  */
 package org.hyperledger.besu.consensus.qbft.core.payload;
 
+import org.hyperledger.besu.consensus.common.bft.AerePqEcdsaFree;
+import org.hyperledger.besu.consensus.common.bft.AereWireSeal;
 import org.hyperledger.besu.consensus.common.bft.ConsensusRoundIdentifier;
 import org.hyperledger.besu.consensus.common.bft.FalconSeal;
 import org.hyperledger.besu.consensus.common.bft.PqAnchor;
@@ -179,6 +181,14 @@ public class RoundChangePayload extends QbftPayload implements PqSealed {
       preparedRoundMetadata = Optional.of(PreparedRoundMetadata.readFrom(rlpInput));
     }
     rlpInput.leaveList();
+
+    // AERE stage E (b), E07 (2026-11-08; AIP-22 10.5): from H_e (by the payload height, decoded first) the payload is exactly
+    // [seq, round, meta, falconSeal], meta = [] or [preparedRound, preparedBlockHash32]: the author seal is mandatory
+    if (AerePqEcdsaFree.active(roundIdentifier.getSequenceNumber()) && rlpInput.isEndOfCurrentList()) {
+      throw AereWireSeal.form(
+          AereWireSeal.CODE_GRAMMAR,
+          "a round change at height " + roundIdentifier.getSequenceNumber() + " carries no Falcon-512 seal (3 elements)");
+    }
 
     // AERE PQ: the OPTIONAL author seal [index, signature]. A round-change without one ends the
     // list here and decodes to Optional.empty(), so the upstream shape stays untouched. When a

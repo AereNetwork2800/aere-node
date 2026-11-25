@@ -354,6 +354,11 @@ public final class HybridSealSupport {
    * registered, it must hold, for every non-Falcon scheme the schedule names at that epoch, the key of its row. Otherwise it would
    * produce no hybrid seal from that epoch on while every configuration gate stays green; refuse to start instead.
    *
+   * <p>AERE AIP-22 stage E, draft 10.9 "Key registration" (package E06, 2026-11-01): a node whose configured index (the
+   * row whose Falcon-512 key it holds, which is also the index of its hybrid seals) is registered in the epoch while its
+   * node key does not resolve to that row's id there is REFUSED here too, instead of skipped: the same judgment as the
+   * Falcon guard ({@code FalconSealSupport.keyNext02IdentityRefusal}), one function for both.
+   *
    * @param thisNodeAddress this node's own validator (ECDSA) address
    */
   public void verifyLocalKeysCoverV3EpochsOrAbort(final org.hyperledger.besu.datatypes.Address thisNodeAddress) {
@@ -361,10 +366,36 @@ public final class HybridSealSupport {
     if (schedule == null || c.isEmpty() || c.get().keysFrom() == AerePqIdentity.NEVER || thisNodeAddress == null) {
       return;
     }
-    for (final PqRegistryV3.Registry e : c.get().epochs().tailMap(c.get().keysFrom(), true).values()) {
+    final Optional<String> refusal = keyNext02Refusal(thisNodeAddress, c.get(), schedule, producer);
+    if (refusal.isPresent()) {
+      throw new IllegalStateException(refusal.get());
+    }
+  }
+
+  /**
+   * AERE-PQC-KEY-NEXT-02 of the hybrid keys over every v3 epoch from H_k, without the instance (package E06, 2026-11-01):
+   * the loop of {@link #verifyLocalKeysCoverV3EpochsOrAbort}, which the probes call on epochs and a producer they build.
+   *
+   * @param thisNodeAddress this node's own validator (ECDSA) address
+   * @param c the installed identity configuration
+   * @param schedule the scheme schedule
+   * @param producer the hybrid producer (its configured index and its v3 keys)
+   * @return the first refusal, or empty
+   */
+  static Optional<String> keyNext02Refusal(
+      final org.hyperledger.besu.datatypes.Address thisNodeAddress,
+      final AerePqIdentity.Config c,
+      final PqSchemeSchedule schedule,
+      final HybridSealProducer producer) {
+    for (final PqRegistryV3.Registry e : c.epochs().tailMap(c.keysFrom(), true).values()) {
+      final Optional<String> who =
+          FalconSealSupport.keyNext02IdentityRefusal(thisNodeAddress, c, e, producer.v3LocalIndexAt(e.bindHeight()));
+      if (who.isPresent()) {
+        return who;
+      }
       final org.hyperledger.besu.datatypes.Address me = AerePqIdentity.author(thisNodeAddress, e.bindHeight());
       if (e.rowOf(me.getBytes().toArrayUnsafe()).isEmpty()) {
-        continue;
+        continue; // not registered in this epoch and holding no key of one of its rows: nothing to produce
       }
       for (final String schemeId : schedule.schemesAt(e.bindHeight())) {
         if (schemeId.equals(SealSchemes.FALCON_512.id())) {
@@ -372,12 +403,13 @@ public final class HybridSealSupport {
         }
         final Optional<SealScheme> scheme = SealSchemes.byId(schemeId);
         if (scheme.isEmpty() || producer.v3KeyAt(scheme.get(), e.bindHeight()).isEmpty()) {
-          throw new IllegalStateException(
+          return Optional.of(
               "AERE-PQC-KEY-NEXT-02: REFUSING TO START. This node (id " + me + ") is registered in the v3 epoch bound at "
                   + e.bindHeight() + " but holds no " + schemeId + " key of its row there (aere.pq.hybrid.key." + schemeId
                   + "[.next]); from that height it would produce no hybrid seal.");
         }
       }
     }
+    return Optional.empty();
   }
 }

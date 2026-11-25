@@ -17,6 +17,7 @@
  * This file was modified by contributors to the Aere Network, as required by section 4(b) of the
  * Apache License 2.0. The copyright header above is the upstream one and is left exactly as it was
  * found, as section 4(c) requires. The change itself is in patches/0008-aere-pq-aip22.patch.
+ * The change itself is in patches/0013-aere-pq-fleet-2m-upstream-fixes.patch.
  */
 package org.hyperledger.besu.consensus.qbft.core.messagewrappers;
 
@@ -133,7 +134,20 @@ public class RoundChange extends BftMessage<RoundChangePayload> {
    * @return the round change
    */
   public static RoundChange decode(final Bytes data, final QbftBlockCodec blockEncoder) {
+    return decode(data, blockEncoder, MAX_LIST_ENTRIES);
+  }
 
+  /**
+   * Decode with an explicit cap on the prepares list (AERE D-620 g5j7: the controller passes the bound N of
+   * the height below H_e; the RLP reader refuses a longer list after counting its headers, before any recovery).
+   *
+   * @param data the data
+   * @param blockEncoder the qbft block encoder
+   * @param maxCertEntries maximum permitted entries in each certificate list
+   * @return the round change
+   */
+  public static RoundChange decode(
+      final Bytes data, final QbftBlockCodec blockEncoder, final int maxCertEntries) {
     final RLPInput rlpIn = RLP.input(data);
     rlpIn.enterList();
     final SignedData<RoundChangePayload> payload = readPayload(rlpIn, RoundChangePayload::readFrom);
@@ -149,10 +163,29 @@ public class RoundChange extends BftMessage<RoundChangePayload> {
     final Optional<BlockAccessList> blockAccessList = readBlockAccessList(rlpIn);
 
     final List<SignedData<PreparePayload>> prepares =
-        rlpIn.readList(r -> readPayload(r, PreparePayload::readFrom), MAX_LIST_ENTRIES);
+        rlpIn.readList(r -> readPayload(r, PreparePayload::readFrom), maxCertEntries);
     rlpIn.leaveList();
 
-    return new RoundChange(payload, block, blockAccessList, blockEncoder, prepares);
+    return AereStageEMessages.roundChange(
+        data, rlpIn, blockEncoder, new RoundChange(payload, block, blockAccessList, blockEncoder, prepares));
+  }
+
+  /**
+   * Reads only the sequence number (block height) from the encoded message without full decode.
+   * AERE D-620 g5j7: a payload whose round identifier is a nested list (the form AereRoundGate.peek also reads) is read too.
+   *
+   * @param data the raw encoded message bytes
+   * @return the sequence number
+   */
+  public static long decodeSequence(final Bytes data) {
+    final RLPInput rlp = RLP.input(data);
+    rlp.enterList(); // outer RoundChange list
+    rlp.enterList(); // signed-data wrapper
+    rlp.enterList(); // RoundChangePayload
+    if (rlp.nextIsList()) {
+      rlp.enterList();
+    }
+    return rlp.readLongScalar();
   }
 
   private static Optional<BlockAccessList> readBlockAccessList(final RLPInput rlpIn) {

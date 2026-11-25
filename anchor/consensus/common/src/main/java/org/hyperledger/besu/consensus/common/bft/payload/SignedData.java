@@ -48,6 +48,9 @@ public class SignedData<M extends Payload> implements Authored {
 
   private final Address sender;
   private final SECPSignature signature;
+  // AERE stage E (b), E07 (2026-11-08; AIP-22 10.5): the slot as read from H_e, an opaque byte string (the wire seal, or 65 zero
+  // bytes); null below H_e and in every IBFT message, whose slot is the ECDSA signature above
+  private final Bytes aereSlot;
   private final M unsignedPayload;
 
   /**
@@ -57,7 +60,7 @@ public class SignedData<M extends Payload> implements Authored {
    * @param payload the payload
    * @param signature the signature
    * @return the signed data
-   * @throws IllegalArgumentException if the signature is invalid
+   * @throws IllegalArgumentException if the signature is invalid or does not recover to an address
    */
   public static <T extends Payload> SignedData<T> create(
       final T payload, final SECPSignature signature) {
@@ -78,9 +81,69 @@ public class SignedData<M extends Payload> implements Authored {
     if (!(signature.getS().compareTo(HALF_CURVE_ORDER) <= 0)) {
       throw new IllegalArgumentException("Signature is invalid");
     }
+    // Util.signatureToAddress returns null when the signature does not recover. Signed entries
+    // embedded in other messages (prepares, round changes) are not covered by the outer signature,
+    // and the author is later looked up in natural-ordering sets that throw on null, so reject it
+    // here, while the message is decoded and before it is validated or gossiped.
+    if (sender == null) {
+      throw new IllegalArgumentException("Signature does not recover to an address");
+    }
     this.unsignedPayload = unsignedPayload;
     this.sender = sender;
     this.signature = signature;
+    this.aereSlot = null;
+  }
+
+  private SignedData(final M unsignedPayload, final Address sender, final Bytes stageESlot) {
+    this.unsignedPayload = unsignedPayload;
+    this.sender = sender;
+    this.signature = null;
+    this.aereSlot = stageESlot;
+  }
+
+  /**
+   * AERE stage E (b), E07 (2026-11-08; AIP-22 10.5): the signed data of a message of height at or above H_e as read, its slot
+   * an opaque byte string, with NO author: the carrier gives it one only after its outer seals verified
+   * ({@code AereStageEMessages}); never an ECDSA recovery.
+   *
+   * @param <T> the type parameter
+   * @param payload the payload
+   * @param slot the slot as read
+   * @return the signed data, without an author
+   */
+  public static <T extends Payload> SignedData<T> aereUnverified(final T payload, final Bytes slot) {
+    return new SignedData<>(payload, AerePqFinality.NO_AUTHOR, slot);
+  }
+
+  /**
+   * AERE stage E (b), E07: the same signed data of stage E with the author its outer seals verified under.
+   *
+   * @param author the verified author
+   * @return the signed data with that author
+   */
+  public SignedData<M> aereWithAuthor(final Address author) {
+    if (!aereStageE()) {
+      throw new IllegalStateException("AERE E07: only a stage-E signed data takes its author after decoding");
+    }
+    return new SignedData<>(unsignedPayload, author, aereSlot);
+  }
+
+  /**
+   * AERE stage E (b), E07: whether the slot was read as the opaque string of stage E (the payload height at or above H_e).
+   *
+   * @return true from H_e
+   */
+  public boolean aereStageE() {
+    return aereSlot != null;
+  }
+
+  /**
+   * AERE stage E (b), E07: the slot as it is written (the opaque string from H_e, the encoded ECDSA signature below).
+   *
+   * @return the slot bytes
+   */
+  public Bytes aereSlot() {
+    return aereStageE() ? aereSlot : signature.encodedBytes();
   }
 
   @Override
@@ -105,7 +168,7 @@ public class SignedData<M extends Payload> implements Authored {
   public void writeTo(final RLPOutput output) {
     output.startList();
     unsignedPayload.writeTo(output);
-    output.writeBytes(signature.encodedBytes());
+    output.writeBytes(aereSlot());
     output.endList();
   }
 
@@ -131,19 +194,22 @@ public class SignedData<M extends Payload> implements Authored {
     final SignedData<?> that = (SignedData<?>) o;
     return Objects.equals(sender, that.sender)
         && Objects.equals(signature, that.signature)
+        && Objects.equals(aereSlot, that.aereSlot)
         && Objects.equals(unsignedPayload, that.unsignedPayload);
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(sender, signature, unsignedPayload);
+    return aereSlot == null
+        ? Objects.hash(sender, signature, unsignedPayload)
+        : Objects.hash(sender, aereSlot, unsignedPayload);
   }
 
   @Override
   public String toString() {
     return new StringJoiner(", ", SignedData.class.getSimpleName() + "[", "]")
         .add("sender=" + sender)
-        .add("signature=" + signature)
+        .add("signature=" + (aereSlot == null ? signature : aereSlot))
         .add("unsignedPayload=" + unsignedPayload)
         .toString();
   }

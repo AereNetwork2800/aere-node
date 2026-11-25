@@ -95,6 +95,24 @@ public class Commit extends BftMessage<CommitPayload> {
   public static Commit decode(final Bytes data) {
     final RLPInput rlpIn = RLP.input(data);
 
-    return new Commit(readPayload(rlpIn, CommitPayload::readFrom));
+    // AERE stage E (b), E07 (2026-11-08): from H_e the author is the row the wire seal verified under (AereStageEMessages)
+    return AereStageEMessages.commit(data, rlpIn, new Commit(readPayload(rlpIn, CommitPayload::readFrom)));
+  }
+
+  /**
+   * Reads only the sequence number (block height) from the encoded message without full decode.
+   * AERE D-620 g5j7: a payload whose round identifier is a nested list (the form AereRoundGate.peek also reads) is read too.
+   *
+   * @param data the raw encoded message bytes
+   * @return the sequence number
+   */
+  public static long decodeSequence(final Bytes data) {
+    final RLPInput rlp = RLP.input(data);
+    rlp.enterList(); // signed-data wrapper
+    rlp.enterList(); // CommitPayload
+    if (rlp.nextIsList()) {
+      rlp.enterList();
+    }
+    return rlp.readLongScalar();
   }
 }

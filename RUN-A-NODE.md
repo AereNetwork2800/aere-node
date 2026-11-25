@@ -14,7 +14,7 @@ is a node nobody can sync from, and the bootnodes section says plainly how diali
 ## The one command
 
 If you have JDK 21 and git, one command verifies the genesis and the registries by sha256, fetches
-upstream Besu at the named commit, applies the mainnet patches in order (0001, then 0003 to 0012; 0002 is the
+upstream Besu at the named commit, applies the mainnet patches in order (0001, then 0003 to 0013; 0002 is the
 testnet's), builds the node, and
 starts a full node syncing chain 2800 from block 0:
 
@@ -414,6 +414,45 @@ measured: a follower built from exactly this recipe following chain 2800 from it
 next step). **If you built a node before, `run-node.sh` rebuilds it**, as with every change of the
 patch set.
 
+## Patch 0013: the fleet distribution of 2026-11-24 (2026-11-25)
+
+Since 2026-11-24 the Besu-derived validators of chain 2800 run a distribution built from the tree of
+patch 0012 plus the changes of four later deliveries;
+`patches/0013-aere-pq-fleet-2m-upstream-fixes.patch` brings the recipe to that exact tree (the
+patch message lists each change, with the upstream commit and, where there is one, the security
+advisory of every ported fix). What matters for a node that follows the chain:
+
+- **one upstream fix is armed at a height, and chain 2800 sets it: block 29,200,000**, expected on
+  2026-11-28 around 08:50 UTC at the pace measured on 2026-11-25. It is the EIP-6780 fix (a failed
+  transaction no longer applies the selfdestructs of its initial frame). It changes the result of
+  a transaction anyone can send, so it cannot take effect node by node: it takes effect at the
+  block named by `aere.j2cm.forkBlock`, the same on every node, and `run-node.sh` carries
+  `-Daere.j2cm.forkBlock=29200000`. **A node built from an earlier recipe, or started without the
+  property, computes a different state at the first such transaction after that block and stops
+  following the chain there. Rebuild with this recipe before block 29,200,000**; until that block
+  the property changes nothing;
+- **security and robustness fixes published by upstream Besu after the base of this recipe**:
+  peer discovery, transaction decoding and transaction pool limits (a new option,
+  `--tx-pool-max-tx-bytes`, 128 KiB by default), JSON-RPC subscription, filter and trace limits,
+  bounds on devp2p gossip, BFT message and seal checks, and the parallel block processor. They
+  change no block that chain 2800 has produced: the one new block rule (from Prague, a block with
+  execution requests whose header carries no `requestsHash` is refused) matches every header of
+  chain 2800 from Prague, all 26,174,359 of them measured on 2026-11-21;
+- **the stage-E work of AIP-22**: local message-handling bounds that act now, and the ECDSA-free
+  consensus messages, inert while `aere.pq.ecdsaFreeBlock` is unset (it is unset on chain 2800);
+- **the JSON-RPC form of a type 0x50 transaction** now carries `v`, `r`, `s` and `yParity`, all
+  zero, so that client libraries that require these fields can read a block that contains one.
+
+Measured 2026-11-24 (the patch generator and its comparison, in the operator repository) on the
+patch files of this package: patches 0001 and 0003 to 0013 applied with plain `git apply` on a
+pristine `d2032017` checkout reproduce the patch generator's tree with zero differences; the build
+from that tree has the same **3,662 classes** as the distribution the chain-2800 validators run
+since 2026-11-24, none only on one side, and **no class with different code** (`javap -p -c` on
+the 30 pairs whose bytes differ: line-number tables only). The patch touches 339 files. Not yet
+measured: a follower built from exactly this recipe following chain 2800 from its own database
+(the next step). **If you built a node before, `run-node.sh` rebuilds it**, as with every change
+of the patch set.
+
 ## Sizing the JVM heap: bigger is not faster
 
 Measured 2026-09-06 on one machine, one database and one chain, syncing chain 2800 from genesis in a
@@ -497,6 +536,7 @@ export BESU_OPTS="\
 -Daere.falcon.minAttachFutureMargin=5 \
 -Daere.falcon.registry.history=$REG/manifest-13014000.json,$REG/registru-2800-v2-13600000.properties \
 -Daere.falcon.validatorCount=10 \
+-Daere.j2cm.forkBlock=29200000 \
 -Daere.pq.anchorBlock=13014000 \
 -Daere.pq.anchorInterval=32 \
 -Daere.pq.anchorIntervalSchedule=17225968:128,20746736:32 \

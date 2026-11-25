@@ -1,20 +1,21 @@
 /*
- * AERE teza Q3 / D-470 (2026-10-01), proiectul 1(a): DIFERENTIALUL SUB H_hdr, pe anteturi REALE de pe 2800.
+ * AERE thesis Q3 / D-470 (2026-10-01), project 1(a): THE DIFFERENTIAL BELOW H_hdr, on REAL headers of chain 2800.
  *
- * DE CE EXISTA. AereCertifiedDecision schimba ce numesc Q3, tagul finalized (B1) si repornirea, dar numai de la H_hdr; sub H_hdr
- * (azi, pe 2800, peste tot) trebuie sa dea EXACT ce da B1 de pana acum: parintele unei ancore canonice care poarta un certificat.
- * Se masoara pe toate perechile [parinte, ancora] reale de pe 2800 aflate pe laptop (ancore-2800-diferential.json, extras de
- * cap-decis-besu/extrage-ancore-diferential.py: v1 de la 13,1 milioane, fereastra E inclusa, v2 hibrid la 20,4 milioane), cu
- * codecul real si cu configuratia ancorei lui 2800 (H = 13.014.000, grila de 32, pe care sta si grila de 128).
+ * WHY IT EXISTS. AereCertifiedDecision changes what Q3, the finalized tag (B1) and the restart name, but only from H_hdr; below H_hdr
+ * (at the time of writing, on 2800, everywhere) it must give EXACTLY what B1 gave until then: the parent of a canonical anchor that
+ * carries a certificate. It is measured on every real [parent, anchor] pair of 2800 kept on the laptop (ancore-2800-diferential.json,
+ * extracted by an internal extraction tool: v1 from 13.1 million, window E included, hybrid v2 at 20.4 million),
+ * with the real codec and the anchor configuration of 2800 (H = 13,014,000, the grid of 32, on which the grid of 128 also sits).
  *
- * CE MASOARA, fiecare cu controlul lui:
- *  - anteturile se refac fiecare la propria amprenta (altfel restul nu masoara nimic);
- *  - pe fiecare ancora: decizia de sub H_hdr == forma lui B1 de pana acum (parintele, daca poarta certificat), 0 divergente,
- *    si fara nicio intrebare catre registru sau catre lant (sub H_hdr nu se verifica nimic: costul e zero);
- *  - control al metodei: aceleasi ancore cu regimul de DE LA H_hdr si cu un registru fara chei nu decid nimic (deci proba ar
- *    vedea o decizie care nu tine cont de H_hdr).
- * CE NU MASOARA: 1000 de ancore (proiectul le cerea; corpusul local are cate spune proba, restul ar cere o extragere de pe lant,
- * adica o gazda) si regimul de la H_hdr pe anteturi reale (pe 2800 nu exista; pe 28001 H_ev nu e setat, deci nu ar decide nimic).
+ * WHAT IT MEASURES, each with its own control:
+ *  - each header re-encodes to its own hash (otherwise nothing else measures anything);
+ *  - on every anchor: the decision below H_hdr == B1's form until then (the parent, if it carries a certificate), 0 divergences,
+ *    and without a single question to the registry or to the chain (below H_hdr nothing is verified: the cost is zero);
+ *  - a control of the method: the same anchors under the regime FROM H_hdr and with a registry without keys decide nothing (so the
+ *    test would see a decision that ignores H_hdr).
+ * WHAT IT DOES NOT MEASURE: 1000 anchors (the project asked for them; the local corpus has as many as the test says, the rest would
+ * need an extraction from the chain, i.e. a host) and the regime from H_hdr on real headers (on 2800 it did not exist on 2026-10-01;
+ * on 28001 H_ev was not set, so it would decide nothing).
  */
 package org.hyperledger.besu.consensus.qbft;
 

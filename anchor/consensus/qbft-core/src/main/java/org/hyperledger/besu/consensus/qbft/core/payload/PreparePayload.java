@@ -20,6 +20,8 @@
  */
 package org.hyperledger.besu.consensus.qbft.core.payload;
 
+import org.hyperledger.besu.consensus.common.bft.AerePqEcdsaFree;
+import org.hyperledger.besu.consensus.common.bft.AereWireSeal;
 import org.hyperledger.besu.consensus.common.bft.ConsensusRoundIdentifier;
 import org.hyperledger.besu.consensus.common.bft.FalconSeal;
 import org.hyperledger.besu.consensus.common.bft.PqAnchor;
@@ -110,6 +112,14 @@ public class PreparePayload extends QbftPayload implements PqSealed {
     payloadRlp.enterList();
     final ConsensusRoundIdentifier roundIdentifier = readConsensusRound(payloadRlp);
     final Hash digest = Payload.readDigest(payloadRlp);
+
+    // AERE stage E (b), E07 (2026-11-08; AIP-22 10.5): from H_e (by the payload height, decoded first) the payload is exactly
+    // [seq, round, digest32, falconSeal]: the seal is mandatory
+    if (AerePqEcdsaFree.active(roundIdentifier.getSequenceNumber()) && payloadRlp.isEndOfCurrentList()) {
+      throw AereWireSeal.form(
+          AereWireSeal.CODE_GRAMMAR,
+          "a prepare at height " + roundIdentifier.getSequenceNumber() + " carries no Falcon-512 seal (3 elements)");
+    }
 
     // AERE PQ: the OPTIONAL seal [index, signature]. A PREPARE without one ends the list here and
     // decodes to Optional.empty(), so it stays identical to upstream.

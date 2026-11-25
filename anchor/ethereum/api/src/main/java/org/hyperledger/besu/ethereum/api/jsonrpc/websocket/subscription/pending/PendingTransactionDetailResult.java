@@ -59,8 +59,17 @@ public class PendingTransactionDetailResult implements JsonRpcResult {
   private final String r;
   private final String s;
 
+  /**
+   * AERE AIP-20 (D-678, 2026-11-22): what the JSON form of a type-0x50 transaction carries in the
+   * four fields of the secp256k1 signature it does not have. Zero rather than absent: client
+   * libraries in wide use refuse a transaction object without them (measured: ethers 6.16.0 fails
+   * on any block that holds such a transaction).
+   */
+  private static final String AERE_PQ_NO_SIGNATURE = "0x0";
+
   public PendingTransactionDetailResult(final Transaction tx) {
     TransactionType transactionType = tx.getType();
+    final boolean aerePqNoSignature = tx.getPqAuthorization().isPresent();
     this.from = tx.getSender().toString();
     this.gas = Quantity.create(tx.getGasLimit());
     this.gasPrice = tx.getGasPrice().map(Quantity::create).orElse(null);
@@ -72,6 +81,10 @@ public class PendingTransactionDetailResult implements JsonRpcResult {
       this.type = Quantity.create(0);
       this.yParity = null;
       this.v = Quantity.create(tx.getV());
+    } else if (aerePqNoSignature) {
+      this.type = Quantity.create(transactionType.getSerializedType());
+      this.yParity = AERE_PQ_NO_SIGNATURE;
+      this.v = AERE_PQ_NO_SIGNATURE;
     } else {
       this.type = Quantity.create(transactionType.getSerializedType());
       this.yParity = tx.getYParity() == null ? null : Quantity.create(tx.getYParity());
@@ -82,8 +95,14 @@ public class PendingTransactionDetailResult implements JsonRpcResult {
               : null;
     }
     this.value = Quantity.create(tx.getValue());
-    this.r = tx.getR() == null ? null : Quantity.create(tx.getR());
-    this.s = tx.getS() == null ? null : Quantity.create(tx.getS());
+    this.r =
+        aerePqNoSignature
+            ? AERE_PQ_NO_SIGNATURE
+            : tx.getR() == null ? null : Quantity.create(tx.getR());
+    this.s =
+        aerePqNoSignature
+            ? AERE_PQ_NO_SIGNATURE
+            : tx.getS() == null ? null : Quantity.create(tx.getS());
   }
 
   @JsonGetter(value = "from")

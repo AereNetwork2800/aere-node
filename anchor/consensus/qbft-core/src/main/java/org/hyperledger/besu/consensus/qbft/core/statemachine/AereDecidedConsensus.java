@@ -15,9 +15,12 @@
 package org.hyperledger.besu.consensus.qbft.core.statemachine;
 
 import org.hyperledger.besu.consensus.common.bft.AereDecidedHead;
+import org.hyperledger.besu.consensus.common.bft.AerePqEcdsaFree;
+import org.hyperledger.besu.consensus.common.bft.AerePqFinality;
 import org.hyperledger.besu.consensus.common.bft.messagewrappers.BftMessage;
 import org.hyperledger.besu.consensus.qbft.core.messagedata.CommitMessageData;
 import org.hyperledger.besu.consensus.qbft.core.messagedata.ProposalMessageData;
+import org.hyperledger.besu.consensus.qbft.core.messagedata.QbftV1;
 import org.hyperledger.besu.consensus.qbft.core.messagewrappers.Commit;
 import org.hyperledger.besu.consensus.qbft.core.messagewrappers.Proposal;
 import org.hyperledger.besu.consensus.qbft.core.messagewrappers.RoundChange;
@@ -25,11 +28,14 @@ import org.hyperledger.besu.consensus.qbft.core.types.QbftBlock;
 import org.hyperledger.besu.consensus.qbft.core.types.QbftBlockHeader;
 import org.hyperledger.besu.consensus.qbft.core.types.QbftBlockInterface;
 import org.hyperledger.besu.consensus.qbft.core.types.QbftMessage;
+import org.hyperledger.besu.consensus.qbft.core.validation.AerePreparedBlock;
 import org.hyperledger.besu.consensus.qbft.core.validation.AereVoteCounts;
 import org.hyperledger.besu.consensus.qbft.core.validation.PqCommitEnforcement;
 import org.hyperledger.besu.datatypes.Address;
 import org.hyperledger.besu.datatypes.Hash;
 import org.hyperledger.besu.ethereum.p2p.rlpx.wire.MessageData;
+import org.hyperledger.besu.ethereum.rlp.RLP;
+import org.hyperledger.besu.ethereum.rlp.RLPInput;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -131,7 +137,13 @@ public final class AereDecidedConsensus extends AereDecidedHook {
   /** At most this many bytes of raw messages kept per author, all heights together. */
   public static final long MAX_RAW_BYTES_PER_AUTHOR = 4L * 1024 * 1024;
 
-  /** At most this many bytes of raw messages kept for the replay, all heights together. */
+  /**
+   * At most this many bytes of raw messages kept for the replay, all heights together. R2-3 (review of 2026-11-04): every byte bound
+   * of this store counts the PAYLOAD bytes of the frames, not the heap they hold: a frame larger than half a G1 region occupies whole
+   * regions. Measured by the reviewer on 2026-11-04 (JVM -Xmx1536m, 1 MiB regions), the store full on both sides of H_e for ten
+   * authors: 130.2 MiB counted, 164.7 MiB held after GC (only the 1 MiB variants were humongous). The validators' region size was not
+   * read on the fleet (NEMASURAT).
+   */
   public static final long MAX_RAW_BYTES = 48L * 1024 * 1024;
 
   /** At most this many heard blocks (and parents of heard blocks) remembered per height. */
@@ -272,18 +284,106 @@ public final class AereDecidedConsensus extends AereDecidedHook {
     long nowMillis();
   }
 
-  /** A raw message kept for the replay, with its author and the bytes charged for it. */
+  /**
+   * A raw message kept for the replay, with its author and the bytes charged for it. AERE E04 (2026-11-04, AIP-22 10.6 entry 13):
+   * also its envelope class (from the one function {@link AereEnvelopeClass#of}), the side of H_e it is accounted on (the note
+   * dated 2026-11-02, F1), the hash of its envelope-signed part when it is a SELF Proposal or RoundChange, and whether it sits in
+   * the variants place of 13 (d).
+   */
   private static final class Raw {
     private final QbftMessage message;
     private final Address author;
     private final long bytes;
+    private final int envelope;
+    private final boolean aboveHe;
+    private final Hash signedKey;
+    private final boolean variant;
+    // AERE E11 (2026-11-11; AIP-22 10.8 step 3): from H_e the message as decoded at arrival (outer author verified) and the
+    // verifier generation, so the replay does not decode or verify it again; null below H_e
+    private BftMessage<?> decoded;
+    private long generation = Long.MIN_VALUE;
 
-    Raw(final QbftMessage message, final Address author, final long bytes) {
+    Raw(
+        final QbftMessage message,
+        final Address author,
+        final long bytes,
+        final int envelope,
+        final boolean aboveHe,
+        final Hash signedKey,
+        final boolean variant) {
       this.message = message;
       this.author = author;
       this.bytes = bytes;
+      this.envelope = envelope;
+      this.aboveHe = aboveHe;
+      this.signedKey = signedKey;
+      this.variant = variant;
     }
   }
+
+  /** E04, R2-1: a count and a byte sum. */
+  private static final class Tally {
+    private long count;
+    private long bytes;
+  }
+
+  // E04, R2-1: the keys of the tallies (a height is on one side of H_e, so the per-height keys carry no side)
+  private record PoolBytes(boolean above, int envelope) {}
+
+  private record AuthorBytes(boolean above, Address author, int envelope) {}
+
+  private record VariantsOf(boolean above, Address author) {}
+
+  private record VariantsAll(boolean above) {}
+
+  private record AtPool(long n, int envelope) {}
+
+  private record AtAuthor(long n, Address author, int envelope) {}
+
+  private record AtPayload(long n, Address author, Hash signed) {}
+
+  private record AtSigned(long n, Address author, Hash signed) {}
+
+  /**
+   * E04, R2-1: the counts one keepRaw decision reads (package-private for the proof).
+   *
+   * @param variant whether the frame is a variant of a held SELF Proposal or RoundChange of its author at the height
+   * @param ofPayload variants held of that signed part at the height (0 when not a variant)
+   * @param ofAuthorClass entries held of (height, author, class), variants excluded
+   * @param poolAtHeight entries held of (height, class), variants excluded
+   * @param variantsOfAuthor variants held of the author on the side
+   * @param variantBytesOfAuthor their bytes
+   * @param variantsAll variants held on the side
+   * @param variantBytesAll their bytes
+   * @param bytesAuthorClass bytes held of (author, class) on the side, variants excluded
+   * @param bytesPool bytes held of the class on the side, variants excluded
+   */
+  record RawCounts(
+      boolean variant,
+      long ofPayload,
+      long ofAuthorClass,
+      long poolAtHeight,
+      long variantsOfAuthor,
+      long variantBytesOfAuthor,
+      long variantsAll,
+      long variantBytesAll,
+      long bytesAuthorClass,
+      long bytesPool) {}
+
+  /** E04 (13 (d)): variants of one envelope-signed payload kept per height (MAX_VARIANTS of the draft). */
+  public static final int MAX_RAW_VARIANTS_PER_PAYLOAD = 2;
+
+  /** E04 (13 (d)): variants kept per author, all heights of one side of H_e together. */
+  public static final int MAX_RAW_VARIANTS_PER_AUTHOR = 8;
+
+  /** E04 (13 (d)): bytes of variants kept per author, one side of H_e. */
+  public static final long MAX_RAW_VARIANT_BYTES_PER_AUTHOR = 4L * 1024 * 1024;
+
+  /** E04 (13 (d)): variants kept in total, one side of H_e. */
+  public static final int MAX_RAW_VARIANTS = 128;
+
+  /** E04 (13 (d)): bytes of variants kept in total, one side of H_e. */
+  public static final long MAX_RAW_VARIANT_BYTES = 16L * 1024 * 1024;
 
   private final Chain chain;
   private final QbftBlockInterface blockInterface;
@@ -295,6 +395,16 @@ public final class AereDecidedConsensus extends AereDecidedHook {
   private final TreeMap<Long, LinkedHashMap<Hash, Raw>> raw = new TreeMap<>();
   private final Map<Address, Long> rawBytesByAuthor = new HashMap<>();
   private long rawBytes;
+  // E04, the repair of finding R2-1 of the review of 2026-11-04: every count a keepRaw decision reads, kept INCREMENTALLY (added
+  // when an entry is kept, removed when a SELF copy replaces a FOREIGN one, rebuilt from the store by recountRaw, which runs after
+  // every removal of heights). Until this repair keepRaw walked EVERY entry of EVERY height of the window on each new frame (measured
+  // by the reviewer: 258 us at 8,080 entries, 1,381 us at 32,656). The walk stays as countsByWalk, the reference the proof compares
+  // the tallies with after every operation (AereE04RawCountsTest).
+  private final Map<Object, Tally> rawTallies = new HashMap<>();
+  private long rawEntriesWalked;
+  private long rawClassComputations;
+  // R1-1: grows on every removal of raw entries (recountRaw); the hook's room generation adds the decided head to it
+  private final AtomicLong rawRoom = new AtomicLong();
   // height -> on-chain hashes of blocks heard (admitted by the collector) and parents of heard blocks
   private final NavigableMap<Long, Set<Hash>> heard = new TreeMap<>();
   // height -> on-chain hashes of blocks stored (canonical, fork, reorg) and parents of stored blocks
@@ -425,7 +535,7 @@ public final class AereDecidedConsensus extends AereDecidedHook {
       // the raw store feeds only the replay, which runs from H_ev (where rule D starts heights); the
       // proof height H_ev - 1 is still started the upstream way and nothing is replayed into it
       if (chain.active(n) && admissionSet().contains(author)) {
-        keepRaw(n, author, rawMessage);
+        keepRaw(n, author, message, rawMessage);
       }
       if (message instanceof Commit commit) {
         evidence.observeCommit(commit);
@@ -435,8 +545,11 @@ public final class AereDecidedConsensus extends AereDecidedHook {
         }
       } else if (message instanceof RoundChange roundChange) {
         final Optional<QbftBlock> prepared = roundChange.getProposedBlock();
+        // E04 (2026-11-04, AIP-22 10.6 entry 16): held only with prepared metadata naming its own-round hash (the controller
+        // refuses such a frame before this point too; the check stays here so the store never depends on its caller)
         if (prepared.isPresent()
             && prepared.get().getHeader().getNumber() == n
+            && AerePreparedBlock.namesItsBlock(roundChange)
             && evidence.observeProposedBlock(author, prepared.get(), Optional.empty())) {
           rememberHeard(prepared.get());
         }
@@ -444,6 +557,75 @@ public final class AereDecidedConsensus extends AereDecidedHook {
       scheduleEvaluation();
     } catch (final RuntimeException e) {
       failed("observe", e);
+    }
+  }
+
+  /** E04 (2026-11-04, AIP-22 10.6 entry 10): the raw store's refusals by a quota. */
+  @Override
+  public long quotaRefusals() {
+    return rawRefused.get();
+  }
+
+  /** E04, R1-1 (review of 2026-11-04): grows when raw entries are removed and when the decided head moves. */
+  @Override
+  public long roomGeneration() {
+    try {
+      return rawRoom.get() + Math.max(0L, chain.decided().number());
+    } catch (final RuntimeException e) {
+      failed("roomGeneration", e);
+      // a state that cannot be read never holds a copy back: the number grows, so the copy is judged again
+      return rawRoom.incrementAndGet();
+    }
+  }
+
+  /**
+   * E04 (2026-11-04, AIP-22 10.11 (11) (b)): a frame of a height below the chain head is wanted only by the collector's window
+   * (above the decided head D) and, for a RoundChange, by the echo window [D - W, D].
+   */
+  @Override
+  public boolean wantsPastHeight(final int code, final long height) {
+    try {
+      final long d = chain.decided().number();
+      return height > d || (code == QbftV1.ROUND_CHANGE && height >= d - window);
+    } catch (final RuntimeException e) {
+      failed("wantsPastHeight", e);
+      return true;
+    }
+  }
+
+  /**
+   * AERE stage E (b), E11 (2026-11-11; AIP-22 10.8 step 1 (b) and (e)): whether a message of a height above the chain head is
+   * wanted by the collector's windows ((D, D + W] and the LIVE heights), read without moving the collector.
+   */
+  @Override
+  public boolean wantsFutureHeight(final int code, final long height) {
+    try {
+      return chain.provable(height) && admits(height, chain.decided().number());
+    } catch (final RuntimeException e) {
+      failed("wantsFutureHeight", e);
+      return true;
+    }
+  }
+
+  /** AERE stage E (b), E11 (10.8 step 3): the admission set the collector judges its own and its LIVE heights by. */
+  @Override
+  public Collection<Address> gateAdmissionSet() {
+    try {
+      return admissionSet();
+    } catch (final RuntimeException e) {
+      failed("gateAdmissionSet", e);
+      return List.of();
+    }
+  }
+
+  /** AERE stage E (b), E11 (10.8 step 3, the echo window): the set that decides height n, read from the chain. */
+  @Override
+  public Optional<Collection<Address>> gateDecidingSet(final long n) {
+    try {
+      return chain.validatorsDeciding(n);
+    } catch (final RuntimeException e) {
+      failed("gateDecidingSet", e);
+      return Optional.empty();
     }
   }
 
@@ -518,6 +700,17 @@ public final class AereDecidedConsensus extends AereDecidedHook {
 
   @Override
   public List<QbftMessage> replay(final long height, final List<QbftMessage> alreadyReplayed) {
+    final List<QbftMessage> out = new ArrayList<>();
+    replayHeld(height, alreadyReplayed).forEach(m -> out.add(m.raw()));
+    return out;
+  }
+
+  /**
+   * AERE stage E (b), E11 (2026-11-11; AIP-22 10.8 step 3): {@link #replay} with each message's decoded form and verifier
+   * generation (from H_e), so the controller does not decode or verify a held message again.
+   */
+  @Override
+  public List<AereHeldMessage> replayHeld(final long height, final List<QbftMessage> alreadyReplayed) {
     try {
       if (!chain.active(height)) {
         return List.of();
@@ -535,10 +728,15 @@ public final class AereDecidedConsensus extends AereDecidedHook {
       for (final QbftMessage m : alreadyReplayed) {
         seen.add(fingerprint(m));
       }
-      final List<QbftMessage> out = new ArrayList<>();
-      for (final Map.Entry<Hash, Raw> e : kept.entrySet()) {
-        if (!seen.contains(e.getKey())) {
-          out.add(e.getValue().message);
+      // E04 (13 (a), (d)): SELF first, then FOREIGN, then the variants place, each in arrival order. The store is keyed on the
+      // message without its envelope (13 (b)), so what the buffer already replayed is matched on its raw fingerprint here.
+      final List<AereHeldMessage> out = new ArrayList<>();
+      for (int pass = 0; pass < 3; pass++) {
+        for (final Raw r : kept.values()) {
+          final int p = r.variant ? 2 : (r.envelope == AereEnvelopeClass.SELF ? 0 : 1);
+          if (p == pass && !seen.contains(fingerprint(r.message))) {
+            out.add(r.decoded == null ? AereHeldMessage.rawOnly(r.message) : new AereHeldMessage(r.message, r.decoded, r.generation));
+          }
         }
       }
       replayed.addAndGet(out.size());
@@ -1326,30 +1524,419 @@ public final class AereDecidedConsensus extends AereDecidedHook {
     }
   }
 
-  private void keepRaw(final long n, final Address author, final QbftMessage message) {
-    final Hash fp = fingerprint(message);
+  /**
+   * AERE E04 (2026-11-04; AIP-22 10.6 entry 13, the repairs (a), (b) and (d), delivered before stage E with no activation height;
+   * and the note dated 2026-11-02, F1). Until this date the store was keyed on the author alone, deduplicated on the raw bytes and
+   * had no envelope class: a third party filled A's 16 places at a height, or A's bytes and the totals, with variants of A's honest
+   * messages (envelopes re-signed by any key from H_fin; the unsigned parts of a Proposal or RoundChange at every height), and A's
+   * later messages were refused here, the recovery path when the future buffer evicts a message.
+   *
+   * <ul>
+   *   <li>(a) every bound carries the envelope class: the count per (height, author, class), the bytes per (author, class), the
+   *       count per (height, pool) and the bytes per pool, the FOREIGN pool half the SELF one; SELF is replayed first;
+   *   <li>(b) the deduplication key is the message WITHOUT its envelope signature, with the author (a re-signed envelope of the same
+   *       payload by the same author is one entry; below H_fin a re-signed envelope has another author, so it is another key);
+   *   <li>(d) a SELF Proposal or RoundChange whose envelope-signed part equals that of a message of the same author held at the
+   *       height is a VARIANT: at most {@link #MAX_RAW_VARIANTS_PER_PAYLOAD} per signed part, in a place separate from the SELF pool
+   *       and not charged to it, with its own count and BYTE bounds per author and in total, replayed last, in arrival order;
+   *   <li>F1: the places, pools and totals of heights at or above H_e are separate from those below it.
+   * </ul>
+   *
+   * <p>NOT here (written in the E04 report): (c), the Commit's Falcon-512 seal verified before storing when the block it names is
+   * known; and the 48 MiB total ACROSS heights is measured by the proof (AereE04RawStoreTest), per side of H_e.
+   */
+  private void keepRaw(
+      final long n, final Address author, final BftMessage<?> decoded, final QbftMessage message) {
+    final Hash key = unsignedKey(author, message);
+    // AERE stage E (b), E07 (2026-11-08): from H_e the key is the SEALED CLAIM of the admitted message (sealedClaimKey); below H_e
+    // the key of E04 above, whose line stays as it was (the E04 planting 'cheia-bruta' is anchored on it)
+    final Hash aereKey = AerePqEcdsaFree.active(n) ? sealedClaimKey(author, decoded, message) : key;
     final long size = message.getData().getSize();
+    // R2-4 (review of 2026-11-04): a copy of a claim held SELF (or as a variant) is a duplicate whatever its envelope, so it is
+    // dropped BEFORE the class, which may cost an ECDSA recovery; only a claim held FOREIGN needs the class of the new copy (R2-2)
     synchronized (raw) {
-      final LinkedHashMap<Hash, Raw> at = raw.computeIfAbsent(n, k -> new LinkedHashMap<>());
-      if (at.containsKey(fp)) {
+      final LinkedHashMap<Hash, Raw> held = raw.get(n);
+      final Raw same = held == null ? null : held.get(aereKey);
+      if (same != null && (same.envelope == AereEnvelopeClass.SELF || same.variant)) {
         return;
       }
-      int ofAuthor = 0;
-      for (final Raw r : at.values()) {
-        if (r.author.equals(author)) {
-          ofAuthor++;
-        }
+    }
+    rawClassComputations++;
+    final Bytes signed = decoded.getSignedPayload().encode();
+    final int envelope = AereEnvelopeClass.of(decoded, signed);
+    final Hash signedKey =
+        envelope == AereEnvelopeClass.SELF && (decoded instanceof Proposal || decoded instanceof RoundChange)
+            ? Hash.hash(signed)
+            : null;
+    final boolean aboveHe = AerePqEcdsaFree.active(n);
+    synchronized (raw) {
+      final LinkedHashMap<Hash, Raw> at = raw.computeIfAbsent(n, k -> new LinkedHashMap<>());
+      final Raw same = at.get(aereKey);
+      // R2-2 (review of 2026-11-04): the FIRST envelope heard kept the claim, so a re-wrap of A's commit heard before A's own copy
+      // held the key and A's own copy was never kept. A SELF copy now takes the place of a FOREIGN copy of the same claim (below);
+      // any other copy of a held claim is a duplicate.
+      if (same != null && (same.envelope != AereEnvelopeClass.FOREIGN || envelope != AereEnvelopeClass.SELF)) {
+        return;
       }
-      if (at.size() >= MAX_RAW_PER_HEIGHT
-          || ofAuthor >= MAX_RAW_PER_AUTHOR_HEIGHT
-          || rawBytesByAuthor.getOrDefault(author, 0L) + size > MAX_RAW_BYTES_PER_AUTHOR
-          || rawBytes + size > MAX_RAW_BYTES) {
+      final RawCounts c = countsIncremental(n, author, envelope, signedKey, aboveHe);
+      final boolean variant = c.variant();
+      final boolean refused;
+      if (variant) {
+        refused =
+            c.ofPayload() >= MAX_RAW_VARIANTS_PER_PAYLOAD
+                || c.variantsOfAuthor() >= MAX_RAW_VARIANTS_PER_AUTHOR
+                || c.variantBytesOfAuthor() + size > MAX_RAW_VARIANT_BYTES_PER_AUTHOR
+                || c.variantsAll() >= MAX_RAW_VARIANTS
+                || c.variantBytesAll() + size > MAX_RAW_VARIANT_BYTES;
+      } else {
+        final boolean foreign = envelope == AereEnvelopeClass.FOREIGN;
+        refused =
+            c.poolAtHeight() >= (foreign ? MAX_RAW_PER_HEIGHT / 2 : MAX_RAW_PER_HEIGHT)
+                || c.ofAuthorClass() >= MAX_RAW_PER_AUTHOR_HEIGHT
+                || c.bytesAuthorClass() + size > MAX_RAW_BYTES_PER_AUTHOR
+                || c.bytesPool() + size > (foreign ? MAX_RAW_BYTES / 2 : MAX_RAW_BYTES);
+      }
+      if (refused) {
         rawRefused.incrementAndGet();
         return;
       }
-      at.put(fp, new Raw(message, author, size));
+      if (same != null) {
+        at.remove(aereKey);
+        tally(n, same, -1);
+        rawBytesByAuthor.merge(same.author, -same.bytes, Long::sum);
+        rawBytes -= same.bytes;
+        rawRoom.incrementAndGet();
+      }
+      final Raw kept = new Raw(message, author, size, envelope, aboveHe, signedKey, variant);
+      if (AerePqEcdsaFree.active(n)) {
+        kept.decoded = decoded;
+        kept.generation = AerePqFinality.verifierGeneration();
+      }
+      at.put(aereKey, kept);
+      tally(n, kept, 1);
       rawBytesByAuthor.merge(author, size, Long::sum);
       rawBytes += size;
+    }
+  }
+
+  private Tally tallyOf(final Object key) {
+    return rawTallies.computeIfAbsent(key, k -> new Tally());
+  }
+
+  private long countOf(final Object key) {
+    final Tally x = rawTallies.get(key);
+    return x == null ? 0L : x.count;
+  }
+
+  private long bytesOf(final Object key) {
+    final Tally x = rawTallies.get(key);
+    return x == null ? 0L : x.bytes;
+  }
+
+  /** R2-1: adds (sign 1) or removes (sign -1) one entry of height n from every tally it belongs to. Called with raw held. */
+  private void tally(final long n, final Raw r, final int sign) {
+    if (r.variant) {
+      final Tally of = tallyOf(new VariantsOf(r.aboveHe, r.author));
+      of.count += sign;
+      of.bytes += sign * r.bytes;
+      final Tally all = tallyOf(new VariantsAll(r.aboveHe));
+      all.count += sign;
+      all.bytes += sign * r.bytes;
+      tallyOf(new AtPayload(n, r.author, r.signedKey)).count += sign;
+      return;
+    }
+    tallyOf(new PoolBytes(r.aboveHe, r.envelope)).bytes += sign * r.bytes;
+    tallyOf(new AuthorBytes(r.aboveHe, r.author, r.envelope)).bytes += sign * r.bytes;
+    tallyOf(new AtPool(n, r.envelope)).count += sign;
+    tallyOf(new AtAuthor(n, r.author, r.envelope)).count += sign;
+    if (r.signedKey != null) {
+      tallyOf(new AtSigned(n, r.author, r.signedKey)).count += sign;
+    }
+  }
+
+  /** R2-1: the counts of one decision, from the tallies, in O(1). Called with raw held. */
+  RawCounts countsIncremental(
+      final long n, final Address author, final int envelope, final Hash signedKey, final boolean aboveHe) {
+    final boolean variant = signedKey != null && countOf(new AtSigned(n, author, signedKey)) > 0;
+    return new RawCounts(
+        variant,
+        variant ? countOf(new AtPayload(n, author, signedKey)) : 0L,
+        countOf(new AtAuthor(n, author, envelope)),
+        countOf(new AtPool(n, envelope)),
+        countOf(new VariantsOf(aboveHe, author)),
+        bytesOf(new VariantsOf(aboveHe, author)),
+        countOf(new VariantsAll(aboveHe)),
+        bytesOf(new VariantsAll(aboveHe)),
+        bytesOf(new AuthorBytes(aboveHe, author, envelope)),
+        bytesOf(new PoolBytes(aboveHe, envelope)));
+  }
+
+  /**
+   * R2-1: the same counts by the full walk keepRaw did until the repair (every entry of every height): the reference of the proof,
+   * and the form the proof's planting puts back. Every entry it visits is counted ({@link #rawEntriesWalked}).
+   */
+  RawCounts countsByWalk(
+      final long n, final Address author, final int envelope, final Hash signedKey, final boolean aboveHe) {
+    synchronized (raw) {
+      final LinkedHashMap<Hash, Raw> at = raw.getOrDefault(n, new LinkedHashMap<>());
+      boolean variant = false;
+      if (signedKey != null) {
+        for (final Raw r : at.values()) {
+          rawEntriesWalked++;
+          if (!r.variant && r.author.equals(author) && signedKey.equals(r.signedKey)) {
+            variant = true;
+            break;
+          }
+        }
+      }
+      long ofPayload = 0;
+      long ofAuthorClass = 0;
+      long poolAtHeight = 0;
+      for (final Raw r : at.values()) {
+        rawEntriesWalked++;
+        if (r.variant) {
+          if (variant && r.author.equals(author) && signedKey.equals(r.signedKey)) {
+            ofPayload++;
+          }
+          continue;
+        }
+        if (r.envelope == envelope) {
+          poolAtHeight++;
+          if (r.author.equals(author)) {
+            ofAuthorClass++;
+          }
+        }
+      }
+      long variantsOfAuthor = 0;
+      long variantsAll = 0;
+      long variantBytesOfAuthor = 0;
+      long variantBytesAll = 0;
+      long bytesAuthorClass = 0;
+      long bytesPool = 0;
+      for (final LinkedHashMap<Hash, Raw> m : raw.values()) {
+        for (final Raw r : m.values()) {
+          rawEntriesWalked++;
+          if (r.aboveHe != aboveHe) {
+            continue;
+          }
+          if (r.variant) {
+            variantsAll++;
+            variantBytesAll += r.bytes;
+            if (r.author.equals(author)) {
+              variantsOfAuthor++;
+              variantBytesOfAuthor += r.bytes;
+            }
+          } else if (r.envelope == envelope) {
+            bytesPool += r.bytes;
+            if (r.author.equals(author)) {
+              bytesAuthorClass += r.bytes;
+            }
+          }
+        }
+      }
+      return new RawCounts(
+          variant,
+          ofPayload,
+          ofAuthorClass,
+          poolAtHeight,
+          variantsOfAuthor,
+          variantBytesOfAuthor,
+          variantsAll,
+          variantBytesAll,
+          bytesAuthorClass,
+          bytesPool);
+    }
+  }
+
+  /**
+   * R2-1, for the proof: the tallies against the full walk on one probe.
+   *
+   * @return the two, equal when the tallies are right
+   */
+  List<RawCounts> countsBothWays(
+      final long n, final Address author, final int envelope, final Hash signedKey, final boolean aboveHe) {
+    synchronized (raw) {
+      return List.of(
+          countsIncremental(n, author, envelope, signedKey, aboveHe),
+          countsByWalk(n, author, envelope, signedKey, aboveHe));
+    }
+  }
+
+  /**
+   * R2-1, for the proof: entries visited by a walk since the start (zero while keepRaw reads the tallies).
+   *
+   * @return the count
+   */
+  long rawEntriesWalked() {
+    synchronized (raw) {
+      return rawEntriesWalked;
+    }
+  }
+
+  /**
+   * R2-4, for the proof: envelope classes computed by keepRaw since the start.
+   *
+   * @return the count
+   */
+  long rawClassComputations() {
+    return rawClassComputations;
+  }
+
+  /**
+   * R2-1, for the proof: the probes a store holds (every (height, author, class, signed part, side) of an entry), so the proof can
+   * compare the two ways on every tally that exists.
+   *
+   * @return one probe per entry: height, author, class, signed key (or null), side
+   */
+  List<Object[]> rawProbes() {
+    synchronized (raw) {
+      final List<Object[]> out = new ArrayList<>();
+      for (final Map.Entry<Long, LinkedHashMap<Hash, Raw>> e : raw.entrySet()) {
+        for (final Raw r : e.getValue().values()) {
+          out.add(new Object[] {e.getKey(), r.author, r.envelope, r.signedKey, r.aboveHe});
+        }
+      }
+      return out;
+    }
+  }
+
+  /**
+   * AERE stage E (b), E07 (2026-11-08; AIP-22 10.6, the raw store from H_e; 10.11 (3) "1,000 validly re-signed variants of ONE
+   * claim of B occupy exactly one place"): the deduplication key of the raw store from H_e, the SEALED CLAIM of a message the
+   * decoder admitted (its outer seals verified, so its author is the row): every byte its seals cover except the seal bytes
+   * themselves, that is the payload without the signature of its Falcon-512 seal (its index stays), without the signatures of the
+   * extras (their scheme and index stay), and without the slot (the wire seal, or 65 zero bytes), with every element after the
+   * signed data as received (a Proposal's lists, a RoundChange's block, BAL and prepares). The author's randomized re-signatures
+   * of one claim are therefore one key; its distinct claims are distinct keys, all under its per-author bound. A frame that
+   * cannot be read this way is keyed on its raw bytes.
+   *
+   * @param author the verified author
+   * @param decoded the admitted message
+   * @param message the frame
+   * @return the key
+   */
+  static Hash sealedClaimKey(final Address author, final BftMessage<?> decoded, final QbftMessage message) {
+    try {
+      final int code = message.getData().getCode();
+      final int unsealedItems = code == QbftV1.PROPOSAL || code == QbftV1.COMMIT ? 4 : 3;
+      final List<Bytes> parts = new ArrayList<>();
+      parts.add(Bytes.ofUnsignedInt(code));
+      parts.add(author.getBytes());
+      final RLPInput in = RLP.input(message.getData().getData());
+      in.enterList();
+      final boolean wrapped = code == QbftV1.PROPOSAL || code == QbftV1.ROUND_CHANGE;
+      if (wrapped) {
+        in.enterList();
+      }
+      final RLPInput payload = in.readAsRlp();
+      payload.enterList();
+      for (int i = 0; i < unsealedItems; i++) {
+        parts.add(payload.readAsRlp().raw());
+      }
+      final Object p = decoded.getSignedPayload().getPayload();
+      if (p instanceof org.hyperledger.besu.consensus.common.bft.PqSealed sealed) {
+        parts.add(Bytes.ofUnsignedInt(sealed.getFalconSeal().map(s -> s.getValidatorIndex()).orElse(-1)));
+      }
+      if (p instanceof org.hyperledger.besu.consensus.qbft.core.payload.CommitPayload commit) {
+        for (final org.hyperledger.besu.consensus.common.bft.SchemeSeal extra : commit.getExtraSeals()) {
+          parts.add(Bytes.of(extra.getSchemeWireId()));
+          parts.add(Bytes.ofUnsignedInt(extra.getValidatorIndex()));
+        }
+      }
+      if (wrapped) {
+        in.leaveListLenient();
+        while (!in.isEndOfCurrentList()) {
+          parts.add(in.readAsRlp().raw());
+        }
+      }
+      // every part framed by its length, so two different splits of the same bytes never give one key
+      final List<Bytes> framed = new ArrayList<>(parts.size() * 2);
+      for (final Bytes part : parts) {
+        framed.add(Bytes.ofUnsignedInt(part.size()));
+        framed.add(part);
+      }
+      return Hash.hash(Bytes.concatenate(framed.toArray(new Bytes[0])));
+    } catch (final RuntimeException e) {
+      return Hash.hash(Bytes.concatenate(author.getBytes(), fingerprint(message).getBytes()));
+    }
+  }
+
+  /**
+   * E04 (13 (b)): the deduplication key of the raw store, the frame WITHOUT its envelope signature, with the author: for a Prepare
+   * or Commit the payload of its signed data; for a Proposal or RoundChange the payload of its signed data and every element after
+   * it (the lists, the block, the BAL). A frame that cannot be read this way is keyed on its raw bytes.
+   */
+  static Hash unsignedKey(final Address author, final QbftMessage message) {
+    try {
+      final int code = message.getData().getCode();
+      final RLPInput in = RLP.input(message.getData().getData());
+      final List<Bytes> parts = new ArrayList<>();
+      parts.add(Bytes.ofUnsignedInt(code));
+      parts.add(author.getBytes());
+      if (code == QbftV1.PROPOSAL || code == QbftV1.ROUND_CHANGE) {
+        in.enterList();
+        in.enterList();
+        parts.add(in.readAsRlp().raw());
+        in.leaveListLenient();
+        while (!in.isEndOfCurrentList()) {
+          parts.add(in.readAsRlp().raw());
+        }
+      } else {
+        in.enterList();
+        parts.add(in.readAsRlp().raw());
+      }
+      return Hash.hash(Bytes.concatenate(parts.toArray(new Bytes[0])));
+    } catch (final RuntimeException e) {
+      return Hash.hash(Bytes.concatenate(author.getBytes(), fingerprint(message).getBytes()));
+    }
+  }
+
+  /**
+   * E04: raw messages held at a height for an author, outside the variants place (proofs and diagnostics).
+   *
+   * @param n the height
+   * @param author the author
+   * @param envelope the class, or -1 for both
+   * @return the count
+   */
+  public int rawHeld(final long n, final Address author, final int envelope) {
+    synchronized (raw) {
+      int c = 0;
+      for (final Raw r : raw.getOrDefault(n, new LinkedHashMap<>()).values()) {
+        if (!r.variant && r.author.equals(author) && (envelope < 0 || r.envelope == envelope)) {
+          c++;
+        }
+      }
+      return c;
+    }
+  }
+
+  /**
+   * E04: bytes of raw messages held, all heights, pools and sides of H_e together (proofs and diagnostics).
+   *
+   * @return the bytes
+   */
+  public long rawBytesHeld() {
+    synchronized (raw) {
+      return rawBytes;
+    }
+  }
+
+  /**
+   * E04: raw messages held in the variants place at a height (proofs and diagnostics).
+   *
+   * @param n the height
+   * @return the count
+   */
+  public int rawVariants(final long n) {
+    synchronized (raw) {
+      int c = 0;
+      for (final Raw r : raw.getOrDefault(n, new LinkedHashMap<>()).values()) {
+        if (r.variant) {
+          c++;
+        }
+      }
+      return c;
     }
   }
 
@@ -1375,13 +1962,17 @@ public final class AereDecidedConsensus extends AereDecidedHook {
   private void recountRaw() {
     long total = 0;
     rawBytesByAuthor.clear();
-    for (final LinkedHashMap<Hash, Raw> m : raw.values()) {
-      for (final Raw r : m.values()) {
+    rawTallies.clear();
+    for (final Map.Entry<Long, LinkedHashMap<Hash, Raw>> e : raw.entrySet()) {
+      for (final Raw r : e.getValue().values()) {
         total += r.bytes;
         rawBytesByAuthor.merge(r.author, r.bytes, Long::sum);
+        tally(e.getKey(), r, 1);
       }
     }
     rawBytes = total;
+    // R1-1: room may have freed; a copy refused by a quota is judged again
+    rawRoom.incrementAndGet();
   }
 
   private Hash onchainOf(final QbftBlock block) {

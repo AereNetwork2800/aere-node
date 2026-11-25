@@ -401,9 +401,16 @@ public final class AerePqIdentity {
    *
    * @param recovered the recovered address
    * @param height the height the message or seal is for
-   * @return the id from H_id (when a row links the address), the address otherwise
+   * @return the id from H_id (when a row links the address), the address otherwise; null when the
+   *     signature did not recover (recovered is null), at every height
    */
   public static Address author(final Address recovered, final long height) {
+    // AERE D-620 (2026-11-19, GHSA-pvgm-f647-f7vc, GHSA-2vfg-f2fr-2jrv): a signature that does not recover to a public key has no
+    // author at any height. Null stays null, so the upstream null checks refuse the commit seal (BftCommitSealsValidationRule) or the
+    // message; from H_id the lookup below dereferenced it and threw first, inside getCommitters, before those checks could see it.
+    if (recovered == null) {
+      return null;
+    }
     if (!active(height)) {
       return recovered;
     }
@@ -419,6 +426,15 @@ public final class AerePqIdentity {
    * links this address names the id, and that id must still be registered in the epoch in force (a
    * removed id's old link means nothing). A new id that never carried a link has no ECDSA author, so
    * its classical messages cannot count before stage 4: stated in the plan (9.5), not hidden.
+   *
+   * <p>CORRECTED 2026-11-01 (AIP-22 stage E, draft 10.9 "Key registration", package E06): "until stage 4" above says
+   * too little. The link is required for a COMMIT until H_e (stage E): from H_fin a commit has an author only when the
+   * id of its index is the id its ECDSA commit seal's signer resolves to here ({@code AerePqFinality.authorFromSeal}),
+   * so a row without a link has no commit vote below H_e. And it is required for the OWN identity at every height, with
+   * no stage boundary: {@link #local} and {@link #isLocal} judge this node by the id its node key resolves to here, so
+   * a row without a link (or a node left on a node key whose link a newer epoch replaced) does not recognize itself in
+   * the set. The startup guard KEY-NEXT-02 refuses such a node instead of skipping it ({@code
+   * FalconSealSupport.keyNext02IdentityRefusal}). The rule of this method is unchanged; only its description was short.
    */
   private static Optional<byte[]> idOfEcdsa(final byte[] address, final long height) {
     final Config c = config;
@@ -444,6 +460,34 @@ public final class AerePqIdentity {
         if (r.ecdsaAddress() != null) {
           relinked.add(Bytes.wrap(r.id()));
         }
+      }
+    }
+    return Optional.empty();
+  }
+
+  /**
+   * The ECDSA address whose link names an id at a height (E14, 2026-11-17, for the end height of stage E, AERE-PQC-E-07):
+   * the link of the most recent epoch at or below the height whose row for the id carries one, kept only when {@link
+   * #idOfEcdsa} resolves that address back to the id there (so a link a newer epoch gave to another id, or an id not in the
+   * epoch in force, is no link). The one rule is {@link #idOfEcdsa}; this only names the address it would accept.
+   *
+   * @param id the id (20 bytes)
+   * @param height the height
+   * @return the linked address, empty when the id has no ECDSA link at the height (or nothing is armed)
+   */
+  public static Optional<Address> linkedEcdsaOf(final byte[] id, final long height) {
+    final Config c = config;
+    if (c == null || id == null) {
+      return Optional.empty();
+    }
+    for (final PqRegistryV3.Registry e : c.epochs().headMap(height, true).descendingMap().values()) {
+      final Optional<PqRegistryV3.Row> r = e.rowOf(id);
+      if (r.isPresent() && r.get().ecdsaAddress() != null) {
+        final byte[] a = r.get().ecdsaAddress();
+        final Optional<byte[]> back = idOfEcdsa(a, height);
+        return back.isPresent() && java.util.Arrays.equals(back.get(), id)
+            ? Optional.of(Address.wrap(Bytes.wrap(a)))
+            : Optional.empty();
       }
     }
     return Optional.empty();

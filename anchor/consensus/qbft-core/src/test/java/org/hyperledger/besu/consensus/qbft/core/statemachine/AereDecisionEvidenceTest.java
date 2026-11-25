@@ -1,56 +1,48 @@
-/* AERE D-412 / capul decis, pasul 1: proba P2 a colectorului de dovezi (AereDecisionEvidence).
+/* AERE D-412 / the decided head, step 1: test P2 of the evidence collector (AereDecisionEvidence).
  *
- * O proba pe proprietate, si fiecare are plantarea ei (cap-decis-besu/planteaza-pasul1.py):
- *  - q1FoundUnderTheDigestOfItsRound: Q1 la runda 1 se gaseste sub digest_1 (runda inclusa), nu sub
- *    amprenta de pe lant; commit-urile fara bloc cunoscut nu ocupa niciun loc numarat pana nu sunt
- *    verificate. Plantarea "numai onchain" -> 0 din Q.
- *  - indexClaimsTakeNoSlot: X (o cheie) trimite INAINTEA cinstitilor commit-uri care revendica
- *    indexurile PQ ale altora (cu sigiliile lor adevarate copiate) si isi umple propriul loc: nu ia
- *    niciun loc, nu scoate niciun vot cinstit, isi tine cel mult MAX_PER_AUTHOR intrari. Plantarea
- *    "refuzul ignorat" -> ROSU.
- *  - floodIsBoundedAndNeverTouchesTheSealCache: 100.000 de commit-uri: plafonul tine, iar
- *    PqSealCache (entryCount, highestSeen) si dosarul lui de persistenta raman neatinse. Plantarea
- *    "rutare prin record" -> ROSU.
- *  - eachMessageIsVerifiedOnce: un commit refuzat, re-difuzat de cinci ori, se verifica o data; a doua
- *    judecata face 0 verificari. Plantarea "fara memo" -> ROSU.
- *  - childSetIsTheSetAfterTheBlock: Q2 numara in set(c) = setul DUPA b, nu in setul scris in b.
- *    Plantarea "getValidatorsForBlock(b)" -> ROSU.
- *  - childNeedsFPlusOne: Q2 cu f commit-uri NU, cu f+1 DA (si pe drumul copilului stocat). Plantarea
- *    "pragul Q2 = f" -> ROSU.
- *  - (anchorEvidenceIsOffBelowFPlusOne a fost RETRASA 2026-10-01, teza Q3, D-470: Q3 nu se mai judeca in colector;
- *    raspunsul unic e AereCertifiedDecision, masurat de AereCertifiedDecisionTest, cu plantarile lui.)
- *  - ancestryIsOnTheParentPath: Q4 numai pe drumul parentHash. Plantarea "numai inaltimea" -> ROSU.
- *  - retainsTheProofForTheEcho / windowIsDecidedPlusW: retinerea pentru ecou si fereastra (D, D+W].
- * Adaugate 2026-09-30, dupa revizuire, fiecare cu plantarea ei:
- *  - aCopiedCommitSealCannotShadowTheHonestVote: in regimul REAL de la H_fin, X copiaza sigiliul de
- *    commit al lui A si trimite INAINTE o copie cu alta runda si copii cu sigiliu Falcon gunoi; blocul
- *    e cunoscut doar ca stocat; votul lui A se numara. Plantarile "umbrire pe (n, autor, digest)" si
- *    "clasa plicului ignorata" -> ROSU.
- *  - aRegistryRefusalIsRetriedInTheNextGeneration: registrul PENDING refuza, apoi se activeaza; acelasi
- *    mesaj, retrimis, se numara. Plantarea "memo pe refuz" -> ROSU.
- *  - verificationsPerAuthorAreBounded: X propune un bloc si trimite commit-uri pe el la rundele 0..99:
- *    verificarile si inlocuirile de runda raman plafonate. Plantarea "plafon scos" -> ROSU.
- *  - proposalBytesAreBounded: X inunda cu propuneri de 1 MiB; octetii lui si totalul raman plafonate,
- *    iar propunerea unui cinstit inca intra si da Q2. Plantarea "plafon de octeti scos" -> ROSU.
- *  - anIndexClaimIsNoSlotWithoutEnforcement: fara impunere, X revendica indexurile 0 si 1: nicio
- *    dovada Q1 din X plus un singur cinstit. Plantarea "locul dupa index" -> ROSU.
- *  - q1NeedsOneRound: 2 voturi la runda 0 plus 1 la runda 1 nu fac Q1. Plantarea "uniune peste
- *    runde" -> ROSU.
- *  - q1CountsInTheSetAfterTheParent: set(b) e setul de dupa PARINTE. Plantarea "setul de dupa b"
- *    -> ROSU.
- *  - q1UnderTheAnchorForm: cu ancora armata, sigiliul PQ numarat e cel peste forma de ancora; unul
- *    peste digestul simplu nu se numara.
- * Adaugate 2026-09-30, a doua revizuire:
- *  - refusedVariantsDoNotFreeTheirPlace: cota de variante se numara pe ce s-a ADMIS vreodata, nu pe
- *    ce inca asteapta; 100 de plicuri noi ale aceluiasi commit refuzat de mesaj (dupa o verificare
- *    Falcon) costa MAX_VARIANTS predicate pe clasa, iar dupa ce ambele clase sunt pline nici macar
- *    recuperarile ECDSA ale clasei plicului nu se mai fac. Plantarile "varianta eliberata la refuz"
- *    si "clasificare inainte de cota" -> ROSU;
- *  - indexClaimsTakeNoSlot cere acum si numarul exact: MAX_VARIANTS refuzuri, restul aruncat;
- *  - fereastra (D, D+W] si retinerea/curatarea au plantarile lor (fereastra-fara-capat,
- *    fereastra-fara-podea, retinere-oprita, retinere-fara-curatare, curatare-fara-d);
- *  - aBlockProposedWithAnotherRoundHasNoCommitAuthor: partea ei din colector e filtrul de admitere (un commit FARA autor se
- *    arunca); plantarea "admitere-ignorata" -> ROSU. Partea "nu are autor" e a lui AerePqFinality, nu a pasului 1. */
+ * One test per property, each with its own planting (an internal planting tool; the planting ids are quoted):
+ *  - q1FoundUnderTheDigestOfItsRound: Q1 at round 1 is found under digest_1 (round included), not under the on-chain hash;
+ *    commits without a known block take no counted slot until they are verified. Planting "numai-onchain" -> 0 of Q.
+ *  - indexClaimsTakeNoSlot: X (one key) sends, BEFORE the honest ones, commits that claim the PQ indices of others (with their
+ *    real seals copied) and fills its own slot: it takes no slot, evicts no honest vote, keeps at most MAX_PER_AUTHOR entries.
+ *    Planting "refuz-ignorat" -> RED.
+ *  - floodIsBoundedAndNeverTouchesTheSealCache: 100,000 commits: the cap holds, and PqSealCache (entryCount, highestSeen) and its
+ *    persistence directory stay untouched. Planting "rutare-prin-record" -> RED.
+ *  - eachMessageIsVerifiedOnce: a refused commit, re-broadcast five times, is verified once; the second judgement does 0
+ *    verifications. Planting "fara-memo" -> RED.
+ *  - childSetIsTheSetAfterTheBlock: Q2 counts in set(c) = the set AFTER b, not in the set written in b.
+ *    Planting "set-scris-in-b" (getValidatorsForBlock(b)) -> RED.
+ *  - childNeedsFPlusOne: Q2 with f commits NO, with f+1 YES (also on the stored-child path). Planting "prag-q2-f" -> RED.
+ *  - (anchorEvidenceIsOffBelowFPlusOne was RETIRED on 2026-10-01, thesis Q3, D-470: Q3 is no longer judged in the collector;
+ *    the single answer is AereCertifiedDecision, measured by AereCertifiedDecisionTest, with its own plantings.)
+ *  - ancestryIsOnTheParentPath: Q4 only on the parentHash path. Planting "numai-inaltimea" -> RED.
+ *  - retainsTheProofForTheEcho / windowIsDecidedPlusW: the retention for the echo and the window (D, D+W].
+ * Added 2026-09-30, after review, each with its own planting:
+ *  - aCopiedCommitSealCannotShadowTheHonestVote: in the REAL regime from H_fin, X copies A's commit seal and sends FIRST a copy
+ *    with another round and copies with a garbage Falcon seal; the block is known only as stored; A's vote is counted. Plantings
+ *    "umbrire-pe-digest" (shadowing on (n, author, digest)) and "clasa-ignorata" (the envelope class ignored) -> RED.
+ *  - aRegistryRefusalIsRetriedInTheNextGeneration: the PENDING registry refuses, then activates; the same message, sent again, is
+ *    counted. Planting "memo-pe-refuz" -> RED.
+ *  - verificationsPerAuthorAreBounded: X proposes a block and sends commits on it at rounds 0..99: the verifications and the
+ *    round replacements stay capped. Planting "plafon-verificari" (cap removed) -> RED.
+ *  - proposalBytesAreBounded: X floods with 1 MiB proposals; its bytes and the total stay capped, and an honest proposal still
+ *    gets in and gives Q2. Planting "plafon-octeti" (byte cap removed) -> RED.
+ *  - anIndexClaimIsNoSlotWithoutEnforcement: without enforcement, X claims indices 0 and 1: no Q1 proof from X plus a single
+ *    honest validator. Planting "loc-dupa-index" (the slot by index) -> RED.
+ *  - q1NeedsOneRound: 2 votes at round 0 plus 1 at round 1 do not make Q1. Planting "uniune-peste-runde" -> RED.
+ *  - q1CountsInTheSetAfterTheParent: set(b) is the set after the PARENT. Planting "set-q1-dupa-b" -> RED.
+ *  - q1UnderTheAnchorForm: with the anchor armed, the PQ seal counted is the one over the anchor form; one over the plain digest
+ *    is not counted.
+ * Added 2026-09-30, second review:
+ *  - refusedVariantsDoNotFreeTheirPlace: the variant quota counts what was EVER admitted, not what is still waiting; 100 new
+ *    envelopes of the same commit refused by message (after one Falcon verification) cost MAX_VARIANTS predicates per class, and
+ *    once both classes are full not even the ECDSA recoveries of the envelope class are done. Plantings
+ *    "varianta-eliberata-la-refuz" and "clasificare-inainte-de-cota" -> RED;
+ *  - indexClaimsTakeNoSlot now also requires the exact count: MAX_VARIANTS refusals, the rest dropped;
+ *  - the window (D, D+W] and the retention/pruning have their plantings ("fereastra-fara-capat", "fereastra-fara-podea",
+ *    "retinere-oprita", "retinere-fara-curatare", "curatare-fara-d");
+ *  - aBlockProposedWithAnotherRoundHasNoCommitAuthor: its part in the collector is the admission filter (a commit WITHOUT an
+ *    author is dropped); planting "admitere-ignorata" -> RED. The "has no author" part belongs to AerePqFinality, not to step 1. */
 package org.hyperledger.besu.consensus.qbft.core.statemachine;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -473,32 +465,93 @@ public class AereDecisionEvidenceTest {
     assertThat(ev.classifications())
         .as("SELF: the other class still had room, so every message paid the two envelope recoveries")
         .isEqualTo(copies);
-    // FOREIGN: X's envelope over A's commit seal, same (round, digest): refused by the message at the ECDSA check
+    // AERE E04 (2026-11-04, AIP-22 10.6 entry 9, the ONE class function AereEnvelopeClass.of): this proof runs BELOW H_fin (no
+    // finality installed), where the author of a commit is its envelope's signer. X's envelope over A's commit seal is therefore
+    // X's OWN message: the old commit-only predicate (envelope signer == commit seal signer) gave it FOREIGN, a second quota of
+    // X's own messages; the one function gives it SELF (the written difference of entry 9: it only moves the author's own copy
+    // between its two classes). So below H_fin X has ONE budget per (round, digest): its copies are refused at the SELF quota
+    // before any verification, and the FOREIGN class of an author with an authored envelope is not reachable here, so the cheap
+    // guard (both classes full) does not drop them before classification (each still costs the classification, never a
+    // verification). The FOREIGN class is proved where it exists, from H_fin: AereE04EnvelopeClassTest, AereE04RawStoreTest,
+    // AereD454RoundStateTest. Until this date the assertions below were verifications 2 x max (a FOREIGN budget for X) and
+    // classifications copies + max.
     final Commit ofA = fx.honest(0, bx, 0);
     for (int k = 0; k < copies; k++) {
       assertThat(ev.observeCommit(fx.copyOf(ofA, 3, 0, Optional.of(new FalconSeal(3, garbage(64, k))))))
-          .as("FOREIGN variant %d is refused, never counted", k)
+          .as("X's copy %d is refused, never counted", k)
           .isFalse();
     }
-    assertThat(ev.verifications()).as("FOREIGN: its own class, its own MAX_VARIANTS").isEqualTo(2L * max);
-    assertThat(fx.pqVerifyCalls()).as("the FOREIGN copies never reach a Falcon verification").isEqualTo(max);
-    assertThat(ev.classifications()).as("FOREIGN: recovered only while its class had room").isEqualTo(copies + max);
-    // both classes are full for this (round, digest): nothing more is verified, and nothing more is even classified
+    assertThat(ev.verifications()).as("below H_fin X's copies share X's one budget: nothing more verified").isEqualTo((long) max);
+    assertThat(fx.pqVerifyCalls()).as("the copies never reach a Falcon verification").isEqualTo(max);
+    assertThat(ev.classifications()).as("each copy classified once, then refused at X's full SELF quota").isEqualTo(2L * copies);
     for (int k = 0; k < copies; k++) {
       ev.observeCommit(fx.commit(3, bx, 0, 3, 3, List.of(slhOfIndex(2, copies + k))));
       ev.observeCommit(fx.copyOf(ofA, 3, 0, Optional.of(new FalconSeal(3, garbage(64, copies + k)))));
     }
-    assertThat(ev.classifications())
-        .as("no class has room: dropped before the two ECDSA recoveries")
-        .isEqualTo(copies + max);
-    assertThat(ev.verifications()).isEqualTo(2L * max);
+    assertThat(ev.verifications()).as("nothing more is verified").isEqualTo((long) max);
     assertThat(fx.pqVerifyCalls()).isEqualTo(max);
     assertThat(ev.entriesOf(fx.address(3))).as("nothing of X is held: every admitted variant was refused").isZero();
     // X's budget is X's: A's own message on the same block still reaches the predicate (and is refused only for its own
     // missing SLH-DSA seal, which this enforcement demands of everybody)
     ev.observeCommit(ofA);
-    assertThat(ev.verifications()).as("A's message is judged").isEqualTo(2L * max + 1);
+    assertThat(ev.verifications()).as("A's message is judged").isEqualTo(max + 1L);
     assertThat(fx.pqVerifyCalls()).as("A's Falcon seal is verified").isEqualTo(max + 1L);
+  }
+
+  /**
+   * AERE E04 (2026-11-04): the FOREIGN half of {@link #refusedVariantsDoNotFreeTheirPlace}, MOVED to H_fin, the position where the one
+   * class function (AereEnvelopeClass.of) still gives an author two classes. Below H_fin the author of a commit is its envelope's
+   * signer, so an author's own messages are all SELF and that proof can no longer express a second class: the D-412 plantings
+   * "clasa-ignorata" and "clasificare-inainte-de-cota" (the same tool) stayed GREEN on it after E04 (revived mutants, measured on
+   * the E04 proof run of 2026-11-04). Here X's own commit (its commit seal, its index) in node 0's envelope is X's FOREIGN message,
+   * with its own MAX_VARIANTS; both classes full, nothing more is even classified.
+   */
+  @Test
+  public void refusedVariantsDoNotFreeTheirPlaceFromHFin() {
+    final AereD412Fixture fx = new AereD412Fixture(4, true);
+    fx.installFinality();
+    final List<Address> all = fx.addresses(0, 1, 2, 3);
+    final AereDecisionEvidence ev = collector(fx, sets(Map.of(), all, all), fx.hybridArmed());
+    final TBlock bx = new TBlock(N, P, Bytes.of(0x3c), 0);
+    assertThat(ev.observeProposedBlock(fx.address(3), bx, Optional.empty())).isTrue();
+    final int copies = 100;
+    final int max = AereDecisionEvidence.MAX_VARIANTS;
+    for (int k = 0; k < copies; k++) {
+      assertThat(ev.observeCommit(fx.commit(3, bx, 0, 3, 3, List.of(slhOfIndex(2, k)))))
+          .as("SELF variant %d is refused, never counted", k)
+          .isFalse();
+    }
+    assertThat(ev.verifications()).as("SELF: one (round, digest), its MAX_VARIANTS").isEqualTo((long) max);
+    assertThat(ev.classifications()).as("SELF: the other class still had room").isEqualTo((long) copies);
+    // X's commit seal and X's valid Falcon seal in node 0's envelope, each new by an SLH-DSA seal of ANOTHER index (2): refused by
+    // the message after its Falcon seal is verified, as the SELF variants (measured: a copy WITHOUT that seal is X's genuine vote and
+    // is counted, so it would express no refused variant)
+    final Commit ofX = fx.commit(3, bx, 0, 3, 3, List.of());
+    final java.util.function.IntFunction<Commit> foreignOfX =
+        k ->
+            fx.nodes
+                .getMessageFactory(0)
+                .createCommit(
+                    ofX.getRoundIdentifier(), ofX.getDigest(), ofX.getCommitSeal(), ofX.getFalconSeal(), List.of(slhOfIndex(2, k)));
+    final Commit probe = foreignOfX.apply(0);
+    assertThat(probe.getAuthor()).as("precondition: from H_fin the copy is X's").isEqualTo(fx.address(3));
+    assertThat(AereEnvelopeClass.of(probe)).as("precondition: in node 0's envelope it is X's FOREIGN").isEqualTo(AereEnvelopeClass.FOREIGN);
+    for (int k = 0; k < copies; k++) {
+      assertThat(ev.observeCommit(foreignOfX.apply(copies * 4 + k)))
+          .as("FOREIGN variant %d is refused, never counted", k)
+          .isFalse();
+    }
+    assertThat(ev.verifications()).as("FOREIGN: its own class, its own MAX_VARIANTS").isEqualTo(2L * max);
+    assertThat(ev.classifications()).as("FOREIGN: classified only while its class had room").isEqualTo((long) copies + max);
+    for (int k = 0; k < copies; k++) {
+      ev.observeCommit(fx.commit(3, bx, 0, 3, 3, List.of(slhOfIndex(2, copies + k))));
+      ev.observeCommit(foreignOfX.apply(copies * 5 + k));
+    }
+    assertThat(ev.classifications())
+        .as("no class has room: dropped before the envelope recovery")
+        .isEqualTo((long) copies + max);
+    assertThat(ev.verifications()).isEqualTo(2L * max);
+    assertThat(ev.entriesOf(fx.address(3))).as("nothing of X is held: every admitted variant was refused").isZero();
   }
 
   private static SchemeSeal slhOfIndex(final int index, final int k) {

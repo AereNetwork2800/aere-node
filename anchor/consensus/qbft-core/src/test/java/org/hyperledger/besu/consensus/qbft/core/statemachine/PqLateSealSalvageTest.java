@@ -38,6 +38,7 @@ import org.hyperledger.besu.consensus.qbft.core.types.QbftGossiper;
 import org.hyperledger.besu.consensus.qbft.core.types.QbftMessage;
 import org.hyperledger.besu.datatypes.Address;
 import org.hyperledger.besu.datatypes.Hash;
+import org.hyperledger.besu.ethereum.p2p.rlpx.wire.MessageData;
 
 import java.util.List;
 import java.util.Optional;
@@ -102,7 +103,7 @@ public class PqLateSealSalvageTest {
     when(blockHeightManager.getParentBlockHeader()).thenReturn(chainHeadBlockHeader);
     when(blockHeightManager.getChainHeight()).thenReturn(HEAD + 1);
     when(qbftFinalState.isLocalNodeValidator()).thenReturn(true);
-    when(messageTracker.hasSeenMessage(any())).thenReturn(false);
+    when(messageTracker.hasSeenMessage(any(MessageData.class))).thenReturn(false);
     qbftController =
         new QbftController(
             blockChain,

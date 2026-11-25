@@ -171,7 +171,9 @@ and 50 files had never been published at all. That is fixed at the root rather t
 `aerenew/publish-bundle/stage-anchor.cjs` in the operator repository derives this directory from the authoritative overlay, refuses
 to run if the two files this README tells you to read first are missing, deletes what we removed
 rather than letting the published set grow monotonically, and stops on the secret-scanner's verdict
-instead of around it. The per-file SHA-256 list is in `MANIFEST-sha256.txt`.
+instead of around it. The per-file SHA-256 list is in `MANIFEST-sha256.txt`. `PROVENANCE.md` names, by path, every
+file here that exists in upstream Besu at the base commit (as changed by the patches): their tests keep upstream's
+fixtures, such as example hosts, other operators' public enode URLs and development keys, none of them ours.
 
 **Three of the files in the overlay are not here, and it is the same three every time**: the
 negative-control harnesses. They plant a defect on purpose to prove a guard can fail, so they are a

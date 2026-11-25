@@ -20,6 +20,8 @@
  */
 package org.hyperledger.besu.consensus.qbft.core.payload;
 
+import org.hyperledger.besu.consensus.common.bft.AerePqEcdsaFree;
+import org.hyperledger.besu.consensus.common.bft.AereWireSeal;
 import org.hyperledger.besu.consensus.common.bft.ConsensusRoundIdentifier;
 import org.hyperledger.besu.consensus.common.bft.FalconSeal;
 import org.hyperledger.besu.consensus.common.bft.PqAnchor;
@@ -140,7 +142,22 @@ public class ProposalPayload extends QbftPayload implements PqSealed {
     rlpInput.enterList();
     final ConsensusRoundIdentifier roundIdentifier = readConsensusRound(rlpInput);
     final QbftBlock proposedBlock = blockEncoder.readFrom(rlpInput);
+    // AERE stage E (b), E07 (2026-11-08; AIP-22 10.5, "The grammar from H_e"): chosen by the payload height, decoded first. From
+    // H_e the payload is exactly [seq, round, block, BAL, falconSeal]: the BAL slot is present and 0x80 (EIP-7928 is active for
+    // no block any chain configuration of ours carries; the judgement of the block's own spec, 10.5, is not wired here and is
+    // named in the E07 report), and the proposer's seal is mandatory. Below H_e the grammar is today's.
+    final boolean aereEcdsaFree = AerePqEcdsaFree.active(roundIdentifier.getSequenceNumber());
+    if (aereEcdsaFree && (rlpInput.isEndOfCurrentList() || !rlpInput.nextIsNull())) {
+      throw AereWireSeal.form(
+          AereWireSeal.CODE_GRAMMAR,
+          "the BAL slot of a proposal at height " + roundIdentifier.getSequenceNumber() + " is not 0x80");
+    }
     final Optional<BlockAccessList> blockAccessList = readBlockAccessList(rlpInput);
+    if (aereEcdsaFree && rlpInput.isEndOfCurrentList()) {
+      throw AereWireSeal.form(
+          AereWireSeal.CODE_GRAMMAR,
+          "a proposal at height " + roundIdentifier.getSequenceNumber() + " carries no Falcon-512 seal (4 elements)");
+    }
 
     // AERE PQ: the OPTIONAL proposer seal [index, signature]. A proposal without one ends the list
     // here and decodes to Optional.empty(), so the upstream shapes stay untouched. When a fifth

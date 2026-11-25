@@ -38,6 +38,7 @@ import org.hyperledger.besu.consensus.qbft.core.types.QbftGossiper;
 import org.hyperledger.besu.consensus.qbft.core.types.QbftMessage;
 import org.hyperledger.besu.datatypes.Address;
 import org.hyperledger.besu.datatypes.Hash;
+import org.hyperledger.besu.ethereum.p2p.rlpx.wire.MessageData;
 
 import java.util.Map;
 import java.util.Optional;
@@ -112,7 +113,7 @@ public class AereLateSalvageRoundTest {
     when(blockHeightManager.getParentBlockHeader()).thenReturn(chainHeadBlockHeader);
     when(blockHeightManager.getChainHeight()).thenReturn(HEAD + 1);
     when(qbftFinalState.isLocalNodeValidator()).thenReturn(true);
-    when(messageTracker.hasSeenMessage(any())).thenReturn(false);
+    when(messageTracker.hasSeenMessage(any(MessageData.class))).thenReturn(false);
     qbftController =
         new QbftController(
             blockChain,
@@ -161,9 +162,14 @@ public class AereLateSalvageRoundTest {
     assertThat(PqSealCache.instance().sealsFor(HEAD, HEAD_HASH, 2))
         .as("nor under round 2 directly: its digest is the head's digest AT 2, which the controller cannot check")
         .isEmpty();
+    // AERE E04 (2026-11-04; AIP-22 10.6 entry 13, the D-227 pending store): the seal of this fixture (0x29aabbcc) does not verify
+    // at round 2 over the head block, and from E04 a late seal of round > 0 is verified at its round BEFORE it may take a pending
+    // place (a copy relabelled with another round, or one carrying garbage seal bytes, took A's place before). Until this date this
+    // line asserted that the unverified seal is held aside (1). The positive half (a seal that verifies is held aside) is not
+    // proved in this class, which has no registry: NEMASURAT here, written in the E04 report.
     assertThat(PqSealCache.instance().pendingCount())
-        .as("it is held aside under the digest it names, for the producer to resolve")
-        .isEqualTo(1);
+        .as("an unverifiable late seal takes no pending place")
+        .isZero();
   }
 
   @Test
@@ -173,7 +179,9 @@ public class AereLateSalvageRoundTest {
     assertThat(PqSealCache.instance().sealsFor(HEAD, HEAD_HASH, 0))
         .as("AERE-R1B-SALVARE: round 2 claiming the round-0 digest still does not reach round 0")
         .isEmpty();
-    assertThat(PqSealCache.instance().pendingCount()).isEqualTo(1);
+    // AERE E04 (2026-11-04, D-227 pending store): the fixture's seal does not verify at round 2, so it is not held aside either
+    // (until this date: 1)
+    assertThat(PqSealCache.instance().pendingCount()).isZero();
   }
 
   @Test

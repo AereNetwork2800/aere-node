@@ -58,4 +58,14 @@ public interface PqSealed {
   default Optional<Address> commitSealSigner() {
     return Optional.empty();
   }
+
+  /**
+   * AERE stage E (b), E07 (2026-11-08; AIP-22 10.4 (b)): whether this payload is a COMMIT vote. From H_e a commit's author is
+   * given by its wire seal alone ({@link AerePqFinality#authorFromWireSeal}), never by its own seals, so {@link
+   * AerePqFinality#authorFromSeal} asks this before anything else.
+   * @return true for a commit payload
+   */
+  default boolean commitVote() {
+    return false;
+  }
 }

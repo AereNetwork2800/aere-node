@@ -20,6 +20,7 @@
  */
 package org.hyperledger.besu.consensus.qbft.core.statemachine;
 
+import org.hyperledger.besu.consensus.common.bft.AerePqEcdsaFree;
 import org.hyperledger.besu.consensus.common.bft.ConsensusRoundIdentifier;
 import org.hyperledger.besu.consensus.common.bft.events.RoundExpiry;
 import org.hyperledger.besu.consensus.common.bft.messagewrappers.BftMessage;
@@ -315,19 +316,22 @@ public class QbftBlockHeightManager implements BaseQbftBlockHeightManager {
     LOG.debug(
         "Round has expired or changing based on RC quorum, creating PreparedCertificate and notifying peers. round={}",
         currentRound.get().getRoundIdentifier());
-    final Optional<PreparedCertificate> preparedCertificate =
-        currentRound.get().constructPreparedCertificate();
-
-    if (preparedCertificate.isPresent()) {
-      latestPreparedCertificate = preparedCertificate;
-    }
-
+    // The prepared certificate of the round being abandoned is latched by startNewRound, which
+    // covers this path and the two that do not pass through here.
     startNewRound(newRoundNumber);
     if (currentRound.isEmpty()) {
       LOG.info("Failed to start round ");
       return;
     }
     QbftRound qbftRoundNew = currentRound.get();
+
+    // AERE stage E (b), E09 (2026-11-09; AIP-22 10.7): from H_e, chosen by the height of the new round, the own round change
+    // is emitted in two steps and recorded and sent as built, or not at all (AERE-PQC-E-04): the seal-less fallback below
+    // (multicastRoundChange(round, cert)) is not taken from H_e. Below H_e the code that follows, unchanged
+    if (AerePqEcdsaFree.active(qbftRoundNew.getRoundIdentifier().getSequenceNumber())) {
+      aereRoundChangeFromHe(qbftRoundNew.getRoundIdentifier());
+      return;
+    }
 
     RoundChange localRoundChange = null;
     try {
@@ -368,7 +372,7 @@ public class QbftBlockHeightManager implements BaseQbftBlockHeightManager {
    * every node today. The prepared metadata goes INTO the signed message, so a seal from a bare
    * round-change cannot be replayed onto one that claims a prepared block.
    */
-  private Optional<org.hyperledger.besu.consensus.common.bft.FalconSeal> roundChangeSealFor(
+  Optional<org.hyperledger.besu.consensus.common.bft.FalconSeal> roundChangeSealFor(
       final ConsensusRoundIdentifier roundIdentifier,
       final Optional<PreparedCertificate> preparedCertificate) {
     final long height = roundIdentifier.getSequenceNumber();
@@ -386,6 +390,37 @@ public class QbftBlockHeightManager implements BaseQbftBlockHeightManager {
                 chainId, height, roundIdentifier.getRoundNumber());
     return org.hyperledger.besu.consensus.common.bft.FalconSealSupport.instance()
         .signRoundChange(height, message);
+  }
+
+  /**
+   * AERE stage E (b), E09 (written 2026-11-09; AIP-22 10.7): this node's round change from H_e. Its ROUNDCHANGE-1 seal, then the
+   * two steps (MessageFactory.emitRoundChange: empty slot, E, WIRE-1 signed once, the slot, the object decoded from the bytes);
+   * only then is it recorded (handleRoundChangePayload, as today: it may start the round) and sent, as built. Without a seal its
+   * height requires: neither recorded (no RoundChangeManager entry) nor sent, and AERE-PQC-E-04 once per height and type.
+   * Package-private seal method ({@link #roundChangeSealFor}) so the E09 probe can inject a signer that returns nothing or throws.
+   */
+  private void aereRoundChangeFromHe(final ConsensusRoundIdentifier roundIdentifier) {
+    final long h = roundIdentifier.getSequenceNumber();
+    Optional<org.hyperledger.besu.consensus.common.bft.FalconSeal> seal;
+    String failed = "this node holds no ROUNDCHANGE-1 (Falcon-512) seal for it";
+    try {
+      seal = roundChangeSealFor(roundIdentifier, latestPreparedCertificate);
+    } catch (final RuntimeException e) {
+      seal = Optional.empty();
+      failed = "its ROUNDCHANGE-1 (Falcon-512) signing threw " + e;
+    }
+    final MessageFactory.StageEMessage<RoundChange> built =
+        seal.isPresent()
+            ? messageFactory.emitRoundChange(roundIdentifier, latestPreparedCertificate, seal.get())
+            : MessageFactory.StageEMessage.notSent(failed);
+    if (AerePqEcdsaFree.withholdUnsealed(
+        h, AerePqEcdsaFree.MessageKind.ROUND_CHANGE, built.message().isPresent(), built.refusal())) {
+      return;
+    }
+    final RoundChange own = built.message().get();
+    // Its possible the locally created RoundChange triggers the transmission of a proposal - so it is handled first, as today
+    handleRoundChangePayload(own);
+    transmitter.multicastRoundChange(own);
   }
 
   @Override
@@ -453,9 +488,11 @@ public class QbftBlockHeightManager implements BaseQbftBlockHeightManager {
         message.getRoundIdentifier().getSequenceNumber(),
         message.getRoundIdentifier().getRoundNumber());
 
-    // Diagnostic logging (only logs anything if the chain has stalled)
-    roundChangeManager.storeAndLogRoundChangeSummary(message);
-
+    // The age check runs first, matching IbftBlockHeightManager. storeAndLogRoundChangeSummary
+    // validates the message - which for a RoundChange carrying a block means executing every
+    // transaction in it - so running it ahead of this early return spent a full block execution on
+    // a message the node is about to discard, purely to feed a diagnostic that by its own comment
+    // only logs anything once the chain has stalled.
     final MessageAge messageAge =
         determineAgeOfPayload(message.getRoundIdentifier().getRoundNumber());
     if (messageAge == MessageAge.PRIOR_ROUND) {
@@ -463,8 +500,19 @@ public class QbftBlockHeightManager implements BaseQbftBlockHeightManager {
       return;
     }
 
+    // Validate exactly once. Both the diagnostic summary and the append below used to validate
+    // independently, with nothing cached between them, so an accepted RoundChange carrying a block
+    // cost two full block executions rather than one.
+    if (!roundChangeManager.isMessageValid(message)) {
+      LOG.info("RoundChange message was invalid.");
+      return;
+    }
+
+    // Diagnostic logging (only logs anything if the chain has stalled)
+    roundChangeManager.storeAndLogValidatedRoundChangeSummary(message);
+
     final Optional<Collection<RoundChange>> result =
-        roundChangeManager.appendRoundChangeMessage(message);
+        roundChangeManager.appendValidatedRoundChangeMessage(message);
 
     if (!isEarlyRoundChangeEnabled) {
       if (result.isPresent()) {
@@ -520,6 +568,28 @@ public class QbftBlockHeightManager implements BaseQbftBlockHeightManager {
 
   private void startNewRound(final int roundNumber) {
     LOG.debug("Starting new round {}", roundNumber);
+
+    // Latch the outgoing round's prepared certificate before currentRound is replaced below.
+    //
+    // This capture used to live solely in doRoundChange, but startNewRound is also reached from
+    // the future-round-proposal path and the round-change-quorum path (the latter being the
+    // default, as --Xqbft-enable-early-round-change defaults to false). Neither passes through
+    // doRoundChange, so a validator that had prepared a block and then advanced by either route
+    // discarded the RoundState holding that fact and reported no prepared certificate in its next
+    // RoundChange.
+    //
+    // That matters beyond under-reporting: QBFT's safety argument requires that any 2f+1
+    // round-change set intersects the 2f+1 set that prepared a block in at least one honest
+    // member, whose report binds the next proposer to re-propose that block. An honest node that
+    // has forgotten its certificate fills its slot in that intersection while contributing
+    // nothing - the exact case the argument exists to exclude.
+    //
+    // Rounds advance monotonically, so an outgoing round's certificate is never older than the
+    // one already latched and overwriting is correct.
+    currentRound
+        .flatMap(QbftRound::constructPreparedCertificate)
+        .ifPresent(certificate -> latestPreparedCertificate = Optional.of(certificate));
+
     // validate the current round
     if (futureRoundStateBuffer.containsKey(roundNumber)) {
       currentRound =

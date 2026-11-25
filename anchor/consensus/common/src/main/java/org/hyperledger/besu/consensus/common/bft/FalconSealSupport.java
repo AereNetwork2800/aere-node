@@ -2628,6 +2628,14 @@ public final class FalconSealSupport {
    * refuses to start. A validator whose rotated key is missing would sign nothing from the rotation
    * epoch on: mute, while every gate that asks "is it configured?" stays green (D-307).
    *
+   * <p>AERE AIP-22 stage E, draft 10.9 "Key registration" (package E06, 2026-11-01): the guard no longer SKIPS a
+   * validator whose node key resolves to no row. The own identity is the node key's id at the height ({@link
+   * AerePqIdentity#local}, by the inherited link), so a node that holds the Falcon key of a row of an epoch while its
+   * node key does not resolve to that row's id there (a row admitted without a link, a change of node key without a new
+   * link, a link a newer epoch gave to another address) is a validator that does not recognize itself in the set: it
+   * would emit nothing, or vote with no author, at every height of that epoch (the shape of D-307). Until this date the
+   * loop went on in silence ({@code continue}); now it refuses to start ({@link #keyNext02Refusal}).
+   *
    * @param thisNodeAddress this node's own validator (ECDSA) address
    */
   public void verifyLocalKeysCoverV3EpochsOrAbort(final Address thisNodeAddress) {
@@ -2635,13 +2643,41 @@ public final class FalconSealSupport {
     if (c.isEmpty() || c.get().keysFrom() == AerePqIdentity.NEVER || thisNodeAddress == null) {
       return;
     }
+    final java.util.Optional<String> refusal =
+        keyNext02Refusal(thisNodeAddress, c.get(), this::localIndexAt);
+    if (refusal.isPresent()) {
+      throw new IllegalStateException(refusal.get());
+    }
     for (final PqRegistryV3.Registry e : c.get().epochs().tailMap(c.get().keysFrom(), true).values()) {
-      final Address me = AerePqIdentity.author(thisNodeAddress, e.bindHeight());
-      if (e.rowOf(me.getBytes().toArrayUnsafe()).isEmpty()) {
-        continue; // this node is not a registered validator in this epoch: nothing to sign
+      final int index = localIndexAt(e.bindHeight());
+      if (index >= 0) {
+        LOG.info("AERE PQC: local Falcon key covers the v3 epoch bound at {} (index {}).", e.bindHeight(), index);
       }
-      if (localAt(e.bindHeight()) == null) {
-        throw new IllegalStateException(
+    }
+  }
+
+  /**
+   * AERE-PQC-KEY-NEXT-02 over every v3 epoch from H_k, without the instance (package E06, 2026-11-01): the loop of {@link
+   * #verifyLocalKeysCoverV3EpochsOrAbort}, which the probes call on epochs they build.
+   *
+   * @param thisNodeAddress this node's own validator (ECDSA) address
+   * @param c the installed identity configuration
+   * @param localIndexAt the index of the row whose Falcon key this node holds at a height, or -1 ({@link #localIndexAt})
+   * @return the first refusal, or empty
+   */
+  static java.util.Optional<String> keyNext02Refusal(
+      final Address thisNodeAddress,
+      final AerePqIdentity.Config c,
+      final java.util.function.LongToIntFunction localIndexAt) {
+    for (final PqRegistryV3.Registry e : c.epochs().tailMap(c.keysFrom(), true).values()) {
+      final int index = localIndexAt.applyAsInt(e.bindHeight());
+      final java.util.Optional<String> who = keyNext02IdentityRefusal(thisNodeAddress, c, e, index);
+      if (who.isPresent()) {
+        return who;
+      }
+      final Address me = AerePqIdentity.author(thisNodeAddress, e.bindHeight());
+      if (e.rowOf(me.getBytes().toArrayUnsafe()).isPresent() && index < 0) {
+        return java.util.Optional.of(
             "AERE-PQC-KEY-NEXT-02: REFUSING TO START. This node ("
                 + thisNodeAddress
                 + ", id "
@@ -2651,11 +2687,74 @@ public final class FalconSealSupport {
                 + " but holds no Falcon key of its row there (aere.falcon.key / aere.falcon.keys.next);"
                 + " from that height it would sign nothing.");
       }
-      LOG.info(
-          "AERE PQC: local Falcon key covers the v3 epoch bound at {} (index {}).",
-          e.bindHeight(),
-          localAt(e.bindHeight()).index());
     }
+    return java.util.Optional.empty();
+  }
+
+  /**
+   * AERE-PQC-KEY-NEXT-02, the part draft 10.9 adds (package E06, 2026-11-01): when this node holds the Falcon-512 key of a
+   * row of the epoch (its configured index there), its node key must resolve, by the inherited link at the epoch's bind
+   * height ({@link AerePqIdentity#author}), to that row's id; otherwise it refuses to start instead of skipping. Shared by
+   * the Falcon guard and the hybrid guard ({@code HybridSealSupport.keyNext02Refusal}), so the two cannot diverge. A node
+   * that holds no key of a row of the epoch is not judged here (a reader, or a validator the epoch removed).
+   *
+   * <p>THE SUCCESSOR OF A NODE-KEY CHANGE (derived 2026-11-01, written so it can be judged): the loop judges every epoch
+   * from H_k, past ones included, as the coverage guard always has; a validator that changed its node key WITH a new
+   * link (10.9 names the operation) holds its row's Falcon-512 key in the older epoch too, where the link still names its
+   * OLD node key. Refusing there would refuse every legitimate node-key change for ever. So a mismatch in an epoch is
+   * excused when a LATER installed epoch links this node key to that same id (this node is the row's successor node; the
+   * older epoch is its predecessor's). Not excused: a row admitted without a link, a node-key change without a new link
+   * (the inherited link names the old key), the old node key once a newer epoch linked the id to another address, a key
+   * of one row with a node key linked to another row. A successor started BEFORE its link is in force does not recognize
+   * itself until then (mute until that epoch binds): a liveness choice of the operator, not a safety one, and visible.
+   *
+   * @param thisNodeAddress this node's own validator (ECDSA) address
+   * @param c the installed identity configuration (its later epochs are read for the successor's link)
+   * @param epoch the v3 epoch
+   * @param localIndex the index of the row of that epoch whose Falcon-512 key this node holds, or -1
+   * @return the refusal, or empty
+   */
+  static java.util.Optional<String> keyNext02IdentityRefusal(
+      final Address thisNodeAddress,
+      final AerePqIdentity.Config c,
+      final PqRegistryV3.Registry epoch,
+      final int localIndex) {
+    if (localIndex < 0) {
+      return java.util.Optional.empty();
+    }
+    final long bind = epoch.bindHeight();
+    final Address me = AerePqIdentity.author(thisNodeAddress, bind);
+    final java.util.Optional<PqRegistryV3.Row> mine = epoch.rowOf(me.getBytes().toArrayUnsafe());
+    if (mine.isPresent() && mine.get().index() == localIndex) {
+      return java.util.Optional.empty();
+    }
+    final boolean known = localIndex < epoch.rows().size();
+    final String rowId =
+        known ? Address.wrap(Bytes.wrap(epoch.rows().get(localIndex).id())).toString() : "none (no such row)";
+    if (known) {
+      final byte[] id = epoch.rows().get(localIndex).id();
+      for (final PqRegistryV3.Registry later : c.epochs().tailMap(bind, false).values()) {
+        if (java.util.Arrays.equals(
+            AerePqIdentity.author(thisNodeAddress, later.bindHeight()).getBytes().toArrayUnsafe(), id)) {
+          return java.util.Optional.empty(); // the successor of a node-key change: its link binds later
+        }
+      }
+    }
+    return java.util.Optional.of(
+        "AERE-PQC-KEY-NEXT-02: REFUSING TO START. This node holds the Falcon key of row "
+            + localIndex
+            + " (id "
+            + rowId
+            + ") of the v3 epoch bound at "
+            + bind
+            + ", but its node key "
+            + thisNodeAddress
+            + " does not resolve to that id there (it resolves to "
+            + (mine.isPresent() ? "the id of row " + mine.get().index() : "no row: " + me)
+            + "). Its own identity is the node key's id at the height, so it would not recognize itself in the set"
+            + " (AIP-22 10.9, Key registration). Link the row to this node key (ecdsa) in an epoch at or below "
+            + bind
+            + ", or run the row with the node key it is linked to.");
   }
 
   /**
@@ -3605,6 +3704,55 @@ public final class FalconSealSupport {
       return Optional.empty();
     }
     return Optional.of(new FalconSeal(lk.index(), Bytes.wrap(sig.get())));
+  }
+
+  /** AERE stage E (b), E09: how many WIRE seals this node signed since startup. See {@link #wiresSealed()}. */
+  private final java.util.concurrent.atomic.AtomicLong wiresSealed = new java.util.concurrent.atomic.AtomicLong();
+
+  /**
+   * AERE stage E (b), E09 (2026-11-09; AIP-22 10.5, 10.7 "Two steps"): this node's WIRE seal over WIRE-1 of a message it emits
+   * at a height of H_e or above: a Falcon-512 signature by the key of the row the message's own Falcon-512 seal names, in the
+   * encoding of that seal and without an index (the wire seal speaks for the row of the message's own seal: one index per
+   * message). It is signed ONCE per emitted message, by the emitter's second step (MessageFactory, which calls
+   * {@code AereWireSeal}: E, WIRE-1 and the slot live there, not here). Empty when signing is off, when this node holds no key
+   * for the height, when that key's row is not {@code index}, or when the signing fails; it never throws, so the emitter turns
+   * every one of these into "not sent" (AERE-PQC-E-04), never into a message without its wire seal.
+   *
+   * @param blockNumber the height of the message
+   * @param index the index of the message's own Falcon-512 seal
+   * @param wire1 WIRE-1 of the message ({@code AereWireSeal.wire1})
+   * @return the raw signature bytes (the slot), or empty
+   */
+  public Optional<Bytes> signWire(final long blockNumber, final int index, final Bytes32 wire1) {
+    if (!signingEnabled) {
+      return Optional.empty();
+    }
+    try {
+      final LocalKey lk = localAt(blockNumber);
+      if (lk == null || lk.index() != index) {
+        return Optional.empty();
+      }
+      final java.util.Optional<byte[]> sig =
+          ((FalconSealScheme) SealSchemes.FALCON_512).signWithParams(lk.key(), wire1.toArray());
+      if (sig.isEmpty()) {
+        LOG.warn("AERE PQ WIRE: Falcon signing of WIRE-1 failed at height {} (the message is not sent)", blockNumber);
+        return Optional.empty();
+      }
+      wiresSealed.incrementAndGet();
+      return Optional.of(Bytes.wrap(sig.get()));
+    } catch (final RuntimeException e) {
+      LOG.warn("AERE PQ WIRE: Falcon signing of WIRE-1 threw at height {} (the message is not sent): {}", blockNumber, e.toString());
+      return Optional.empty();
+    }
+  }
+
+  /**
+   * AERE stage E (b), E09: how many WIRE seals this node signed since startup (one per emitted message from H_e).
+   *
+   * @return the count
+   */
+  public long wiresSealed() {
+    return wiresSealed.get();
   }
 
   /**

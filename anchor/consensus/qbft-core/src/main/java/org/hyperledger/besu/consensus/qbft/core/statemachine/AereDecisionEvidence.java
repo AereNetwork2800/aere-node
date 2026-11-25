@@ -67,13 +67,8 @@ import org.hyperledger.besu.consensus.qbft.core.types.QbftBlockHeader;
 import org.hyperledger.besu.consensus.qbft.core.types.QbftBlockInterface;
 import org.hyperledger.besu.consensus.qbft.core.validation.AereVoteCounts;
 import org.hyperledger.besu.consensus.qbft.core.validation.PqCommitEnforcement;
-import org.hyperledger.besu.crypto.SECPSignature;
-import org.hyperledger.besu.crypto.SignatureAlgorithmFactory;
 import org.hyperledger.besu.datatypes.Address;
 import org.hyperledger.besu.datatypes.Hash;
-import org.hyperledger.besu.ethereum.core.Util;
-import org.hyperledger.besu.ethereum.rlp.BytesValueRLPInput;
-import org.hyperledger.besu.ethereum.rlp.RLPInput;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -584,6 +579,29 @@ public final class AereDecisionEvidence {
     final Hash onchain = onchainOf(block);
     final LinkedHashMap<Hash, Heard> mine =
         proposals.getOrDefault(n, Map.of()).get(author);
+    // AERE E04 (2026-11-04, AIP-22 10.6 entry 16 and "The key and the bounds"): the places of a height are counted by DISTINCT
+    // block (the on-chain hash), not by pair (author, block): a block already held under ANY carrier takes no other place and is
+    // charged once (B, not (1 + k) x B for k carriers). Until this date, once f authors held 12 places, a block X of round 0 carried
+    // by the RoundChanges of three validators other than its proposer filled the other 4, and the block Y of round 1 was not held.
+    // A Proposal carrying a block already held WITHOUT a message (carried by a RoundChange) leaves its message there, for
+    // Proof.childProposal (needed with no attacker: the re-proposal of round r arrives after the RoundChanges carrying its block).
+    for (final Map.Entry<Address, LinkedHashMap<Hash, Heard>> e :
+        proposals.getOrDefault(n, Map.of()).entrySet()) {
+      final Heard held = e.getValue().get(onchain);
+      if (held == null) {
+        continue;
+      }
+      if (message.isPresent() && held.message.isEmpty()) {
+        final long extra = message.get().encode().size();
+        if (proposalBytes + extra <= MAX_PROPOSAL_BYTES) {
+          e.getValue().put(onchain, new Heard(held.block, message, held.bytes + extra));
+          proposalBytesByAuthor.merge(e.getKey(), extra, Long::sum);
+          proposalBytes += extra;
+        }
+      }
+      promote(n, block);
+      return true;
+    }
     if (mine != null && mine.containsKey(onchain)) {
       promote(n, block);
       return true;
@@ -1069,6 +1087,33 @@ public final class AereDecisionEvidence {
     return out;
   }
 
+  /**
+   * E04 (2026-11-04, AIP-22 10.6 entry 16): the carrying Proposal held for a block, if any (proofs and diagnostics).
+   *
+   * @param n the height
+   * @param onchain the block's on-chain hash
+   * @return the message, or empty when the block is held without one or not held
+   */
+  synchronized Optional<Proposal> heardMessage(final long n, final Hash onchain) {
+    for (final LinkedHashMap<Hash, Heard> m : proposals.getOrDefault(n, Map.of()).values()) {
+      final Heard h = m.get(onchain);
+      if (h != null) {
+        return h.message;
+      }
+    }
+    return Optional.empty();
+  }
+
+  /**
+   * E04: the places held at a height (distinct blocks), for the proofs.
+   *
+   * @param n the height
+   * @return the count
+   */
+  synchronized int heardPlacesAt(final long n) {
+    return heardCountAt(n);
+  }
+
   private int heardCountAt(final long n) {
     int total = 0;
     for (final LinkedHashMap<Hash, Heard> m : proposals.getOrDefault(n, Map.of()).values()) {
@@ -1109,27 +1154,14 @@ public final class AereDecisionEvidence {
   }
 
   /**
-   * SELF when the envelope is signed by the same ECDSA key as the commit seal (what Besu and
-   * Nethermind emit), FOREIGN otherwise. From H_fin the envelope does not decide the author, so a
-   * FOREIGN message may still be an honest vote; it only has its own, separate quota.
+   * The envelope class of a commit: the ONE class function of the client, {@link AereEnvelopeClass#of} (AERE stage E (b), package
+   * E04, 2026-11-04, AIP-22 10.6 entry 9). Until this date this method held a second, identical copy of a commit-only predicate
+   * (the envelope signer equal to the commit seal's signer). From H_fin the envelope does not decide the author, so a FOREIGN
+   * message may still be an honest vote; it only has its own, separate quota. Below H_fin the class is now always SELF (the author
+   * is the envelope's), where the old copy gave FOREIGN to a commit whose seal was another key's: written in AIP-22 10.6 entry 9.
    */
   private static int envelopeOf(final Commit commit, final Bytes signed) {
-    try {
-      final Optional<Address> sealSigner = commit.getSignedPayload().getPayload().commitSealSigner();
-      if (sealSigner.isEmpty()) {
-        return FOREIGN;
-      }
-      final RLPInput in = new BytesValueRLPInput(signed, false);
-      in.enterList();
-      in.skipNext();
-      final SECPSignature envelope =
-          in.readBytes(SignatureAlgorithmFactory.getInstance()::decodeSignature);
-      final Address envelopeSigner =
-          Util.signatureToAddress(envelope, commit.getSignedPayload().getPayload().hashForSignature());
-      return sealSigner.get().equals(envelopeSigner) ? SELF : FOREIGN;
-    } catch (final RuntimeException e) {
-      return FOREIGN;
-    }
+    return AereEnvelopeClass.of(commit, signed);
   }
 
   private void promote(final long n, final QbftBlock block) {

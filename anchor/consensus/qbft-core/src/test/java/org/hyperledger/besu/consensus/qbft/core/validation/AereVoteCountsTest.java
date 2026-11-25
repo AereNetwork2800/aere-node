@@ -1,29 +1,24 @@
-/* AERE D-412 / capul decis, pasul 1: proba predicatului UNIC de numarare a unui Commit.
+/* AERE D-412 / the decided head, step 1: the test of the SINGLE predicate that counts a Commit.
  *
- * Ce dovedeste fiecare caz:
- *  - commitValidatorAndPredicateAgreeOnEveryCase: pe o matrice de sapte cazuri (autor in afara
- *    setului, alta runda, alt digest, sigiliu ECDSA al altuia, fara sigiliu PQ, sigiliu PQ al altui
- *    index, vot bun) CommitValidator si AereVoteCounts dau ACELASI verdict, iar refuzurile vin in
- *    ordinea si cu textele de dinainte;
- *  - pqRefusalComesFromTheSharedPredicate: refuzul PQ il da predicatul insusi, prin
- *    PqCommitEnforcement. Plantarea "PQ oprit in predicat" il face ROSU, si ODATA cu el doua probe
- *    VECHI ale lui CommitValidator (CommitValidatorPqEnforcementTest): asta arata ca CommitValidator
- *    trece prin predicatul unic, nu printr-o copie;
- *  - messageValidatorTargetIsTheEmittersExpression (2026-09-30, a doua revizuire; fosta
- *    messageValidatorTargetIsTargetOf, CIRCULARA: compara iesirea lui Target.of cu Target.of): tinta
- *    pe care o primeste validatorul de productie (MessageValidator.SubsequentMessageValidator ->
- *    CommitValidator) e egala cu expresiile EMITATORULUI scrise aici (QbftRound), la rundele 0 si 2,
- *    fara ancora si cu ancora armata, iar commit-ul emitatorului trece prin validatorul de productie.
- *    Ca productia trece prin Target.of (nu printr-o copie) o arata plantarile din Target.of
- *    (tinta-lenesa-cu-runda, sigiliu-fara-runda), care o inrosesc impreuna cu
- *    MessageValidatorAnchorFormPlumbingTest (veche);
- *  - atRoundIsParametrizedOnTheRound: aceeasi tinta pentru acelasi bloc la doua runde are digesturi
- *    diferite, iar mesajul PQ sub ancora e digestul de sigiliu al rundei;
- *  - theEmitterPathAndTheTargetAgree (2026-09-30): commit-urile fixturii se fac acum pe drumul
- *    emitatorului (QbftRound), nu prin Target; aici se cere ca Target.atRound pe blocul in forma de
- *    runda 0 sa dea exact digestul, sigiliul ECDSA si mesajul PQ ale emitatorului, la rundele 0, 1, 3,
- *    fara ancora si cu ancora armata (forma de ancora peste amprenta de runda 0). In model; pe blocuri si
- *    mesaje reale o masoara AereD412RealHeadersTest si AereD412RealRoundTest. */
+ * What each case proves:
+ *  - commitValidatorAndPredicateAgreeOnEveryCase: on a matrix of seven cases (author outside the set, another round, another
+ *    digest, another validator's ECDSA seal, no PQ seal, the PQ seal of another index, a good vote) CommitValidator and
+ *    AereVoteCounts give the SAME verdict, and the refusals come in the order and with the texts of before;
+ *  - pqRefusalComesFromTheSharedPredicate: the PQ refusal is given by the predicate itself, through PqCommitEnforcement. The planting
+ *    "pq-oprit-in-predicat" (PQ switched off in the predicate) turns it RED, and with it two OLD tests of CommitValidator
+ *    (CommitValidatorPqEnforcementTest): this shows that CommitValidator goes through the single predicate, not through a copy;
+ *  - messageValidatorTargetIsTheEmittersExpression (2026-09-30, second review; formerly messageValidatorTargetIsTargetOf, which was
+ *    CIRCULAR: it compared the output of Target.of with Target.of): the target the production validator receives
+ *    (MessageValidator.SubsequentMessageValidator -> CommitValidator) equals the EMITTER's expressions written here (QbftRound), at
+ *    rounds 0 and 2, without the anchor and with the anchor armed, and the emitter's commit passes the production validator. That
+ *    production goes through Target.of (not through a copy) is shown by the plantings in Target.of ("tinta-lenesa-cu-runda",
+ *    "sigiliu-fara-runda"), which turn it red together with MessageValidatorAnchorFormPlumbingTest (an old test);
+ *  - atRoundIsParametrizedOnTheRound: the same target for the same block at two rounds has different digests, and the PQ message
+ *    under the anchor is the round's seal digest;
+ *  - theEmitterPathAndTheTargetAgree (2026-09-30): the fixture's commits are now made on the emitter's path (QbftRound), not through
+ *    Target; here Target.atRound on the block in its round-0 form must give exactly the emitter's digest, ECDSA seal and PQ message,
+ *    at rounds 0, 1, 3, without the anchor and with the anchor armed (the anchor form over the round-0 hash). In the model; on real
+ *    blocks and messages it is measured by AereD412RealHeadersTest and AereD412RealRoundTest. */
 package org.hyperledger.besu.consensus.qbft.core.validation;
 
 import static org.assertj.core.api.Assertions.assertThat;

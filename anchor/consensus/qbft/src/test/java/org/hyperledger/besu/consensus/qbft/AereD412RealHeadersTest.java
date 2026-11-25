@@ -1,36 +1,36 @@
 /*
- * AERE D-412 / capul decis, pasul 1 (2026-09-30, dupa revizuire): tinta colectorului pe anteturi REALE de pe 2800 si 28001.
+ * AERE D-412 / the decided head, step 1 (2026-09-30, after review): the collector's target on REAL headers of chains 2800 and 28001.
  *
- * DE CE EXISTA. Colectorul cauta voturile unui bloc STOCAT sub AereVoteCounts.Target.atRound(bloc, n, r): digestul si digestul
- * sigiliului ECDSA ale rundei r si mesajul pe care il semneaza sigiliul post-cuantic. Probele pe unitate folosesc un model de
- * bloc, deci egalitatea cu ce au semnat validatorii ADEVARATI era presupusa (revizuirea: "PRESUPUSA, nu masurata"). Aici se
- * masoara pe semnaturile lor, fara nicio cheie privata: perechi [parinte, ancora] luate de pe lanturile vii pe 28 sept
- * (corpusul fuzzerului de ancore, extras de cap-decis-besu/extrage-blocuri-reale.py, amprentele surselor in
- * rezultate/extragere-blocuri-reale.txt), cu adaptorul si codecul reale ale lui Besu.
+ * WHY IT EXISTS. The collector looks up the votes of a STORED block under AereVoteCounts.Target.atRound(block, n, r): the digest and
+ * the ECDSA seal digest of round r, and the message the post-quantum seal signs. The unit tests use a model block, so equality with
+ * what the REAL validators signed was assumed (the review: "ASSUMED, not measured"). Here it is measured on their signatures, with no
+ * private key: [parent, anchor] pairs taken from the live chains on 28 Sept (the anchor fuzzer's corpus, extracted by
+ * an internal extraction tool, with its source fingerprints), with Besu's real adaptor
+ * and codec.
  *
- * CE MASOARA, fiecare cu controlul lui (aceeasi metoda trebuie sa poata iesi rosie):
- *  - anteturile se refac fiecare la propria amprenta (altfel restul nu masoara nimic);
- *  - SIGILIILE ECDSA din anteturile lui 2800 (sigiliile commit-urilor care au decis blocul, copiate in antet) se recupereaza peste
- *    Target.atRound(bloc stocat, n, runda din element 3).commitDigest() la validatori din set, cel putin Q; INCLUSIV trei ancore
- *    decise la RUNDA 1. Control: la alta runda nicio recuperare nu cade in set;
- *  - CERTIFICATELE ancorelor (v1 la 13,2 milioane, v2 hibrid la 20,4 milioane pe 2800, v2 hibrid peste H_hdr pe 28001) poarta
- *    sigiliile post-cuantice ale COMMIT-urilor pe parinte; fiecare se verifica peste Target.atRound(parintele stocat, ...)
- *    .pqSealMessage(), cu ancora armata ca pe lant: Falcon cu cheile publice ale registrului, iar pe 28001 si SLH-DSA cu cheile
- *    epocii v3. Control: peste mesajul de dinainte de ancora (digestul sigiliului) niciun sigiliu nu se verifica;
- *  - RUNDA > 0 si mesajul PQ: ancora 13.267.824 e din fereastra E a lui 2800 (10 aug, ancora DEZARMATA, atasarea pornita). Masurat
- *    in pre-zborul din 30 sept (cu o cautare pe toate cheile si toate formele): certificatul ei e cel VECHI, pe bloc, adica
- *    sigiliile Falcon ale commit-urilor pe blocul INSUSI, peste digestul lui de commit la runda lui, runda 1. Deci acolo se cere
- *    ca Target.atRound(blocul stocat, n, 1).pqSealMessage(), cu ancora dezarmata, sa fie exact ce au semnat validatorii; control:
- *    runda 0 si forma de ancora a parintelui;
- *  - peste H_hdr (28001, treapta 5, fara sigilii ECDSA in antet): sigiliul propunatorului din elementul 6 se verifica peste
- *    mesajul de propunere construit din Target.atRound(bloc stocat, n, r).digest(). Control: la runda r+1 nu se verifica; si
- *    (a doua revizuire, 30 sept) doua controale care schimba fiecare UN singur lucru: alt digest la aceeasi runda, alta runda
- *    peste acelasi digest (controlul r+1 le schimba pe amandoua deodata, deci nu izola digestul).
- * CE NU MASOARA: mesajele Commit capturate de pe retea (nu le avem; sigiliile din antet si din certificat sunt semnaturile lor),
- * sigiliile SLH-DSA de pe 2800 (cheile hibride ale lui 2800 nu sunt in resurse) si niciun bloc de runda > 0 peste H_hdr. Toti
- * parintii din corpus si ambele anteturi ale lui 28001 sunt de runda 0 (numarat pe elementul 3, 30 sept), deci nicio plantare pe
- * drumul rundei din Target nu poate inrosi proba de peste H_hdr si nici certificatele peste parinte; certificatul vechi al
- * ferestrei E (runda 1, blocul insusi) e singurul mesaj PQ real la o runda > 0.
+ * WHAT IT MEASURES, each with its own control (the same method must be able to come out red):
+ *  - each header re-encodes to its own hash (otherwise nothing else measures anything);
+ *  - the ECDSA SEALS in the headers of 2800 (the seals of the commits that decided the block, copied into the header) recover over
+ *    Target.atRound(stored block, n, round from element 3).commitDigest() to validators of the set, at least Q; INCLUDING three anchors
+ *    decided in ROUND 1. Control: at another round no recovery falls in the set;
+ *  - the CERTIFICATES of anchors (v1 at 13.2 million, hybrid v2 at 20.4 million on 2800, hybrid v2 above H_hdr on 28001) carry the
+ *    post-quantum seals of the COMMITS on the parent; each verifies over Target.atRound(stored parent, ...).pqSealMessage(), with the
+ *    anchor armed as on chain: Falcon with the registry's public keys, and on 28001 SLH-DSA too, with the keys of the v3 epoch.
+ *    Control: over the message from before the anchor (the seal digest) no seal verifies;
+ *  - ROUND > 0 and the PQ message: anchor 13,267,824 is in window E of 2800 (10 Aug, anchor DISARMED, attachment on). Measured in the
+ *    pre-flight of 30 Sept (a search over every key and every form): its certificate is the OLD per-block one, i.e. the Falcon seals of
+ *    the commits on the block ITSELF, over its commit digest at its round, round 1. So there Target.atRound(stored block, n, 1)
+ *    .pqSealMessage(), with the anchor disarmed, must be exactly what the validators signed; control: round 0 and the parent's
+ *    anchor form;
+ *  - above H_hdr (28001, stage 5, no ECDSA seals in the header): the proposer seal in element 6 verifies over the proposal message
+ *    built from Target.atRound(stored block, n, r).digest(). Control: at round r+1 it does not verify; and (second review, 30 Sept)
+ *    two controls that each change ONE thing: another digest at the same round, another round over the same digest (the r+1 control
+ *    changes both at once, so it did not isolate the digest).
+ * WHAT IT DOES NOT MEASURE: Commit messages captured off the network (we do not have them; the seals in the header and in the
+ * certificate are their signatures), the SLH-DSA seals of 2800 (2800's hybrid keys are not in the resources), and any block of round
+ * > 0 above H_hdr. Every parent in the corpus and both headers of 28001 are of round 0 (counted on element 3, 30 Sept), so no planting
+ * on the round path of Target can turn the above-H_hdr test red, nor the certificates over the parent; the old certificate of window E
+ * (round 1, the block itself) is the only real PQ message at a round > 0.
  */
 package org.hyperledger.besu.consensus.qbft;
 

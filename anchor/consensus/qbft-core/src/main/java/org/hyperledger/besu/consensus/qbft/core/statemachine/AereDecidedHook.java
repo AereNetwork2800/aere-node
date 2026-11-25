@@ -19,9 +19,13 @@ import org.hyperledger.besu.consensus.qbft.core.messagewrappers.Commit;
 import org.hyperledger.besu.consensus.qbft.core.types.QbftBlock;
 import org.hyperledger.besu.consensus.qbft.core.types.QbftBlockHeader;
 import org.hyperledger.besu.consensus.qbft.core.types.QbftMessage;
+import org.hyperledger.besu.datatypes.Address;
 
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * AERE D-412 / the DECIDED HEAD (rule D), step 3 of PROIECT-CAP-DECIS-2026-09-29.md: the one place
@@ -82,6 +86,42 @@ public abstract class AereDecidedHook {
   public void observe(final BftMessage<?> message, final QbftMessage raw) {}
 
   /**
+   * AERE E04 (2026-11-04, AIP-22 10.6 entry 10): messages a consumer behind this hook refused by a QUOTA since the start (the
+   * controller reads it around {@link #observe} and leaves the frame's duplicate key unwritten when it moved, so a later copy can
+   * still reach that consumer).
+   *
+   * @return the count; zero when inert
+   */
+  public long quotaRefusals() {
+    return 0L;
+  }
+
+  /**
+   * AERE E04, the repair of finding R1-1 of the review of 2026-11-04 (AIP-22 10.6 entry 10): a number that grows whenever room may
+   * have freed or a window may have moved behind this hook (a raw entry removed, the decided head moved). The controller remembers a
+   * frame it judged and did not admit with this number (with its own), and judges a later copy again only when it grew; so a copy
+   * refused by a quota still reaches the store once room frees, and the copies in between cost no decoding.
+   *
+   * @return zero when inert
+   */
+  public long roomGeneration() {
+    return 0L;
+  }
+
+  /**
+   * AERE E04 (2026-11-04, AIP-22 10.11 (11) (b)): whether a frame of a height BELOW the chain head is still wanted by a window
+   * behind this hook (the collector's (D, D+W], the echo's [D-W, D] for a RoundChange). The controller asks it before decoding:
+   * a past frame no window wants is dropped before any signature is recovered.
+   *
+   * @param code the message code (QbftV1)
+   * @param height the height in the frame
+   * @return false when inert (without rule D only the chain head's late commits are kept, by the D-227 salvage, at the head)
+   */
+  public boolean wantsPastHeight(final int code, final long height) {
+    return false;
+  }
+
+  /**
    * A message is being discarded because its height is at or below the head this node's consensus
    * runs on. A RoundChange among them may be answered with the proof of that height.
    *
@@ -97,6 +137,52 @@ public abstract class AereDecidedHook {
    */
   public boolean ignoresNewHead(final QbftBlockHeader header) {
     return false;
+  }
+
+  /**
+   * AERE stage E (b), E11 (2026-11-11; AIP-22 10.8 step 3): the held messages of a height that starts, with their decoded form
+   * when the store keeps it; this default decodes nothing (each frame is replayed as today).
+   *
+   * @param height the height that starts
+   * @param alreadyReplayed what the future buffer already replayed
+   * @return the held messages
+   */
+  public List<AereHeldMessage> replayHeld(final long height, final List<QbftMessage> alreadyReplayed) {
+    final List<AereHeldMessage> out = new ArrayList<>();
+    replay(height, alreadyReplayed).forEach(m -> out.add(AereHeldMessage.rawOnly(m)));
+    return out;
+  }
+
+  /**
+   * AERE stage E (b), E11 (10.8 step 1 (b), (e)): whether a message of a height above the chain head is wanted by a window of
+   * the rule-D collector; without rule D, none.
+   *
+   * @param code the message code
+   * @param height its height
+   * @return true when a window of the collector admits it
+   */
+  public boolean wantsFutureHeight(final int code, final long height) {
+    return false;
+  }
+
+  /**
+   * AERE stage E (b), E11 (10.8 step 3): the admission set of the collector (the set at head with the set after the decided
+   * head); without rule D, empty.
+   *
+   * @return the set
+   */
+  public Collection<Address> gateAdmissionSet() {
+    return List.of();
+  }
+
+  /**
+   * AERE stage E (b), E11 (10.8 step 3, the echo window): the set that decides height n; without rule D, unknown.
+   *
+   * @param n the height
+   * @return the set, or empty
+   */
+  public Optional<Collection<Address>> gateDecidingSet(final long n) {
+    return Optional.empty();
   }
 
   /**

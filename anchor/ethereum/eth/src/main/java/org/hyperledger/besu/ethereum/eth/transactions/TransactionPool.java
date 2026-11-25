@@ -26,11 +26,13 @@ import static org.hyperledger.besu.ethereum.eth.transactions.TransactionPoolStru
 import static org.hyperledger.besu.ethereum.eth.transactions.TransactionPoolStructuredLogUtils.logStop;
 import static org.hyperledger.besu.ethereum.transaction.TransactionInvalidReason.CHAIN_HEAD_NOT_AVAILABLE;
 import static org.hyperledger.besu.ethereum.transaction.TransactionInvalidReason.CHAIN_HEAD_WORLD_STATE_NOT_AVAILABLE;
+import static org.hyperledger.besu.ethereum.transaction.TransactionInvalidReason.EXCEEDS_MAX_TX_BYTES;
 import static org.hyperledger.besu.ethereum.transaction.TransactionInvalidReason.INTERNAL_ERROR;
 import static org.hyperledger.besu.ethereum.transaction.TransactionInvalidReason.TRANSACTION_ALREADY_KNOWN;
 import static org.hyperledger.besu.ethereum.trie.pathbased.common.provider.WorldStateQueryParams.withBlockHeaderAndNoUpdateNodeHead;
 
 import org.hyperledger.besu.datatypes.Address;
+import org.hyperledger.besu.datatypes.CodeDelegation;
 import org.hyperledger.besu.datatypes.Hash;
 import org.hyperledger.besu.datatypes.TransactionType;
 import org.hyperledger.besu.datatypes.VersionedHash;
@@ -58,7 +60,6 @@ import org.hyperledger.besu.ethereum.transaction.TransactionInvalidReason;
 import org.hyperledger.besu.ethereum.trie.MerkleTrieException;
 import org.hyperledger.besu.ethereum.trie.pathbased.bonsai.worldview.BonsaiWorldState;
 import org.hyperledger.besu.evm.account.Account;
-import org.hyperledger.besu.evm.fluent.SimpleAccount;
 import org.hyperledger.besu.plugin.data.AddedBlockContext.EventType;
 import org.hyperledger.besu.util.Subscribers;
 
@@ -113,6 +114,14 @@ public class TransactionPool implements BlockAddedObserver {
   private final Supplier<PendingTransactions> pendingTransactionsSupplier;
   private final BlobCache cacheForBlobsOfTransactionsAddedToABlock;
   private volatile PendingTransactions pendingTransactions = new DisabledPendingTransactions();
+  // only for the pools that require it, it is an attack mitigation for the pools that are exposed
+  // to untrusted senders, and it is not applied to the ones that are not, as the gas-free ones
+  private volatile Optional<DelegationLimits> delegationLimits = Optional.empty();
+  // AERE D-620 d7702 (2026-11-12): upstream publishes the pool and its limits under its
+  // enable/disable lock, which our base does not have; two concurrent setEnabled() calls could
+  // otherwise leave the limits wrapping a pool that is not the served one. Held only for the two
+  // assignments, never across another lock or a read of the chain.
+  private final Object aereDelegationLimitsLock = new Object();
   private final ProtocolSchedule protocolSchedule;
   private final ProtocolContext protocolContext;
   private final EthContext ethContext;
@@ -244,10 +253,26 @@ public class TransactionPool implements BlockAddedObserver {
         validateTransaction(transaction, isLocal, hasPriority);
 
     if (validationResult.result.isValid()) {
+      // recovering the authorities of the code delegations is expensive, and the result is cached
+      // in
+      // the transaction, so do it now, before the pool lock is taken to add the transaction
+      transaction
+          .getCodeDelegationList()
+          .ifPresent(codeDelegations -> codeDelegations.forEach(CodeDelegation::authorizer));
+
+      final PendingTransaction pendingTransaction =
+          PendingTransaction.newPendingTransaction(transaction, isLocal, hasPriority, score);
+      final Optional<DelegationLimits> limits = delegationLimits;
       final TransactionAddedResult status =
-          pendingTransactions.addTransaction(
-              PendingTransaction.newPendingTransaction(transaction, isLocal, hasPriority, score),
-              validationResult.maybeAccount);
+          limits.isPresent()
+              ? limits
+                  .get()
+                  .addTransaction(
+                      pendingTransaction,
+                      validationResult.maybeAccount,
+                      validationResult.chainHeadHash)
+              : pendingTransactions.addTransaction(
+                  pendingTransaction, validationResult.maybeAccount);
       if (status.isSuccess()) {
         LOG.atTrace()
             .setMessage("Added {} transaction {}")
@@ -345,6 +370,8 @@ public class TransactionPool implements BlockAddedObserver {
         e.getAddedTransactions(),
         e.getRemovedTransactions(),
         protocolSchedule.getByBlockHeader(e.getHeader()).getFeeMarket());
+    delegationLimits.ifPresent(
+        limits -> limits.blockAdded(e.getHeader(), e.getAddedTransactions()));
     reAddTransactions(e.getRemovedTransactions());
     LOG.atTrace()
         .setMessage("Block added event {} processed in {}ms")
@@ -409,6 +436,19 @@ public class TransactionPool implements BlockAddedObserver {
           .addArgument(transaction::getHash)
           .log();
       return ValidationResultAndAccount.invalid(CHAIN_HEAD_NOT_AVAILABLE);
+    }
+
+    // AERE D-620 (2026-11-11, GHSA-rw6m-h55m-hggm, upstream 3ec1bce7e): one transaction is at most getTxPoolMaxTxBytes() encoded (blobs excluded),
+    // local and remote alike, before any price or state check
+    final int txSizeForBlockInclusion = transaction.getSizeForBlockInclusion();
+    if (txSizeForBlockInclusion > configuration.getTxPoolMaxTxBytes()) {
+      LOG.atDebug()
+          .setMessage("rejecting transaction {} with {} bytes > max tx bytes of {}")
+          .addArgument(transaction::getHash)
+          .addArgument(txSizeForBlockInclusion)
+          .addArgument(configuration::getTxPoolMaxTxBytes)
+          .log();
+      return ValidationResultAndAccount.invalid(EXCEEDS_MAX_TX_BYTES);
     }
 
     final FeeMarket feeMarket =
@@ -487,6 +527,7 @@ public class TransactionPool implements BlockAddedObserver {
       final Account senderAccount = worldState.get(transaction.getSender());
       return new ValidationResultAndAccount(
           senderAccount,
+          chainHeadBlockHeader.getHash(),
           getTransactionValidator()
               .validateForSender(
                   transaction, senderAccount, TransactionValidationParams.transactionPool()));
@@ -610,6 +651,11 @@ public class TransactionPool implements BlockAddedObserver {
   }
 
   @VisibleForTesting
+  public int trackedDelegationTransactionCount() {
+    return delegationLimits.map(DelegationLimits::trackedTransactionCount).orElse(0);
+  }
+
+  @VisibleForTesting
   Class<? extends PendingTransactions> pendingTransactionsImplementation() {
     return pendingTransactions.getClass();
   }
@@ -627,19 +673,22 @@ public class TransactionPool implements BlockAddedObserver {
   private static class ValidationResultAndAccount {
     final ValidationResult<TransactionInvalidReason> result;
     final Optional<Account> maybeAccount;
+    // the hash of the chain head that the account was read from
+    final Hash chainHeadHash;
 
     ValidationResultAndAccount(
-        final Account account, final ValidationResult<TransactionInvalidReason> result) {
+        final Account account,
+        final Hash chainHeadHash,
+        final ValidationResult<TransactionInvalidReason> result) {
       this.result = result;
-      this.maybeAccount =
-          Optional.ofNullable(account)
-              .map(
-                  acct -> new SimpleAccount(acct.getAddress(), acct.getNonce(), acct.getBalance()));
+      this.maybeAccount = Optional.ofNullable(account).map(DelegationLimits::detach);
+      this.chainHeadHash = chainHeadHash;
     }
 
     ValidationResultAndAccount(final ValidationResult<TransactionInvalidReason> result) {
       this.result = result;
       this.maybeAccount = Optional.empty();
+      this.chainHeadHash = null;
     }
 
     static ValidationResultAndAccount invalid(
@@ -655,7 +704,15 @@ public class TransactionPool implements BlockAddedObserver {
   public CompletableFuture<Void> setEnabled() {
     if (!isEnabled()) {
       logStart(configuration, getChainHeadBlockHeader());
-      pendingTransactions = pendingTransactionsSupplier.get();
+      // AERE D-620 d7702: the pool and its limits are published together (aereDelegationLimitsLock)
+      final PendingTransactions newPendingTransactions = pendingTransactionsSupplier.get();
+      synchronized (aereDelegationLimitsLock) {
+        pendingTransactions = newPendingTransactions;
+        delegationLimits =
+            newPendingTransactions.requiresDelegationLimits()
+                ? Optional.of(new DelegationLimits(newPendingTransactions, protocolContext))
+                : Optional.empty();
+      }
       pendingTransactionsListenersProxy.subscribe();
       isPoolEnabled.set(true);
       subscribeConnectId =
@@ -700,7 +757,10 @@ public class TransactionPool implements BlockAddedObserver {
                     LOG.error("Error while saving transaction pool to disk", t);
                     return null;
                   });
-      pendingTransactions = new DisabledPendingTransactions();
+      synchronized (aereDelegationLimitsLock) {
+        pendingTransactions = new DisabledPendingTransactions();
+        delegationLimits = Optional.empty();
+      }
       logStop();
       return saveOperation;
     }

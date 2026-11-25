@@ -1,33 +1,32 @@
-/* AERE D-412 / capul decis, pasul 1: fixtura comuna a probelor predicatului unic si a colectorului.
+/* AERE D-412 / the decided head, step 1: the shared fixture of the single-predicate tests and of the collector tests.
  *
- * Doi actori, doua continuturi, doua pozitii (regula casei): noduri QBFT reale (chei ECDSA reale,
- * mesaje semnate cu MessageFactory din amonte), chei Falcon-512 REALE prin stratul de scheme, un
- * registru de proba care leaga indexul i de nodul i si NUMARA verificarile, si un model de bloc in
- * care amprenta depinde de runda exact ca in QBFT: digestul mesajului pastreaza runda, amprenta de pe
- * lant (runda 0) nu. Nimic mockuit pe drumul criptografic.
+ * Two actors, two contents, two positions (the house rule): real QBFT nodes (real ECDSA keys, messages signed with upstream's
+ * MessageFactory), REAL Falcon-512 keys through the scheme layer, a test registry that binds index i to node i and COUNTS the
+ * verifications, and a block model in which the hash depends on the round exactly as in QBFT: the message digest keeps the round,
+ * the on-chain hash (round 0) does not. Nothing is mocked on the cryptographic path.
  *
- * 2026-09-30 (revizuirea pasului 1):
- *  - commit() nu mai trece prin AereVoteCounts.Target (functia masurata): urmeaza, rand cu rand,
- *    drumul EMITATORULUI din QbftRound (commitHashFor -> createCommitBlock, pqOnchainHashOf,
- *    pqSealMessageFor -> PqAnchorProducer.commitSealMessage, createCommit(round, block.getHash(),
- *    ...)), pe blocul PROPUS al rundei; cu ancora armata (PqAnchorProducer.useConfigForTesting)
- *    sigiliul PQ semneaza forma de ancora. Legatura cu blocurile si mesajele reale o masoara
- *    AereD412RealHeadersTest (consensus/qbft) si AereD412RealRoundTest (integrare);
- *  - installFinality(): regimul REAL de la H_fin (AerePqIdentity + AerePqFinality instalate, ca in
- *    AereFinalityMessageTest), in care autorul unui Commit e id-ul indexului din sigiliu cand acela e
- *    semnatarul sigiliului de commit, deci plicul nu mai decide autorul;
- *  - registrul poate fi pus PENDING (nimic legat, ca un late-anchor neactivat, D-358) si are o
- *    generatie care se schimba la fiecare trecere;
- *  - blocul poate declara o marime (sizeOf), iar interfata numara inlocuirile de runda.
- * 2026-09-30, a doua revizuire: hybridArmed() (Falcon + SLH-DSA cerut la orice inaltime, ca la un parinte de ancora) si
- * commit(..., extras), ca o cheie sa poata cere predicatului refuzul cel mai scump: sigiliul Falcon verificat, apoi refuzul
- * mesajului pentru SLH-DSA. */
+ * 2026-09-30 (the review of step 1):
+ *  - commit() no longer goes through AereVoteCounts.Target (the function measured): it follows, line by line, the EMITTER's path in
+ *    QbftRound (commitHashFor -> createCommitBlock, pqOnchainHashOf, pqSealMessageFor -> PqAnchorProducer.commitSealMessage,
+ *    createCommit(round, block.getHash(), ...)), on the round's PROPOSED block; with the anchor armed
+ *    (PqAnchorProducer.useConfigForTesting) the PQ seal signs the anchor form. The link with real blocks and messages is measured by
+ *    AereD412RealHeadersTest (consensus/qbft) and AereD412RealRoundTest (integration);
+ *  - installFinality(): the REAL regime from H_fin (AerePqIdentity + AerePqFinality installed, as in AereFinalityMessageTest), in
+ *    which the author of a Commit is the id of the index in its seal when that is the signer of the commit seal, so the envelope no
+ *    longer decides the author;
+ *  - the registry can be set PENDING (nothing bound, like a late anchor not yet activated, D-358) and has a generation that changes
+ *    on every pass;
+ *  - the block can declare a size (sizeOf), and the interface counts the round replacements.
+ * 2026-09-30, second review: hybridArmed() (Falcon + SLH-DSA required at every height, as at an anchor parent) and
+ * commit(..., extras), so that one key can ask the predicate for the most expensive refusal: the Falcon seal verified, then the
+ * message refused for SLH-DSA. */
 package org.hyperledger.besu.consensus.qbft.core.validation;
 
 import static org.mockito.Mockito.mock;
 
 import org.hyperledger.besu.consensus.common.bft.AerePqFinality;
 import org.hyperledger.besu.consensus.common.bft.AerePqIdentity;
+import org.hyperledger.besu.consensus.common.bft.AereWireSeal;
 import org.hyperledger.besu.consensus.common.bft.ConsensusRoundIdentifier;
 import org.hyperledger.besu.consensus.common.bft.FalconSeal;
 import org.hyperledger.besu.consensus.common.bft.HybridSignerRegistry;
@@ -38,7 +37,9 @@ import org.hyperledger.besu.consensus.common.bft.SchemeSeal;
 import org.hyperledger.besu.consensus.common.bft.SealScheme;
 import org.hyperledger.besu.consensus.common.bft.SealSchemes;
 import org.hyperledger.besu.consensus.common.bft.blockcreation.PqAnchorProducer;
+import org.hyperledger.besu.consensus.qbft.core.messagedata.QbftV1;
 import org.hyperledger.besu.consensus.qbft.core.messagewrappers.Commit;
+import org.hyperledger.besu.consensus.qbft.core.payload.CommitPayload;
 import org.hyperledger.besu.consensus.qbft.core.types.QbftBlock;
 import org.hyperledger.besu.consensus.qbft.core.types.QbftBlockCodec;
 import org.hyperledger.besu.consensus.qbft.core.types.QbftBlockHeader;
@@ -48,6 +49,7 @@ import org.hyperledger.besu.crypto.SecureRandomProvider;
 import org.hyperledger.besu.cryptoservices.NodeKey;
 import org.hyperledger.besu.datatypes.Address;
 import org.hyperledger.besu.datatypes.Hash;
+import org.hyperledger.besu.ethereum.rlp.BytesValueRLPOutput;
 
 import java.security.SecureRandom;
 import java.util.ArrayList;
@@ -553,6 +555,33 @@ public final class AereD412Fixture {
             original.getDigest(),
             original.getCommitSeal(),
             seal);
+  }
+
+  /**
+   * AERE stage E (b), E07 (2026-11-08; AIP-22 10.4 (b), 10.5): node {@code author}'s honest commit in the form of stage E, as the
+   * DECODER admits it: the payload of {@link #honest} with the commit seal field at 65 zero bytes, the wire seal of the node's row
+   * over WIRE-1 of E in the slot, decoded by {@code Commit.decode} (so its author is the row its wire seal verified under, and
+   * its frame is {@code encode()}). Needs {@link #installFinality} and H_e at or below the block's height.
+   *
+   * @param author the node
+   * @param block the block
+   * @param round the round
+   * @return the decoded commit
+   */
+  public Commit stageE(final int author, final TBlock block, final int round) {
+    final Commit today = honest(author, block, round);
+    final Bytes payload =
+        new CommitPayload(
+                today.getRoundIdentifier(), today.getDigest(), CommitPayload.ZERO_COMMIT_SEAL, today.getFalconSeal(), List.of())
+            .encoded();
+    final BytesValueRLPOutput o = new BytesValueRLPOutput();
+    o.startList();
+    o.writeRaw(payload);
+    o.writeBytes(Bytes.EMPTY);
+    o.endList();
+    final Bytes empty = o.encoded();
+    final Bytes32 w = AereWireSeal.wire1(CHAIN, QbftV1.COMMIT, AereWireSeal.e(QbftV1.COMMIT, empty));
+    return Commit.decode(AereWireSeal.withSlot(QbftV1.COMMIT, empty, falconSeal(author, author, w).getSignature()));
   }
 
   /**

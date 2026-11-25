@@ -110,6 +110,14 @@ public class TransactionBaseResult implements TransactionResult {
   @JsonInclude(JsonInclude.Include.NON_NULL)
   private final List<CodeDelegationResult> authorizationList;
 
+  /**
+   * AERE AIP-20 (D-678, 2026-11-22): what the JSON form of a type-0x50 transaction carries in the
+   * four fields of the secp256k1 signature it does not have. Zero rather than absent: client
+   * libraries in wide use refuse a transaction object without them (measured: ethers 6.16.0 fails
+   * on any block that holds such a transaction).
+   */
+  private static final String AERE_PQ_NO_SIGNATURE = "0x0";
+
   public TransactionBaseResult(final Transaction transaction) {
     this(transaction, Optional.empty());
   }
@@ -139,10 +147,15 @@ public class TransactionBaseResult implements TransactionResult {
     this.input = transaction.getPayload().toString();
     this.nonce = Quantity.create(transaction.getNonce());
     this.to = transaction.getTo().map(a -> a.getBytes().toHexString()).orElse(null);
+    final boolean aerePqNoSignature = transaction.getPqAuthorization().isPresent();
     if (transactionType == TransactionType.FRONTIER) {
       this.type = Quantity.create(0);
       this.yParity = null;
       this.v = Quantity.create(transaction.getV());
+    } else if (aerePqNoSignature) {
+      this.type = Quantity.create(transactionType.getSerializedType());
+      this.yParity = AERE_PQ_NO_SIGNATURE;
+      this.v = AERE_PQ_NO_SIGNATURE;
     } else {
       this.type = Quantity.create(transactionType.getSerializedType());
       this.yParity =
@@ -156,8 +169,14 @@ public class TransactionBaseResult implements TransactionResult {
               : null;
     }
     this.value = Quantity.create(transaction.getValue());
-    this.r = transaction.getR() == null ? null : Quantity.create(transaction.getR());
-    this.s = transaction.getS() == null ? null : Quantity.create(transaction.getS());
+    this.r =
+        aerePqNoSignature
+            ? AERE_PQ_NO_SIGNATURE
+            : transaction.getR() == null ? null : Quantity.create(transaction.getR());
+    this.s =
+        aerePqNoSignature
+            ? AERE_PQ_NO_SIGNATURE
+            : transaction.getS() == null ? null : Quantity.create(transaction.getS());
     this.algId =
         transaction.getPqAuthorization().map(a -> Quantity.create(a.algorithm().id())).orElse(null);
     this.pqPublicKey =

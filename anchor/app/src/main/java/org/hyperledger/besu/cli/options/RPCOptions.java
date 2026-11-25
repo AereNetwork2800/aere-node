@@ -1,0 +1,106 @@
+/*
+ * Copyright ConsenSys AG.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Modifications Copyright contributors to the Aere Network.
+ *
+ * This file was modified by contributors to the Aere Network, as required by section 4(b) of the
+ * Apache License 2.0. The copyright header above is the upstream one and is left exactly as it was
+ * found, as section 4(c) requires. The change itself is in patches/0013-aere-pq-fleet-2m-upstream-fixes.patch.
+ */
+package org.hyperledger.besu.cli.options;
+
+import org.hyperledger.besu.ethereum.api.handlers.TimeoutOptions;
+import org.hyperledger.besu.ethereum.api.jsonrpc.JsonRpcConfiguration;
+
+import picocli.CommandLine;
+
+/** The Rpc Cli options. */
+public class RPCOptions {
+
+  @CommandLine.Option(
+      hidden = true,
+      names = {"--Xhttp-timeout-seconds"},
+      description = "HTTP timeout in seconds (default: ${DEFAULT-VALUE})")
+  private final Long httpTimeoutSec = TimeoutOptions.defaultOptions().getTimeoutSeconds();
+
+  @CommandLine.Option(
+      hidden = true,
+      names = {"--Xhttp-streaming-timeout-seconds"},
+      description =
+          "HTTP timeout in seconds for streaming methods like debug_traceBlock (default: ${DEFAULT-VALUE})")
+  private final Long httpStreamingTimeoutSec =
+      JsonRpcConfiguration.DEFAULT_HTTP_STREAMING_TIMEOUT_SEC;
+
+  @CommandLine.Option(
+      hidden = true,
+      names = {"--Xws-timeout-seconds"},
+      description = "Web socket timeout in seconds (default: ${DEFAULT-VALUE})")
+  private final Long wsTimeoutSec = TimeoutOptions.defaultOptions().getTimeoutSeconds();
+
+  @CommandLine.Option(
+      hidden = true,
+      names = {"--Xrpc-max-request-token-count"},
+      description =
+          "Maximum number of JSON tokens decoded from a single JSON-RPC, Engine API, WebSocket or"
+              + " GraphQL request, a non-positive value disables the limit (default: ${DEFAULT-VALUE})")
+  private final Long maxRequestTokenCount = JsonRpcConfiguration.DEFAULT_MAX_REQUEST_TOKEN_COUNT;
+
+  /** Default Constructor. */
+  RPCOptions() {}
+
+  /**
+   * Create rpc options.
+   *
+   * @return the rpc options
+   */
+  public static RPCOptions create() {
+    return new RPCOptions();
+  }
+
+  /**
+   * Gets http timeout sec.
+   *
+   * @return the http timeout sec
+   */
+  public Long getHttpTimeoutSec() {
+    return httpTimeoutSec;
+  }
+
+  /**
+   * Gets http streaming timeout sec.
+   *
+   * @return the http streaming timeout sec
+   */
+  public Long getHttpStreamingTimeoutSec() {
+    return httpStreamingTimeoutSec;
+  }
+
+  /**
+   * Gets WebSocket timeout sec.
+   *
+   * @return the WebSocket timeout sec
+   */
+  public Long getWsTimeoutSec() {
+    return wsTimeoutSec;
+  }
+
+  /**
+   * Gets the maximum number of JSON tokens decoded from a single request.
+   *
+   * @return the maximum request token count, non-positive if unlimited
+   */
+  public Long getMaxRequestTokenCount() {
+    return maxRequestTokenCount;
+  }
+}

@@ -14,6 +14,7 @@
  */
 package org.hyperledger.besu.consensus.qbft.core.validation;
 
+import org.hyperledger.besu.consensus.common.bft.AerePqFinality;
 import org.hyperledger.besu.consensus.common.bft.FalconSeal;
 import org.hyperledger.besu.consensus.common.bft.PqAnchor;
 import org.hyperledger.besu.consensus.common.bft.blockcreation.PqAnchorProducer;
@@ -189,7 +190,12 @@ public final class PqPrepareEnforcement {
 
     final boolean valid;
     try {
-      valid = registry.verifyAtOwnHead(height, fs.getValidatorIndex(), message, fs.getSignature());
+      // AERE stage E (b), review of E11 (finding MEDIU 1, written 2026-11-12; AIP-22 10.8 "the same bytes are not verified twice
+      // on one node"): from H_e through the memo of the receive path, so a seal the decoder already verified costs nothing here;
+      // below H_e, and with no memo, registry.verifyAtOwnHead exactly as before
+      valid =
+          AerePqFinality.verifyThroughMemo(
+              height, fs.getValidatorIndex(), message, fs.getSignature(), registry::verifyAtOwnHead);
     } catch (final RuntimeException e) {
       return Optional.of(
           "AERE FULL-PQ: verification threw for index " + fs.getValidatorIndex() + " at height "

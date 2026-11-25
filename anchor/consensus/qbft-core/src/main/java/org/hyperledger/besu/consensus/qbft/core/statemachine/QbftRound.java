@@ -22,6 +22,7 @@ package org.hyperledger.besu.consensus.qbft.core.statemachine;
 
 import static java.util.Collections.emptyList;
 
+import org.hyperledger.besu.consensus.common.bft.AerePqEcdsaFree;
 import org.hyperledger.besu.consensus.common.bft.AerePqHeaderSeal;
 import org.hyperledger.besu.consensus.common.bft.ConsensusRoundIdentifier;
 import org.hyperledger.besu.consensus.common.bft.FalconSeal;
@@ -37,6 +38,7 @@ import org.hyperledger.besu.consensus.qbft.core.messagewrappers.Prepare;
 import org.hyperledger.besu.consensus.qbft.core.messagewrappers.Proposal;
 import org.hyperledger.besu.consensus.qbft.core.network.QbftMessageTransmitter;
 import org.hyperledger.besu.consensus.qbft.core.payload.MessageFactory;
+import org.hyperledger.besu.consensus.qbft.core.payload.MessageFactory.StageEMessage;
 import org.hyperledger.besu.consensus.qbft.core.payload.PreparePayload;
 import org.hyperledger.besu.consensus.qbft.core.payload.RoundChangePayload;
 import org.hyperledger.besu.consensus.qbft.core.types.QbftBlock;
@@ -47,6 +49,7 @@ import org.hyperledger.besu.consensus.qbft.core.types.QbftBlockImporter;
 import org.hyperledger.besu.consensus.qbft.core.types.QbftBlockInterface;
 import org.hyperledger.besu.consensus.qbft.core.types.QbftMinedBlockObserver;
 import org.hyperledger.besu.consensus.qbft.core.types.QbftProtocolSchedule;
+import org.hyperledger.besu.consensus.qbft.core.validation.PqCommitEnforcement;
 import org.hyperledger.besu.crypto.SECPSignature;
 import org.hyperledger.besu.cryptoservices.NodeKey;
 import org.hyperledger.besu.datatypes.Address;
@@ -280,6 +283,12 @@ public class QbftRound {
       final Optional<BlockAccessList> blockAccessList,
       final List<SignedData<RoundChangePayload>> roundChanges,
       final List<SignedData<PreparePayload>> prepares) {
+    // AERE stage E (b), E09 (2026-11-09; AIP-22 10.7): from H_e, chosen by the height of this round, the proposal is emitted
+    // in two steps and sent as built, or not at all (AERE-PQC-E-04); below H_e the code that follows, unchanged
+    if (AerePqEcdsaFree.active(getRoundIdentifier().getSequenceNumber())) {
+      aereProposeFromHe(block, blockAccessList, roundChanges, prepares);
+      return;
+    }
     final Proposal proposal;
     try {
       // AERE PQ PROPOSAL (2026-08-30): the seal is computed once, here, and rides INSIDE the
@@ -347,6 +356,12 @@ public class QbftRound {
 
   private void sendPrepare(final QbftBlock block) {
     LOG.debug("Sending prepare message. round={}", roundState.getRoundIdentifier());
+    // AERE stage E (b), E09 (2026-11-09; AIP-22 10.7): from H_e the own Prepare enters RoundState only once its PREPARE-1
+    // seal is signed, and is sent as built; without the seal: nothing recorded, nothing sent, AERE-PQC-E-04
+    if (AerePqEcdsaFree.active(getRoundIdentifier().getSequenceNumber())) {
+      aerePrepareFromHe(block);
+      return;
+    }
     try {
       // AERE PQ PREPARE (2026-08-28), step 2: the seal is computed EXACTLY ONCE here and is
       // handed to both the local copy and the one on the wire. Falcon signatures are randomised,
@@ -383,7 +398,7 @@ public class QbftRound {
    * and the 2026-08-28 design note. Under the commit domain, a PREPARE seal given honestly could
    * be pasted onto a forged COMMIT.
    */
-  private Optional<FalconSeal> prepareSealFor(final QbftBlock block) {
+  Optional<FalconSeal> prepareSealFor(final QbftBlock block) {
     final long blockNumber = block.getHeader().getNumber();
     final Bytes32 message =
         PqAnchor.prepareMessage(
@@ -401,7 +416,7 @@ public class QbftRound {
    * under the PREPARE or commit domain, a proposal seal given honestly could be pasted onto a
    * forged vote and counted.
    */
-  private Optional<FalconSeal> proposalSealFor(final QbftBlock block) {
+  Optional<FalconSeal> proposalSealFor(final QbftBlock block) {
     final long blockNumber = block.getHeader().getNumber();
     final Bytes32 message =
         PqAnchor.proposalMessage(
@@ -453,6 +468,13 @@ public class QbftRound {
 
     if (blockAccepted) {
       final QbftBlock block = roundState.getProposedBlock().get();
+      // AERE stage E (b), E09 (2026-11-09; AIP-22 10.7): from H_e no commit seal is signed (its field is 65 zero bytes), and
+      // the own Commit enters RoundState only at its two send points, as the object sent (here when the proposal already
+      // made this node prepared, else in peerIsPrepared); a node that is not prepared no longer counts its unsent Commit
+      if (AerePqEcdsaFree.active(getRoundIdentifier().getSequenceNumber())) {
+        aereAcceptFromHe(block, wasPrepared);
+        return true;
+      }
 
       // AERE hybrid PQC: compute the commit hash once, then produce BOTH the decisive ECDSA commit
       // seal and the parallel Falcon-512 seal over the SAME commit hash. The Falcon seal is gossiped
@@ -534,6 +556,12 @@ public class QbftRound {
     if (wasPrepared != roundState.isPrepared()) {
       LOG.debug("Sending commit message. round={}", roundState.getRoundIdentifier());
       final QbftBlock block = roundState.getProposedBlock().get();
+      // AERE stage E (b), E09 (2026-11-09; AIP-22 10.7): the second send point of the own Commit from H_e
+      if (AerePqEcdsaFree.active(getRoundIdentifier().getSequenceNumber())) {
+        aereSealCommitOnce(block);
+        aereSendCommitFromHe(block);
+        return;
+      }
       try {
         final Hash commitHash = ownTarget(block).commitDigest();
         final SECPSignature commitSeal = nodeKey.sign(Bytes32.wrap(commitHash.getBytes()));
@@ -927,6 +955,152 @@ public class QbftRound {
    */
   Optional<FalconSeal> pqSign(final long blockNumber, final Bytes32 message) {
     return FalconSealSupport.instance().sign(blockNumber, message);
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------------------
+  // AERE stage E (b), E09 (written 2026-11-09; AIP-22 draft 33, 10.7). From H_e, chosen by the height of this round (never by
+  // the head), every message of this node carries every seal its height requires, WIRE-1 included, or it is not sent: the
+  // decision to send is taken BEFORE any local recording, and a message not sent is recorded neither as this node's own vote
+  // nor as evidence (RoundState, AereDecidedHook, the seal store). Each refusal writes AERE-PQC-E-04 once per height and type
+  // (AerePqEcdsaFree.withholdUnsealed). No ECDSA is signed. Below H_e none of this runs: the branches above return to the
+  // code of today, call for call.
+  // ---------------------------------------------------------------------------------------------------------------------------
+
+  /**
+   * AERE stage E (b), E09: the own proposal from H_e. Its PROPOSAL-1 seal, then the two steps (MessageFactory.emitProposal:
+   * empty slot, E, WIRE-1 signed once, the slot, the object decoded from the bytes), then the multicast of THAT object, then
+   * RoundState. A proposal not sent leads to no Prepare.
+   */
+  private void aereProposeFromHe(
+      final QbftBlock block,
+      final Optional<BlockAccessList> blockAccessList,
+      final List<SignedData<RoundChangePayload>> roundChanges,
+      final List<SignedData<PreparePayload>> prepares) {
+    final long h = getRoundIdentifier().getSequenceNumber();
+    Optional<FalconSeal> seal;
+    String failed = "this node holds no PROPOSAL-1 (Falcon-512) seal for it";
+    try {
+      seal = proposalSealFor(block);
+    } catch (final RuntimeException e) {
+      seal = Optional.empty();
+      failed = "its PROPOSAL-1 (Falcon-512) signing threw " + e;
+    }
+    final StageEMessage<Proposal> built =
+        seal.isPresent()
+            ? messageFactory.emitProposal(
+                getRoundIdentifier(), block, blockAccessList, roundChanges, prepares, seal.get())
+            : StageEMessage.notSent(failed);
+    if (AerePqEcdsaFree.withholdUnsealed(
+        h, AerePqEcdsaFree.MessageKind.PROPOSAL, built.message().isPresent(), built.refusal())) {
+      return;
+    }
+    final Proposal proposal = built.message().get();
+    transmitter.multicastProposal(proposal);
+    if (updateStateWithProposedBlock(proposal)) {
+      sendPrepare(block);
+    }
+  }
+
+  /** AERE stage E (b), E09: the own Prepare from H_e (65 zero bytes in its slot, its PREPARE-1 seal required). */
+  private void aerePrepareFromHe(final QbftBlock block) {
+    final long h = getRoundIdentifier().getSequenceNumber();
+    Optional<FalconSeal> seal;
+    String failed = "this node holds no PREPARE-1 (Falcon-512) seal for it";
+    try {
+      seal = prepareSealFor(block);
+    } catch (final RuntimeException e) {
+      seal = Optional.empty();
+      failed = "its PREPARE-1 (Falcon-512) signing threw " + e;
+    }
+    final StageEMessage<Prepare> built =
+        seal.isPresent()
+            ? messageFactory.emitPrepare(getRoundIdentifier(), block.getHash(), seal.get())
+            : StageEMessage.notSent(failed);
+    if (AerePqEcdsaFree.withholdUnsealed(
+        h, AerePqEcdsaFree.MessageKind.PREPARE, built.message().isPresent(), built.refusal())) {
+      return;
+    }
+    final Prepare prepare = built.message().get();
+    peerIsPrepared(prepare);
+    transmitter.multicastPrepare(prepare);
+  }
+
+  /**
+   * AERE stage E (b), E09: the acceptance of a proposal from H_e. COMMIT-2 and the extras are signed here, once per round
+   * (pqSealCommitOnce, D-337), as today; the own Commit is built, sent and recorded only if this acceptance made the node
+   * prepared (the first send point), else in peerIsPrepared (the second). No ECDSA commit seal is signed.
+   */
+  private void aereAcceptFromHe(final QbftBlock block, final boolean wasPrepared) {
+    aereSealCommitOnce(block);
+    // AERE E09 review #1 (2026-11-10; AIP-22 10.7): ONE import attempt at the acceptance, as below H_e. A Commit sent here
+    // ends with the seal store and the import attempt (aereSendCommitFromHe); calling them again re-ran a FAILED import at
+    // once on the QBFT thread (a second beforeOwnImport, a second block execution, measured by the review: 2 attempts)
+    if (wasPrepared != roundState.isPrepared()) {
+      LOG.debug("Sending commit message. round={}", roundState.getRoundIdentifier());
+      if (aereSendCommitFromHe(block)) {
+        return;
+      }
+    }
+    // AERE ANCHOR V2: remember the Falcon seals heard for THIS block (the own one only once the own Commit was sent)
+    pqCacheHeardSeals(block);
+    maybeImportBlock();
+  }
+
+  /**
+   * AERE stage E (b), E09: COMMIT-2 and the extras of this round, signed at most once (pqSealCommitOnce, D-337). From H_e a
+   * signer that throws leaves the seals as they were (none, the first time), so the Commit is not sent (AERE-PQC-E-04) instead
+   * of an exception escaping into the state machine; below H_e this helper is not called and today's code is unchanged.
+   */
+  private void aereSealCommitOnce(final QbftBlock block) {
+    try {
+      pqSealCommitOnce(block, ownTarget(block).commitDigest());
+    } catch (final RuntimeException e) {
+      LOG.warn(
+          "AERE E09: the commit seals of height {} threw, so its Commit is not sent: {}",
+          getRoundIdentifier().getSequenceNumber(),
+          e.toString());
+    }
+  }
+
+  /**
+   * AERE stage E (b), E09: the own Commit from H_e, at one of its two send points. It needs COMMIT-2 and, where the grammar of
+   * the height requires them (PqCommitEnforcement.extrasRequiredByGrammar: an anchor parent with the brake off, the one
+   * predicate of the emission, the counting rule (iii), the grammar and the rule-D collector), the extras; then WIRE-1 (the
+   * two steps). Sent as built, then the SAME object goes into RoundState and to the decided-head hook (whose echo re-sends it),
+   * and its seals into the store; then the block may be imported (the own Commit can be the one that completes the quorum).
+   * Not sent: nothing recorded, AERE-PQC-E-04.
+   *
+   * @return true when the Commit was sent (its seals cached and the import attempted here), false when withheld
+   */
+  private boolean aereSendCommitFromHe(final QbftBlock block) {
+    final long h = getRoundIdentifier().getSequenceNumber();
+    final boolean extrasRequired = PqCommitEnforcement.extrasRequiredByGrammar(h);
+    final Optional<FalconSeal> falcon = pqSealedFalcon;
+    final java.util.List<org.hyperledger.besu.consensus.common.bft.SchemeSeal> extras =
+        extrasRequired ? pqSealedExtras : java.util.List.of();
+    final StageEMessage<Commit> built;
+    if (falcon.isEmpty()) {
+      built = StageEMessage.notSent("this node holds no COMMIT-2 (Falcon-512) seal for it");
+    } else if (extrasRequired && extras.isEmpty()) {
+      built =
+          StageEMessage.notSent(
+              "the extras its height requires (an anchor parent, the brake off) were not signed");
+    } else {
+      built = messageFactory.emitCommit(getRoundIdentifier(), block.getHash(), falcon.get(), extras);
+    }
+    if (AerePqEcdsaFree.withholdUnsealed(
+        h, AerePqEcdsaFree.MessageKind.COMMIT, built.message().isPresent(), built.refusal())) {
+      return false;
+    }
+    final Commit sent = built.message().get();
+    transmitter.multicastCommit(sent);
+    pqOwnCommitSent = true;
+    pqLocalCommit = sent;
+    roundState.addCommitMessage(sent);
+    AereDecidedHook.current().ownCommit(sent);
+    pqCacheHeardSeals(block);
+    maybeImportBlock();
+    return true;
   }
 
   private void notifyNewBlockListeners(final QbftBlock block) {

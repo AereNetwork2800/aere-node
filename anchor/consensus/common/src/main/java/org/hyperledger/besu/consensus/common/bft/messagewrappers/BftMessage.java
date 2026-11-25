@@ -17,9 +17,11 @@
  * This file was modified by contributors to the Aere Network, as required by section 4(b) of the
  * Apache License 2.0. The copyright header above is the upstream one and is left exactly as it was
  * found, as section 4(c) requires. The change itself is in patches/0008-aere-pq-aip22.patch.
+ * The change itself is in patches/0013-aere-pq-fleet-2m-upstream-fixes.patch.
  */
 package org.hyperledger.besu.consensus.common.bft.messagewrappers;
 
+import org.hyperledger.besu.consensus.common.bft.AerePqEcdsaFree;
 import org.hyperledger.besu.consensus.common.bft.ConsensusRoundIdentifier;
 import org.hyperledger.besu.consensus.common.bft.payload.Authored;
 import org.hyperledger.besu.consensus.common.bft.payload.Payload;
@@ -121,6 +123,13 @@ public class BftMessage<P extends Payload> implements Authored, RoundSpecific {
       final RLPInput rlpInput, final Function<RLPInput, T> decoder) {
     rlpInput.enterList();
     final T unsignedMessageData = decoder.apply(rlpInput);
+    // AERE stage E (b), E07 (2026-11-08; AIP-22 10.5): from H_e, chosen by the payload height decoded first, the slot is an
+    // opaque byte string and no author is computed here; the carrier gives one after its outer seals verified
+    if (AerePqEcdsaFree.active(unsignedMessageData.getRoundIdentifier().getSequenceNumber())) {
+      final Bytes stageESlot = rlpInput.readBytes();
+      rlpInput.leaveList();
+      return SignedData.aereUnverified(unsignedMessageData, stageESlot);
+    }
     final SECPSignature signature =
         rlpInput.readBytes((SignatureAlgorithmFactory.getInstance()::decodeSignature));
     rlpInput.leaveList();

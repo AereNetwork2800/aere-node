@@ -32,6 +32,7 @@ import org.hyperledger.besu.consensus.common.EpochManager;
 import org.hyperledger.besu.consensus.common.ForksSchedule;
 import org.hyperledger.besu.consensus.common.bft.AereCertifiedDecision;
 import org.hyperledger.besu.consensus.common.bft.AereDecidedHead;
+import org.hyperledger.besu.consensus.common.bft.AerePqEcdsaFree;
 import org.hyperledger.besu.consensus.common.bft.AerePqFinality;
 import org.hyperledger.besu.consensus.common.bft.AerePqFinalityTags;
 import org.hyperledger.besu.consensus.common.bft.AerePqHeaderSeal;
@@ -82,9 +83,11 @@ import org.hyperledger.besu.consensus.qbft.adaptor.QbftValidatorModeTransitionLo
 import org.hyperledger.besu.consensus.qbft.adaptor.QbftValidatorProviderAdaptor;
 import org.hyperledger.besu.consensus.qbft.blockcreation.QbftBlockCreatorFactory;
 import org.hyperledger.besu.consensus.qbft.core.payload.MessageFactory;
+import org.hyperledger.besu.consensus.qbft.core.statemachine.AereFutureMessageBuffer;
 import org.hyperledger.besu.consensus.qbft.core.statemachine.QbftBlockHeightManagerFactory;
 import org.hyperledger.besu.consensus.qbft.core.statemachine.QbftController;
 import org.hyperledger.besu.consensus.qbft.core.statemachine.QbftRoundFactory;
+import org.hyperledger.besu.consensus.qbft.core.statemachine.AereVerificationMemo;
 import org.hyperledger.besu.consensus.qbft.core.types.QbftBlockCodec;
 import org.hyperledger.besu.consensus.qbft.core.types.QbftBlockInterface;
 import org.hyperledger.besu.consensus.qbft.core.types.QbftEventHandler;
@@ -294,38 +297,14 @@ public class QbftBesuControllerBuilder extends BesuControllerBuilder {
     // Deliberately placed before the registry guard and before the QBFT machine starts, so that a
     // refusal here is still a clean refusal to start.
     if (FalconSealSupport.instance().anchorAddress() != null) {
-      try {
-        final BlockHeader aereCap = blockchain.getChainHeadHeader();
-        protocolContext
-            .getWorldStateArchive()
-            .get(aereCap.getStateRoot(), aereCap.getHash())
-            .ifPresent(
-                ws -> {
-                  final var cont = ws.get(Address.fromHexString(FalconSealSupport.instance().anchorAddress()));
-                  if (cont == null) {
-                    return;
-                  }
-                  final var slot0 = cont.getStorageValue(org.apache.tuweni.units.bigints.UInt256.ZERO);
-                  if (slot0 == null || slot0.isZero()) {
-                    return;
-                  }
-                  final boolean armat =
-                      FalconSealSupport.instance()
-                          .activateLateAnchor(slot0.toBytes().toUnprefixedHexString());
-                  LOG.info(
-                      "AERE PQC: anchor activation at STARTUP from the chain head state {}: {}. "
-                          + "Without it, a simultaneous fleet restart with K>0 deadlocks the chain "
-                          + "for good (measured on a seven-node test network, 2026-08-05).",
-                      aereCap.getNumber(),
-                      armat ? "SUCCEEDED" : "failed, the import path remains the second chance");
-                });
-      } catch (final Exception e) {
-        LOG.warn(
-            "AERE PQC: the anchor activation at startup could not be done ({}); the import path "
-                + "remains the second chance, but after a fleet restart with K>0 that path never "
-                + "opens again.",
-            e.toString());
-      }
+      // AERE-D619 (2026-11-10): the startup read goes through FalconSealValidationRule
+      // .readLateAnchorSlot0, which CLOSES the world state it opens (on Bonsai each unclosed one
+      // pinned a cached snapshot for ever), and its body (the try/catch that stood here, verbatim:
+      // same read, same activation, same INFO and WARN lines on THIS logger) now lives in
+      // FalconSealValidationRule.lateAnchorActivateAtStartup, which AereD619SnapshotCloseTest
+      // runs.
+      org.hyperledger.besu.consensus.qbft.headervalidationrules.FalconSealValidationRule
+          .lateAnchorActivateAtStartup(blockchain, protocolContext, LOG);
 
       // AERE-D358 (2026-09-10, measured on validator 8 of chain 2800): the "import path" named above
       // is FalconSealValidationRule, and on 2800 that rule is RETIRED from the anchor block
@@ -344,47 +323,17 @@ public class QbftBesuControllerBuilder extends BesuControllerBuilder {
           && FalconSealSupport.instance().lateAnchorPending()) {
         final java.util.concurrent.atomic.AtomicLong aereD358Retries =
             new java.util.concurrent.atomic.AtomicLong();
+        // AERE-D619 (2026-11-10): this retry runs on EVERY imported block while the registry is
+        // PENDING (a node from genesis: up to its anchor, 13,889,290 on 2800), and the unclosed
+        // world state it read pinned one Bonsai snapshot per block until the heap filled. Its body
+        // (verbatim: same pending check, same read, now through readLateAnchorSlot0 which closes
+        // it, same counter, same activation, same INFO and DEBUG lines on THIS logger) lives in
+        // FalconSealValidationRule.lateAnchorRetryOnBlockAdded, which AereD619SnapshotCloseTest
+        // runs on 640 and 1280 imported blocks.
         blockchain.observeBlockAdded(
-            event -> {
-              final FalconSealSupport pqc = FalconSealSupport.instance();
-              if (!pqc.lateAnchorPending()) {
-                return;
-              }
-              try {
-                final BlockHeader h = event.getBlock().getHeader();
-                protocolContext
-                    .getWorldStateArchive()
-                    .get(h.getStateRoot(), h.getHash())
-                    .ifPresent(
-                        ws -> {
-                          final var cont =
-                              ws.get(Address.fromHexString(pqc.anchorAddress()));
-                          if (cont == null) {
-                            return;
-                          }
-                          final var slot0 =
-                              cont.getStorageValue(
-                                  org.apache.tuweni.units.bigints.UInt256.ZERO);
-                          if (slot0 == null || slot0.isZero()) {
-                            return;
-                          }
-                          final long n = aereD358Retries.incrementAndGet();
-                          final boolean armat =
-                              pqc.activateLateAnchor(slot0.toBytes().toUnprefixedHexString());
-                          if (armat || n == 1 || n % 100 == 0) {
-                            LOG.info(
-                                "AERE-D358: late-anchor activation retried at block {} (attempt {}): {}",
-                                h.getNumber(),
-                                n,
-                                armat
-                                    ? "SUCCEEDED"
-                                    : "still pending (contract present, hash mismatch or refused)");
-                          }
-                        });
-              } catch (final Exception e) {
-                LOG.debug("AERE-D358: retry could not read the head state ({})", e.toString());
-              }
-            });
+            event ->
+                org.hyperledger.besu.consensus.qbft.headervalidationrules.FalconSealValidationRule
+                    .lateAnchorRetryOnBlockAdded(event, protocolContext, aereD358Retries, LOG));
         LOG.info(
             "AERE-D358: late anchor is PENDING after the startup attempt; activation will be "
                 + "retried on every imported block until it succeeds or terminally fails.");
@@ -506,6 +455,19 @@ public class QbftBesuControllerBuilder extends BesuControllerBuilder {
               + " committed seal",
           AerePqHeaderSeal.headerBlock());
     }
+    // AERE AIP-22 stage E (b), package E06 (2026-11-01): H_e (aere.pq.ecdsaFreeBlock), read from its own property OUTSIDE the
+    // anchor brake, as H_fin and H_hdr above (a braked configuration keeps it, draft 10.2 (i)); refuses unless H_e > H_hdr,
+    // H_e >= H_fin, H_e >= H_r (inert under the brake, on the ROUND-02 predicate) and FIN-02 holds (AERE-PQC-E-01). Inert when
+    // unset, which is every chain today; nothing in the message path reads H_e yet (packages E07, E09).
+    // 2026-11-08 (review of E07): the decoding reads H_e from E07 on, the emission still does not (E09), so H_e set on a
+    // binary without every Besu package of stage E refuses to start (AERE-PQC-E-06, judged on the genesis chain id: the
+    // rehearsal waiver is refused on 2800 and 28001).
+    verifyEcdsaFreeAtStartup(
+        AerePqHeaderSeal.headerBlock(),
+        AerePqFinality.finalityBlock(),
+        aereAnchorConfig,
+        PqFinalityLayersGuard::fromSystemConfig,
+        aereGenesisChainId);
     if (AerePqFinality.finalityBlock() != AerePqIdentity.NEVER) {
       LOG.info(
           "AERE PQ FINALITY: H_fin armed at {}; from it a message's author is the id of its VERIFIED post-quantum seal and the"
@@ -778,8 +740,11 @@ public class QbftBesuControllerBuilder extends BesuControllerBuilder {
 
     final EthSynchronizerUpdater synchronizerUpdater =
         new EthSynchronizerUpdater(ethProtocolManager.ethContext().getEthPeers());
+    // AERE stage E (b), E04 (2026-11-04, AIP-22 10.6 entry 9): QBFT's future buffer is AereFutureMessageBuffer (membership before
+    // the buffer, (author, envelope class) places, per-class pools, each side of H_e its own); upstream's FutureMessageBuffer is
+    // generic and stays as it is for IBFT
     final FutureMessageBuffer<QbftMessage> futureMessageBuffer =
-        new FutureMessageBuffer<>(
+        new AereFutureMessageBuffer(
             qbftConfig.getFutureMessagesMaxDistance(),
             qbftConfig.getFutureMessagesLimit(),
             blockchain.getChainHeadBlockNumber(),
@@ -818,6 +783,17 @@ public class QbftBesuControllerBuilder extends BesuControllerBuilder {
             duplicateMessageTracker,
             futureMessageBuffer,
             blockEncoder);
+    // AERE D-606 (2026-11-07): the future buffer names an outsider voted in by a known block of the height in progress (the set
+    // after that block, from the vote tally), and holds it out of reach of a flood of outsiders
+    if (qbftController instanceof QbftController aereController) {
+      aereController.aereSetAfter(qbftValidatorProvider::getValidatorsAfterBlock);
+      // AERE stage E (b), E11 (2026-11-11; AIP-22 10.8 "The verification memo"): the memo of positive verdicts of Falcon-512
+      // seals, consulted only for messages of height H_e or above (inert with H_e unset), pruned by the controller with the
+      // windows of 10.8 step 1 when a height starts
+      final AereVerificationMemo aereMemo = new AereVerificationMemo();
+      AerePqFinality.installMemo(aereMemo);
+      aereController.aereUseMemo(aereMemo);
+    }
     // AERE D-412 rule D (step 3): the wiring (collector, echo, replay, own-round decision, advance of D on its own
     // executor, NewChainHead(D) into this event queue) becomes the process hook of the controller and the rounds.
     // The echo goes through the validator peers directly: the gossip multicaster sends a message only once.
@@ -1067,6 +1043,100 @@ public class QbftBesuControllerBuilder extends BesuControllerBuilder {
         aereHr == PqAnchorConfig.NEVER ? "unset" : Long.toString(aereHr),
         aereHr == PqAnchorConfig.NEVER ? "never" : Long.toString(aereHr - 1L),
         aereHr == PqAnchorConfig.NEVER ? "never" : Long.toString(aereHr));
+  }
+
+  /**
+   * AERE AIP-22 stage E (b), package E06 (2026-11-01): the H_e step of startup, called by {@code build()} right after H_hdr
+   * is installed, with the anchor configuration it read ONCE; the probe (AereEcdsaFreeStartupTest) calls the same method,
+   * so the startup path is measured and not a copy of it.
+   *
+   * <ul>
+   *   <li>H_e is read from {@code aere.pq.ecdsaFreeBlock} alone ({@link AerePqEcdsaFree#installFromSystemProperties}),
+   *       never through the anchor configuration: the anchor brake does not drop it (draft 10.2 (i));
+   *   <li>E14 (2026-11-17): the end height ({@code aere.pq.ecdsaFreeEndBlock}, read beside H_e) is judged first, with H_e
+   *       set or not, by AERE-PQC-E-07 ({@link AerePqEcdsaFree#endRefusal}: not without H_e, above it, every row of the
+   *       epochs in force from it with an ECDSA link); on a refusal both heights are uninstalled and the refusal thrown;
+   *   <li>AERE-PQC-E-01 ({@link PqFinalityLayersGuard#ecdsaFreeRefusal}): H_e > H_hdr, H_e >= H_fin, H_e >= H_r
+   *       (inert under the brake) and FIN-02 over the layers {@code build()} hands in (the ones FIN-02 judged above);
+   *       on a refusal H_e is uninstalled and the refusal thrown;
+   *   <li>AERE-PQC-E-06 ({@link PqFinalityLayersGuard#stageEBinaryRefusal}, 2026-11-08, review of E07): after E-01, H_e
+   *       refuses on a binary that does not declare every Besu package of stage E ({@link
+   *       AerePqEcdsaFree#PACKAGES_IN_THIS_BINARY}); the rehearsal waiver ({@link
+   *       AerePqEcdsaFree#PROPERTY_REHEARSAL_PARTIAL}) is judged on the GENESIS chain id and refused on 2800 and 28001; a
+   *       start under the waiver writes an ERROR line naming the missing packages;
+   *   <li>the line {@code AERE PQ ECDSA-FREE: H_e=...}, the second source a fleet gate reads (the first is the live
+   *       process), written only when H_e is set; with it unset nothing is read, judged or logged (today's startup).
+   * </ul>
+   *
+   * @param hHdr H_hdr as armed on this node, or NEVER
+   * @param hFin H_fin as armed on this node, or NEVER
+   * @param anchorConfig the anchor configuration build() read once
+   * @param layers the four seal layers ({@code PqFinalityLayersGuard::fromSystemConfig} in build()), asked only with H_e set
+   * @param genesisChainId the chain id of the genesis (0 when it names none)
+   * @throws IllegalStateException AERE-PQC-E-07 (the end height, judged first), AERE-PQC-E-01, AERE-PQC-E-06
+   */
+  static void verifyEcdsaFreeAtStartup(
+      final long hHdr,
+      final long hFin,
+      final PqAnchorConfig anchorConfig,
+      final java.util.function.Supplier<java.util.List<PqFinalityLayersGuard.Layer>> layers,
+      final long genesisChainId) {
+    AerePqEcdsaFree.installFromSystemProperties();
+    final long hE = AerePqEcdsaFree.ecdsaFreeBlock();
+    // E14 (2026-11-17, draft 10.2 "Ending stage E"): the end height is judged before anything else and with H_e unset too (an end
+    // height without H_e refuses), against the registry the identity installed above (AERE-PQC-E-07); on a refusal both heights
+    // are uninstalled and the refusal thrown
+    final long hEnd = AerePqEcdsaFree.ecdsaFreeEndBlock();
+    final java.util.Optional<String> aereEnd = AerePqEcdsaFree.endRefusal(hE, hEnd);
+    if (aereEnd.isPresent()) {
+      AerePqEcdsaFree.uninstall();
+      throw new IllegalStateException(aereEnd.get());
+    }
+    if (hE == AerePqIdentity.NEVER) {
+      return;
+    }
+    final java.util.Optional<String> refusal =
+        PqFinalityLayersGuard.ecdsaFreeRefusal(hE, hHdr, hFin, anchorConfig, layers);
+    if (refusal.isPresent()) {
+      AerePqEcdsaFree.uninstall();
+      throw new IllegalStateException(refusal.get());
+    }
+    final java.util.Optional<String> partial =
+        PqFinalityLayersGuard.stageEBinaryRefusal(
+            hE,
+            genesisChainId,
+            System.getProperty(AerePqEcdsaFree.PROPERTY_REHEARSAL_PARTIAL),
+            AerePqEcdsaFree.PACKAGES_IN_THIS_BINARY);
+    if (partial.isPresent()) {
+      AerePqEcdsaFree.uninstall();
+      throw new IllegalStateException(partial.get());
+    }
+    final java.util.List<String> missing = AerePqEcdsaFree.missingPackages(AerePqEcdsaFree.PACKAGES_IN_THIS_BINARY);
+    if (!missing.isEmpty()) {
+      LOG.error(
+          "AERE PQ ECDSA-FREE: REHEARSAL BINARY with H_e={} on chain {}: this binary lacks the stage-E packages {} (the"
+              + " startup refusal E-06 is waived by {}=true, which chains 2800 and 28001 refuse); it MUST NOT run with H_e"
+              + " on a public chain",
+          hE,
+          genesisChainId,
+          missing,
+          AerePqEcdsaFree.PROPERTY_REHEARSAL_PARTIAL);
+    }
+    // E14 (2026-11-17): the line names the end height too ("end=never" when unset); the fleet gate reads it as the second
+    // source, after the live process
+    LOG.info(
+        "AERE PQ ECDSA-FREE: H_e={}; from it a consensus message carries no ECDSA (stage-E packages in this binary: {});"
+            + " H_hdr={}, H_fin={}, anchor brake {}; end={}",
+        hE,
+        AerePqEcdsaFree.STAGE_E_BESU_PACKAGES.stream()
+            .filter(AerePqEcdsaFree.PACKAGES_IN_THIS_BINARY::contains)
+            .toList(),
+        hHdr,
+        hFin,
+        PqFinalityLayersGuard.roundGapClosedByEcdsaForm(anchorConfig) ? "ON (H_e kept, the H_r clause inert)" : "off",
+        hEnd == AerePqIdentity.NEVER
+            ? "never"
+            : hEnd + " (from it every height is judged with the envelope again, the class of D-454 included)");
   }
 
   private static MinedBlockObserver blockLogger(

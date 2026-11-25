@@ -56,6 +56,7 @@ PATCHES=(
   "0010-aere-pq-round-bound-commit-seal.patch"
   "0011-aere-pq-decided-consensus-and-hardening.patch"
   "0012-aere-pq-decided-restart-recovery.patch"
+  "0013-aere-pq-fleet-2m-upstream-fixes.patch"
 )
 
 # --- locate self -------------------------------------------------------------------------------
@@ -297,6 +298,7 @@ export BESU_OPTS="\
 -Daere.falcon.minAttachFutureMargin=5 \
 -Daere.falcon.registry.history=$REG/manifest-13014000.json,$REG/registru-2800-v2-13600000.properties \
 -Daere.falcon.validatorCount=10 \
+-Daere.j2cm.forkBlock=29200000 \
 -Daere.pq.anchorBlock=13014000 \
 -Daere.pq.anchorInterval=32 \
 -Daere.pq.anchorIntervalSchedule=17225968:128,20746736:32 \

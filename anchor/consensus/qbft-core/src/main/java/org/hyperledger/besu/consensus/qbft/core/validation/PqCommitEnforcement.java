@@ -170,6 +170,55 @@ public final class PqCommitEnforcement {
     return h -> PqAnchorProducer.config().anchorAppliesAt(h + 1L);
   }
 
+  // E07 (2026-11-08): a proof may name the predicate of the grammar; null = the live configuration (production)
+  private static volatile LongPredicate grammarExtrasForTesting;
+
+  /**
+   * AERE stage E (b), E07 (2026-11-08; AIP-22 10.4 (b), "The Commit payload from H_e"): the predicate of the commit GRAMMAR from
+   * H_e, the one place the decoder asks whether the extra (non-Falcon) scheme seals are required on a commit of this height. It is
+   * the predicate {@link #judge} counts with in production, read from the live configuration: the block is the parent of an
+   * anchor ({@link #anchorParentByConfig()}: {@code anchorAppliesAt(h + 1)}, false under the brake, so a braked chain carries no
+   * extras), the node has the hybrid schedule, and the anchor at {@code h + 1} requires a scheme other than Falcon-512. A
+   * configuration that cannot be read answers "required" (a decoder that cannot judge refuses, it never lets an extra through
+   * where it may not be).
+   *
+   * @param height the height of the commit
+   * @return true when the extras are required at that height
+   */
+  public static boolean extrasRequiredByGrammar(final long height) {
+    final LongPredicate forTesting = grammarExtrasForTesting;
+    if (forTesting != null) {
+      return forTesting.test(height);
+    }
+    try {
+      if (!anchorParentByConfig().test(height)) {
+        return false;
+      }
+      final HybridSealSupport hybrid = HybridSealSupport.instance();
+      if (hybrid.schedule().isEmpty()) {
+        return false;
+      }
+      for (final String scheme :
+          hybrid.schedule().get().schemesRequiredForAnchor(height + 1L, PqAnchorProducer.config().anchorBlock())) {
+        if (!SealSchemes.FALCON_512.id().equals(scheme)) {
+          return true;
+        }
+      }
+      return false;
+    } catch (final RuntimeException e) {
+      return true;
+    }
+  }
+
+  /**
+   * E07: the grammar's predicate for a proof (null restores the live configuration).
+   *
+   * @param predicate the predicate, or null
+   */
+  public static void useGrammarExtrasForTesting(final LongPredicate predicate) {
+    grammarExtrasForTesting = predicate;
+  }
+
   /**
    * Full constructor.
    *

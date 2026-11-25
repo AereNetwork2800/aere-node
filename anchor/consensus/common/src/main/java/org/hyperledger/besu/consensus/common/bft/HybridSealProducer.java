@@ -121,6 +121,17 @@ public final class HybridSealProducer {
   }
 
   /**
+   * AERE AIP-22 stage E, package E06 (2026-11-01): the index this node signs its hybrid seals as at a height (from H_k the
+   * index of its Falcon-512 seal there), read by the KEY-NEXT-02 guard of the hybrid keys (draft 10.9).
+   *
+   * @param height the height
+   * @return the index, or -1 when this node holds no key of a row there
+   */
+  public int v3LocalIndexAt(final long height) {
+    return localIndexAt.applyAsInt(height);
+  }
+
+  /**
    * AERE AIP-22 stage 3b-ii: the key of a scheme this node signs with at a height from H_k, and the index it signs as: the local
    * handle (base or next) whose probe signature verifies under the key of this node's row in the v3 epoch in force.
    *

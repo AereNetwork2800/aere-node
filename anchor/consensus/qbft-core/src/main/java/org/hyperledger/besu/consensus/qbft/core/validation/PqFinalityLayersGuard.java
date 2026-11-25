@@ -14,13 +14,16 @@
  */
 package org.hyperledger.besu.consensus.qbft.core.validation;
 
+import org.hyperledger.besu.consensus.common.bft.AerePqEcdsaFree;
 import org.hyperledger.besu.consensus.common.bft.AerePqIdentity;
 import org.hyperledger.besu.consensus.common.bft.PqAnchorConfig;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.LongPredicate;
+import java.util.function.Supplier;
 
 /**
  * AIP-22 stage 4: H_fin may be armed only where every post-quantum seal is VERIFIED from H_fin.
@@ -372,5 +375,172 @@ public final class PqFinalityLayersGuard {
     if (r.isPresent()) {
       throw new IllegalStateException(r.get());
     }
+  }
+
+  /** AERE-PQC-E-01 (AIP-22 stage E, draft section 10.2, package E06, 2026-11-01). */
+  public static final String CODE_E01 = AerePqEcdsaFree.CODE_E01;
+
+  /**
+   * AERE-PQC-E-01 (AIP-22 stage E, choice (b), draft section 10.2; package E06, written 2026-11-01): a node with H_e
+   * ({@code aere.pq.ecdsaFreeBlock}) set refuses to start unless
+   *
+   * <ul>
+   *   <li>H_e is ABOVE H_hdr (from H_hdr a header carries the proposer's post-quantum seal and no ECDSA committed seal,
+   *       so from H_e a commit loses its ECDSA seal only where the header no longer needs it);
+   *   <li>H_e is at or above H_fin (a message's author is the id of its verified post-quantum seal from H_fin);
+   *   <li>H_e is at or above H_r (COMMIT-2 binds the round of a commit once the ECDSA commit seal is gone). This clause
+   *       is INERT UNDER THE BRAKE, on the same predicate as the ROUND-02 exception, the brake flag alone ({@link
+   *       #roundGapClosedByEcdsaForm}): a braked configuration carries no H_r, and the commit digest that the braked
+   *       Falcon-512 commit seal signs binds the round too (10.2 (iii));
+   *   <li>the post-quantum enforcement of the commit vote is armed at or below H_e: implied by AERE-PQC-FIN-02 with
+   *       H_e at or above H_fin, so FIN-02 itself is called here (one rule, one place), not a second copy of it.
+   * </ul>
+   *
+   * <p>There is no AERE-PQC-E-05 under (b) (10.2): a guard that refuses a braked node with H_e set would rest on the
+   * false premise that the brake falls back to ECDSA, and "a brake that can be refused is not a brake". Under the brake
+   * H_e is still read (from its own property, {@link AerePqEcdsaFree#configuredEcdsaFreeBlock}) and this guard judges
+   * every clause but the H_r one. There is no AERE-PQC-E-03 either: what stage E adds to emission is chosen by the
+   * message's height against H_e, with no arming property of its own (10.2).
+   *
+   * <p>With H_e unset the guard is inert and reads nothing (the layers are not even asked for): today's startup, byte
+   * for byte.
+   *
+   * @param hE H_e, or {@link AerePqIdentity#NEVER}
+   * @param hHdr H_hdr as armed on this node, or {@link AerePqIdentity#NEVER}
+   * @param hFin H_fin as armed on this node, or {@link AerePqIdentity#NEVER}
+   * @param anchorConfig the anchor configuration this node runs with (the object read once at startup)
+   * @param layers the four seal layers as this node's configuration arms them (asked only when H_e is set)
+   * @return the refusal, or empty
+   */
+  public static Optional<String> ecdsaFreeRefusal(
+      final long hE,
+      final long hHdr,
+      final long hFin,
+      final PqAnchorConfig anchorConfig,
+      final Supplier<List<Layer>> layers) {
+    if (hE == AerePqIdentity.NEVER) {
+      return Optional.empty();
+    }
+    final List<String> missing = new ArrayList<>();
+    if (hHdr == AerePqIdentity.NEVER) {
+      missing.add("H_hdr (aere.pq.headerBlock) unset");
+    } else if (hE <= hHdr) {
+      missing.add("H_hdr=" + hHdr + " is not below it");
+    }
+    if (hFin == AerePqIdentity.NEVER) {
+      missing.add("H_fin (aere.pq.finalityBlock) unset");
+    } else if (hE < hFin) {
+      missing.add("H_fin=" + hFin + " is above it");
+    }
+    if (!roundGapClosedByEcdsaForm(anchorConfig)) {
+      final long hR = anchorConfig.commitRoundBlock();
+      if (hR == PqAnchorConfig.NEVER) {
+        missing.add("H_r (aere.pq.commitRoundBlock) unset");
+      } else if (hE < hR) {
+        missing.add("H_r=" + hR + " is above it");
+      }
+    }
+    if (hFin != AerePqIdentity.NEVER) {
+      final Optional<String> fin02 = refusal(hFin, layers.get());
+      if (fin02.isPresent()) {
+        missing.add(
+            "the post-quantum enforcement of the commit vote is not armed at or below it (" + fin02.get() + ")");
+      }
+    }
+    if (missing.isEmpty()) {
+      return Optional.empty();
+    }
+    return Optional.of(
+        CODE_E01
+            + ": "
+            + AerePqEcdsaFree.PROPERTY
+            + "="
+            + hE
+            + " needs H_e > H_hdr, H_e >= H_fin, H_e >= H_r (the last inert under the anchor brake) and the commit vote's"
+            + " post-quantum enforcement armed at or below it; not met: "
+            + String.join(", ", missing)
+            + ". Set the order on every node, or unset H_e on every node (never node by node).");
+  }
+
+  /** AERE-PQC-E-06 (2026-11-08, review of E07): H_e on a binary without every Besu package of stage E. */
+  public static final String CODE_E06 = AerePqEcdsaFree.CODE_E06;
+
+  /** The public test network, on which the rehearsal waiver of AERE-PQC-E-06 is refused like on 2800. */
+  public static final long PUBLIC_TESTNET_CHAIN_ID = 28001L;
+
+  /**
+   * AERE-PQC-E-06 (AIP-22 stage E, choice (b); written 2026-11-08 for the review of E07, finding MEDIU 1): a node with H_e
+   * set refuses to start unless this binary declares every Besu package of stage E that H_e depends on ({@link
+   * AerePqEcdsaFree#STAGE_E_BESU_PACKAGES}, declared in ONE place, {@link AerePqEcdsaFree#PACKAGES_IN_THIS_BINARY}). Why: E07
+   * makes the decoding refuse, from H_e, every Commit in today's form (AERE-E07-GRAMMAR on the commit seal field,
+   * AERE-E07-SLOT without a wire seal), while a binary without E09 still EMITS today's form; a fleet of such binaries stops
+   * at H_e. Without E11, H_e would start without the order of the checks of 10.8; without E13 and E14, without the per-peer
+   * bound and without a way out of stage E.
+   *
+   * <p>A rehearsal chain may waive the refusal with {@link AerePqEcdsaFree#PROPERTY_REHEARSAL_PARTIAL}{@code =true}, to measure
+   * the packages built so far; the waiver is itself REFUSED on chain {@value #MAINNET_CHAIN_ID}, on chain {@value
+   * #PUBLIC_TESTNET_CHAIN_ID} and on a chain whose genesis names no chain id (0 or less): a value that cannot be judged is
+   * never a pass.
+   *
+   * <p>With H_e unset the guard is inert and reads nothing (today's startup, byte for byte), whatever the waiver says.
+   *
+   * @param hE H_e, or {@link AerePqIdentity#NEVER}
+   * @param chainId the genesis chain id of this node (0 when the genesis names none)
+   * @param rehearsalPartial the raw value of {@link AerePqEcdsaFree#PROPERTY_REHEARSAL_PARTIAL}, or null when unset
+   * @param declared the packages this binary declares ({@link AerePqEcdsaFree#PACKAGES_IN_THIS_BINARY} in production)
+   * @return the refusal, or empty
+   */
+  public static Optional<String> stageEBinaryRefusal(
+      final long hE, final long chainId, final String rehearsalPartial, final Set<String> declared) {
+    if (hE == AerePqIdentity.NEVER) {
+      return Optional.empty();
+    }
+    final List<String> missing = AerePqEcdsaFree.missingPackages(declared);
+    if (missing.isEmpty()) {
+      return Optional.empty();
+    }
+    final String gap =
+        "missing "
+            + String.join(", ", missing)
+            + " (declared: "
+            + String.join(", ", AerePqEcdsaFree.STAGE_E_BESU_PACKAGES.stream().filter(p -> !missing.contains(p)).toList())
+            + ")";
+    final boolean waived = rehearsalPartial != null && Boolean.parseBoolean(rehearsalPartial.trim());
+    if (waived) {
+      if (chainId == MAINNET_CHAIN_ID || chainId == PUBLIC_TESTNET_CHAIN_ID || chainId <= 0) {
+        return Optional.of(
+            CODE_E06
+                + ": "
+                + AerePqEcdsaFree.PROPERTY_REHEARSAL_PARTIAL
+                + "=true is set on chain "
+                + chainId
+                + ", where it is refused (chains "
+                + MAINNET_CHAIN_ID
+                + " and "
+                + PUBLIC_TESTNET_CHAIN_ID
+                + ", and a genesis without a chain id, run H_e only on a binary that carries every Besu package of stage E);"
+                + " this binary: "
+                + gap
+                + ".");
+      }
+      return Optional.empty();
+    }
+    return Optional.of(
+        CODE_E06
+            + ": "
+            + AerePqEcdsaFree.PROPERTY
+            + "="
+            + hE
+            + " is set, and this binary does not carry every Besu package of stage E that H_e depends on: "
+            + gap
+            + ". From H_e it would refuse every message in today's form while its emitter still sends that form (E09), and"
+            + " without the order of the checks of 10.8 (E11): the chain would stop at H_e. Unset H_e on every node, or run a"
+            + " binary that carries them all; a rehearsal chain may set "
+            + AerePqEcdsaFree.PROPERTY_REHEARSAL_PARTIAL
+            + "=true (refused on "
+            + MAINNET_CHAIN_ID
+            + " and "
+            + PUBLIC_TESTNET_CHAIN_ID
+            + ").");
   }
 }

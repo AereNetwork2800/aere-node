@@ -93,7 +93,7 @@ Primary sources in this bundle:
 |---|---|
 | Genesis, byte for byte as the fleet runs it | `genesis.json` |
 | Operator instructions, follower configuration | `RUN-A-NODE.md` |
-| Client changes vs upstream Besu | `patches/0001..0012` (0002 testnet only), `precompiles/`, `anchor/` |
+| Client changes vs upstream Besu | `patches/0001..0013` (0002 testnet only), `precompiles/`, `anchor/` |
 | Falcon validator registries | `registries/` |
 | NIST test vectors for the precompiles | `vectors/` |
 | From-genesis import proof and its measured boundaries | `IMPORT-PROOF-STARE-2026-08-15.md` |
@@ -679,6 +679,7 @@ passes"):
 -Daere.falcon.minAttachFutureMargin=5
 -Daere.falcon.registry.history=<registries>/manifest-13014000.json,<registries>/registru-2800-v2-13600000.properties
 -Daere.falcon.validatorCount=10
+-Daere.j2cm.forkBlock=29200000
 -Daere.pq.anchorBlock=13014000
 -Daere.pq.anchorInterval=32
 -Daere.pq.anchorIntervalSchedule=17225968:128,20746736:32

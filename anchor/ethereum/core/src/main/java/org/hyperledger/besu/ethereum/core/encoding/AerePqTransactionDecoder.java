@@ -53,7 +53,9 @@ public class AerePqTransactionDecoder {
   public static Transaction decode(final Bytes input) {
     final RLPInput txRlp = RLP.input(input.slice(1)); // skip the transaction type byte
     txRlp.enterList();
-    final BigInteger chainId = txRlp.readBigIntegerScalar();
+    // AERE D-620 cidw (2026-11-12): a chain id is a uint256; an unbounded one is rendered into the validator's error through the
+    // superlinear BigInteger.toString (0.79 s at 128 KiB, measured on JDK 21), so it is refused here, as vlat does for a legacy v
+    final BigInteger chainId = txRlp.readBigIntegerScalar(32);
     final Transaction.Builder builder =
         Transaction.builder()
             .type(TransactionType.AERE_PQ)

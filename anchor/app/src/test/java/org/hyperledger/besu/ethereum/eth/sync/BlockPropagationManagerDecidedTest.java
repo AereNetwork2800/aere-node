@@ -39,6 +39,7 @@ import org.hyperledger.besu.ethereum.core.Difficulty;
 import org.hyperledger.besu.ethereum.core.InMemoryKeyValueStorageProvider;
 import org.hyperledger.besu.ethereum.eth.manager.EthContext;
 import org.hyperledger.besu.ethereum.eth.manager.EthMessages;
+import org.hyperledger.besu.ethereum.eth.manager.EthPeer;
 import org.hyperledger.besu.ethereum.eth.manager.EthPeers;
 import org.hyperledger.besu.ethereum.eth.manager.EthScheduler;
 import org.hyperledger.besu.ethereum.eth.sync.state.PendingBlocksManager;
@@ -286,7 +287,9 @@ public class BlockPropagationManagerDecidedTest {
 
     /** A block arrives by propagation (NewBlock), then the sync workers run to completion. */
     void propagate(final Block block) {
-      manager.importOrSavePendingBlock(block, Bytes.of(7));
+      final EthPeer peer = mock(EthPeer.class);
+      when(peer.nodeId()).thenReturn(Bytes.of(7));
+      manager.importOrSavePendingBlock(block, peer);
       Runnable r;
       int guard = 0;
       while ((r = queue.poll()) != null && guard++ < 10_000) {

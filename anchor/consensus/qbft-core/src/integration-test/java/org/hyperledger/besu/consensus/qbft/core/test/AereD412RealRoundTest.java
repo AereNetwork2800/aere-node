@@ -1,30 +1,30 @@
 /*
- * AERE D-412 / capul decis, pasul 1 (2026-09-30, dupa revizuire): colectorul pe drumul REAL al rundei.
+ * AERE D-412 / the decided head, step 1 (2026-09-30, after review): the collector on the REAL round path.
  *
- * DE CE EXISTA. Probele pe unitate ale colectorului (AereDecisionEvidenceTest) folosesc un model de bloc si o fixtura; revizuirea
- * a aratat pe drept ca ele nu pot spune daca Target.atRound pe blocul STOCAT da digestul, sigiliul ECDSA si mesajul PQ pe care
- * le emite QbftRound prin adaptorul real. Aici nimic nu e modelat: TestContext porneste controlerul QBFT real al amontelui, cu
- * QbftBlockInterfaceAdaptor, QbftExtraDataCodec, fabrica de blocuri si lantul reale. Inaltimea 1 se decide la RUNDA 5 (propunere
- * de runda viitoare cu certificat de schimbare de runda, pregatiri, commit-uri); commit-ul nodului local il emite QbftRound
- * insusi (citit din ce au primit vecinii), iar blocul judecat e antetul IMPORTAT in lant (cu sigiliile ECDSA si runda 5).
+ * WHY IT EXISTS. The collector's unit tests (AereDecisionEvidenceTest) use a model block and a fixture; the review rightly showed
+ * that they cannot tell whether Target.atRound on the STORED block gives the digest, the ECDSA seal and the PQ message that
+ * QbftRound emits through the real adaptor. Here nothing is modelled: TestContext starts upstream's real QBFT controller, with the
+ * real QbftBlockInterfaceAdaptor, QbftExtraDataCodec, block factory and chain. Height 1 is decided in ROUND 5 (a future-round
+ * proposal with a round-change certificate, prepares, commits); the local node's commit is emitted by QbftRound itself (read from
+ * what the peers received), and the block judged is the header IMPORTED into the chain (with the ECDSA seals and round 5).
  *
- * CE MASOARA:
- *  - digestul si sigiliul: Target.atRound(bloc stocat, 1, 5) da exact digestul fiecarui commit, iar sigiliul fiecaruia se
- *    recupereaza peste commitDigest-ul lui la autorul mesajului;
- *  - Q1: colectorul, hranit cu commit-urile (blocul cunoscut numai ca stocat), gaseste cvorumul la runda 5 pe blocul stocat si
- *    pe forma lui de propunere, cu amprenta de pe lant egala cu hash-ul din lant;
- *  - mesajul PQ: cu ancora armata, mesajul pe care l-ar semna emitatorul (PqAnchorProducer.commitSealMessage peste amprenta de
- *    runda 0 a PROPUNERII, ca QbftRound.pqSealMessageFor) e egal cu cel pe care colectorul il cere pe blocul STOCAT;
- *  - formele stocate AERE: acelasi antet cu certificat v1, cu certificat v2 hibrid, cu sigiliul propunatorului (elementul 6) si
- *    fara sigilii ECDSA (forma de la H_hdr): digestul, amprenta si Q1 raman aceleasi.
- *  - limita, masurata si fixata: amontele NU cere ca runda scrisa in blocul propus sa fie runda propunerii (FutureRoundTest
- *    propune la runda 5 un bloc cu runda 0); un asemenea bloc se decide sub H_fin, dar digestul commit-urilor lui e amprenta
- *    formei de runda 0, nu a formei de runda 5, iar Q1 nu il gaseste. De la H_fin commit-urile lui nu au autor (semnatarul
- *    sigiliului se recupereaza peste digestul mesajului, AereDecisionEvidenceTest.aBlockProposedWithAnotherRoundHasNoCommitAuthor),
- *    deci nu se poate decide deloc; colectorul lucreaza de la H_ev >= H_hdr >= H_fin.
- * CE NU MASOARA, spus: sigiliile Falcon/SLH-DSA ale commit-urilor (TestContext nu are chei PQ: FalconSealSupport nu semneaza
- * fara cheie), deci impunerea PQ nu ruleaza aici; asta o masoara, pe semnaturi REALE de pe 2800 si 28001,
- * AereD412RealHeadersTest (consensus/qbft). Formele stocate AERE de mai sus sunt construite din antetul real, nu capturate.
+ * WHAT IT MEASURES:
+ *  - the digest and the seal: Target.atRound(stored block, 1, 5) gives exactly the digest of each commit, and each commit's seal
+ *    recovers over its commitDigest to the author of the message;
+ *  - Q1: the collector, fed the commits (the block known only as stored), finds the quorum at round 5 on the stored block and on
+ *    its proposal form, with the on-chain hash equal to the hash in the chain;
+ *  - the PQ message: with the anchor armed, the message the emitter would sign (PqAnchorProducer.commitSealMessage over the round-0
+ *    hash of the PROPOSAL, as QbftRound.pqSealMessageFor) equals the one the collector asks of the STORED block;
+ *  - the AERE stored forms: the same header with a v1 certificate, with a hybrid v2 certificate, with the proposer seal (element 6)
+ *    and without ECDSA seals (the form from H_hdr): the digest, the hash and Q1 stay the same.
+ *  - a limit, measured and pinned: upstream does NOT require the round written in the proposed block to be the proposal's round
+ *    (FutureRoundTest proposes at round 5 a block with round 0); such a block is decided below H_fin, but the digest of its commits
+ *    is the hash of the round-0 form, not of the round-5 form, and Q1 does not find it. From H_fin its commits have no author (the
+ *    seal's signer recovers over the message digest, AereDecisionEvidenceTest.aBlockProposedWithAnotherRoundHasNoCommitAuthor), so
+ *    it cannot be decided at all; the collector works from H_ev >= H_hdr >= H_fin.
+ * WHAT IT DOES NOT MEASURE, stated: the Falcon/SLH-DSA seals of the commits (TestContext has no PQ keys: FalconSealSupport does not
+ * sign without a key), so PQ enforcement does not run here; AereD412RealHeadersTest (consensus/qbft) measures that, on REAL
+ * signatures from 2800 and 28001. The AERE stored forms above are built from the real header, not captured.
  */
 package org.hyperledger.besu.consensus.qbft.core.test;
 
@@ -246,15 +246,15 @@ public class AereD412RealRoundTest {
     final Optional<FalconSeal> proposerSeal = Optional.of(new FalconSeal(2, sig));
     final Map<String, BftExtraData> forms =
         Map.of(
-            "certificat v1",
+            "v1 certificate",
             new BftExtraData(e.getVanityData(), e.getSeals(), e.getVote(), e.getRound(), e.getValidators(), certificateV1, java.util.List.of(), BftExtraData.NO_CERTIFICATE_ROUND),
-            "certificat v2 hibrid",
+            "hybrid v2 certificate",
             new BftExtraData(
                 e.getVanityData(), e.getSeals(), e.getVote(), e.getRound(), e.getValidators(), List.of(), certificateV2, BftExtraData.NO_CERTIFICATE_ROUND),
-            "elementul 6",
+            "element 6 (the proposer seal)",
             new BftExtraData(
                 e.getVanityData(), e.getSeals(), e.getVote(), e.getRound(), e.getValidators(), List.of(), List.of(), BftExtraData.NO_CERTIFICATE_ROUND, proposerSeal),
-            "forma H_hdr: fara sigilii ECDSA, certificat v2 si elementul 6",
+            "the H_hdr form: no ECDSA seals, a v2 certificate and element 6",
             new BftExtraData(
                 e.getVanityData(), List.of(), e.getVote(), e.getRound(), e.getValidators(), List.of(), certificateV2, BftExtraData.NO_CERTIFICATE_ROUND, proposerSeal));
     for (final Map.Entry<String, BftExtraData> f : forms.entrySet()) {

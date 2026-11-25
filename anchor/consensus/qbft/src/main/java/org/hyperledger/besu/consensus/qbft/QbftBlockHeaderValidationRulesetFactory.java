@@ -26,6 +26,7 @@ import static org.hyperledger.besu.ethereum.mainnet.AbstractGasLimitSpecificatio
 import org.hyperledger.besu.consensus.common.bft.BftHelpers;
 import org.hyperledger.besu.consensus.common.bft.FalconSealSupport;
 import org.hyperledger.besu.consensus.common.bft.PqAnchorConfig;
+import org.hyperledger.besu.consensus.common.bft.headervalidationrules.BftBaseFeeFitsLongValidationRule;
 import org.hyperledger.besu.consensus.common.bft.headervalidationrules.BftCoinbaseValidationRule;
 import org.hyperledger.besu.consensus.qbft.headervalidationrules.AereBaseFeeImportRule;
 import org.hyperledger.besu.consensus.qbft.headervalidationrules.FalconSealValidationRule;
@@ -143,6 +144,11 @@ public class QbftBlockHeaderValidationRulesetFactory {
             .addRule(
                 new GasLimitRangeAndDeltaValidationRule(
                     DEFAULT_MIN_GAS_LIMIT, DEFAULT_MAX_GAS_LIMIT, baseFeeMarket))
+            // AERE D-620 6pcq (2026-11-12, GHSA-6pcq-hcgg-5q76): a header base fee above 2^63-1 is
+            // refused at every height. AereBaseFeeImportRule below is height-gated and DISARMED on
+            // the fleet, so without this no rule of this ruleset bounds the base fee; client 2
+            // already refuses such a header (it recomputes the fee from the parent).
+            .addRule(new BftBaseFeeFitsLongValidationRule())
             .addRule(new TimestampBoundedByFutureParameter(1))
             // AERE D-AMONTE-02: the base-fee rule every non-BFT factory in this jar wires and the
             // QBFT one upstream forgot. Height-gated (disarmed = today's behaviour, byte for byte):

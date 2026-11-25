@@ -258,4 +258,39 @@ public class QbftMessageTransmitter {
     final RoundChangeMessageData message = RoundChangeMessageData.create(roundChange);
     multicaster.send(message);
   }
+
+  /**
+   * AERE stage E (b), E09 (written 2026-11-09; AIP-22 10.7 "Wire copies built twice"): multicast an ALREADY BUILT proposal,
+   * without re-creating it. From H_e the wire seal is a randomised Falcon-512 signature over E, so WIRE-1 is signed exactly
+   * once per emitted message and the bytes sent are the bytes kept: the round sends the object its emitter built (and keeps
+   * in RoundState), as {@link #multicastRoundChange(RoundChange)} already does. A rebuild here would sign WIRE-1 a second
+   * time (two valid copies of one claim, the signing cost doubled); a rebuild without signing would send a proposal without
+   * its wire seal, refused by every node (the F84 shape).
+   *
+   * @param proposal the proposal to send, exactly as built
+   */
+  public void multicastProposal(final Proposal proposal) {
+    multicaster.send(ProposalMessageData.create(proposal));
+  }
+
+  /**
+   * AERE stage E (b), E09 (2026-11-09): multicast an ALREADY BUILT prepare. From H_e a Prepare is deterministic (65 zero bytes
+   * in its slot, the same PREPARE-1 object), so a rebuild would give the same bytes; it is still sent as built, so the bytes
+   * sent are the bytes kept in RoundState by construction, and its PREPARE-1 seal is not verified a second time.
+   *
+   * @param prepare the prepare to send, exactly as built
+   */
+  public void multicastPrepare(final Prepare prepare) {
+    multicaster.send(PrepareMessageData.create(prepare));
+  }
+
+  /**
+   * AERE stage E (b), E09 (2026-11-09): multicast an ALREADY BUILT commit (see {@link #multicastProposal(Proposal)}); the same
+   * object is the copy in RoundState, the own commit of the decided-head hook and the one its echo re-sends.
+   *
+   * @param commit the commit to send, exactly as built
+   */
+  public void multicastCommit(final Commit commit) {
+    multicaster.send(CommitMessageData.create(commit));
+  }
 }

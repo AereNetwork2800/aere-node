@@ -20,6 +20,8 @@
  */
 package org.hyperledger.besu.consensus.qbft.core.payload;
 
+import org.hyperledger.besu.consensus.common.bft.AerePqEcdsaFree;
+import org.hyperledger.besu.consensus.common.bft.AereWireSeal;
 import org.hyperledger.besu.consensus.common.bft.ConsensusRoundIdentifier;
 import org.hyperledger.besu.consensus.common.bft.FalconSeal;
 import org.hyperledger.besu.consensus.common.bft.PqSealed;
@@ -28,6 +30,7 @@ import org.hyperledger.besu.consensus.common.bft.SchemeSeal;
 import org.hyperledger.besu.consensus.common.bft.SealSchemes;
 import org.hyperledger.besu.consensus.common.bft.payload.Payload;
 import org.hyperledger.besu.consensus.qbft.core.messagedata.QbftV1;
+import org.hyperledger.besu.consensus.qbft.core.validation.PqCommitEnforcement;
 import org.hyperledger.besu.crypto.SECPSignature;
 import org.hyperledger.besu.crypto.SignatureAlgorithmFactory;
 import org.hyperledger.besu.datatypes.Address;
@@ -59,6 +62,15 @@ import org.apache.tuweni.bytes.Bytes;
  */
 public class CommitPayload extends QbftPayload implements PqSealed {
   private static final int TYPE = QbftV1.COMMIT;
+
+  /**
+   * AERE stage E (b), E07 (2026-11-08; AIP-22 10.4 (b), section 9 item 7 of the stage-E plan): the commit seal field from H_e,
+   * 65 zero bytes, held through the UNCHECKED constructor ({@code SECPSignature.create} refuses r = 0), so every reader of the
+   * field gets an object whose encoding is exactly those 65 bytes. Never recovered.
+   */
+  public static final SECPSignature ZERO_COMMIT_SEAL =
+      new SECPSignature(java.math.BigInteger.ZERO, java.math.BigInteger.ZERO, (byte) 0);
+
   private final ConsensusRoundIdentifier roundIdentifier;
   private final Hash digest;
   private final SECPSignature commitSeal;
@@ -209,8 +221,23 @@ public class CommitPayload extends QbftPayload implements PqSealed {
     payloadRlp.enterList();
     final ConsensusRoundIdentifier roundIdentifier = readConsensusRound(payloadRlp);
     final Hash digest = Payload.readDigest(payloadRlp);
-    final SECPSignature commitSeal =
-        payloadRlp.readBytes(SignatureAlgorithmFactory.getInstance()::decodeSignature);
+    // AERE stage E (b), E07 (2026-11-08; AIP-22 10.4 (b), "The Commit payload from H_e"): chosen by the payload height, decoded
+    // first. From H_e the commit seal field holds exactly 65 zero bytes and is never decoded as a signature (it is held through
+    // the unchecked constructor, so every reader of the field still gets an object); below H_e the grammar is today's.
+    final boolean aereEcdsaFree = AerePqEcdsaFree.active(roundIdentifier.getSequenceNumber());
+    final SECPSignature commitSeal;
+    if (aereEcdsaFree) {
+      final Bytes field = payloadRlp.readBytes();
+      if (!AereWireSeal.ZERO_SLOT.equals(field)) {
+        throw AereWireSeal.form(
+            AereWireSeal.CODE_GRAMMAR,
+            "the commit seal field of a commit at height " + roundIdentifier.getSequenceNumber()
+                + " is not 65 zero bytes (" + field.size() + " bytes)");
+      }
+      commitSeal = ZERO_COMMIT_SEAL;
+    } else {
+      commitSeal = payloadRlp.readBytes(SignatureAlgorithmFactory.getInstance()::decodeSignature);
+    }
 
     // AERE hybrid PQC: an OPTIONAL parallel Falcon-512 seal [index, sig] may follow the ECDSA seal.
     // A Falcon-less commit ends the list here and decodes to Optional.empty().
@@ -243,6 +270,36 @@ public class CommitPayload extends QbftPayload implements PqSealed {
       }
     }
     payloadRlp.leaveList();
+
+    // AERE stage E (b), E07: from H_e the Falcon-512 seal is mandatory (5 elements, or 6 with the extras), the extras are present
+    // exactly where the schedule requires them (the predicate of the anchor parent that reads the brake, the one the commit
+    // enforcement judges with) and refused elsewhere, and every extra speaks for the row of the Falcon seal's index (one index per
+    // commit, refused here and not only skipped at counting). The empty extras list and any element after the sixth are refused
+    // above and by the canonical check below, at every height.
+    if (aereEcdsaFree) {
+      final long h = roundIdentifier.getSequenceNumber();
+      if (falconSeal.isEmpty()) {
+        throw AereWireSeal.form(
+            AereWireSeal.CODE_GRAMMAR, "a commit at height " + h + " carries no Falcon-512 seal (4 elements)");
+      }
+      final boolean required = PqCommitEnforcement.extrasRequiredByGrammar(h);
+      if (!extraSeals.isEmpty() && !required) {
+        throw AereWireSeal.form(
+            AereWireSeal.CODE_GRAMMAR, "a commit at height " + h + " carries extra seals where the schedule requires none");
+      }
+      if (extraSeals.isEmpty() && required) {
+        throw AereWireSeal.form(
+            AereWireSeal.CODE_GRAMMAR, "a commit at height " + h + " carries no extra seals where the schedule requires them");
+      }
+      for (final SchemeSeal extra : extraSeals) {
+        if (extra.getValidatorIndex() != falconSeal.get().getValidatorIndex()) {
+          throw AereWireSeal.form(
+              AereWireSeal.CODE_GRAMMAR,
+              "an extra seal of a commit at height " + h + " names row " + extra.getValidatorIndex()
+                  + ", the Falcon-512 seal row " + falconSeal.get().getValidatorIndex());
+        }
+      }
+    }
 
     final CommitPayload payload;
     try {
@@ -331,9 +388,23 @@ public class CommitPayload extends QbftPayload implements PqSealed {
     return falconSeal;
   }
 
+  /**
+   * AERE stage E (b), E07 (2026-11-08): this payload is a commit vote (its author from H_e is its wire seal's row).
+   *
+   * @return true
+   */
+  @Override
+  public boolean commitVote() {
+    return true;
+  }
+
   /** AIP-22 stage 4: the commit seal's signer, recovered as CommitValidator recovers it (empty when it does not recover). */
   @Override
   public Optional<Address> commitSealSigner() {
+    // AERE stage E (b), E07: from H_e the field holds 65 zero bytes and is never recovered
+    if (AerePqEcdsaFree.active(roundIdentifier.getSequenceNumber())) {
+      return Optional.empty();
+    }
     try {
       return Optional.ofNullable(Util.signatureToAddress(commitSeal, digest));
     } catch (final RuntimeException e) {
