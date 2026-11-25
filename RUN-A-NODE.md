@@ -448,10 +448,11 @@ patch files of this package: patches 0001 and 0003 to 0013 applied with plain `g
 pristine `d2032017` checkout reproduce the patch generator's tree with zero differences; the build
 from that tree has the same **3,662 classes** as the distribution the chain-2800 validators run
 since 2026-11-24, none only on one side, and **no class with different code** (`javap -p -c` on
-the 30 pairs whose bytes differ: line-number tables only). The patch touches 339 files. Not yet
-measured: a follower built from exactly this recipe following chain 2800 from its own database
-(the next step). **If you built a node before, `run-node.sh` rebuilds it**, as with every change
-of the patch set.
+the 30 pairs whose bytes differ: line-number tables only). The patch touches 339 files. Measured
+2026-11-25, after publication: a follower running the build of exactly this recipe, on the
+database it synced from genesis with the earlier recipes, follows chain 2800 at the head (four
+readings one minute apart, each within one block of the public endpoint). **If you built a node
+before, `run-node.sh` rebuilds it**, as with every change of the patch set.
 
 ## Sizing the JVM heap: bigger is not faster
 
