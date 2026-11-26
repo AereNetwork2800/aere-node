@@ -64,6 +64,11 @@ from this document from those dates until today. Section 3.6.1 now gives the v3 
 node-local forms. The check that should have caught the gap looked only for domains ending in `-1`; it now derives every
 `AERE-PQ-<NAME>-<version>` domain from the published patches and requires each here.
 
+Amended 2026-11-26 (section 2.8 added; nothing removed). Patch 0013, published 2026-11-25, brought the wire seal domain
+`AERE-PQ-WIRE-1` of AIP-22 stage E into the published recipe, and this document did not name it from that date until today. The
+check above found it; the publication step now runs that check before it pushes. The code is inert on chain 2800: its
+height, `aere.pq.ecdsaFreeBlock`, is unset there.
+
 ## 0. Conventions, and how every statement here is grounded
 
 Every normative statement in this document carries one of three markers:
@@ -530,6 +535,55 @@ seals of different rounds never add up. Below `H_r` the record is the one descri
 same verdict, hash and quorum for the same block; the two public readers answer `unavailable`.
 Specification and the two-client conformance record: `aere-research/aips/AIP-21.md`, `aips/aip21-conformitate/`
 in the Aere repository.
+
+### 2.8 Consensus messages without ECDSA: the wire seal `AERE-PQ-WIRE-1` (AIP-22 stage E; in the recipe since patch 0013, inert on chain 2800; added 2026-11-26)
+
+Patch 0013 (published 2026-11-25) carries the consensus-message handling of AIP-22 stage E. It is
+switched by one height, `H_e`, the system property `aere.pq.ecdsaFreeBlock`, read once at startup
+and outside the emergency brake (source: `AerePqEcdsaFree.java`). **Unset means never, and on chain
+2800 it is unset:** `run-node.sh` does not set it, so a node built from this recipe judges and emits
+every consensus message exactly as section 2.6 states. The stage E specification text is a draft
+and is not part of the published AIPs; this section states what the published code does, so that a
+second implementation can be judged against the same bytes. (*Added 2026-11-26:* the domain entered
+the published recipe with patch 0013 and was missing here until this date.)
+
+From `H_e` (chosen by the height of the message payload) the following holds (source: `AereWireSeal.java`).
+
+- The envelope slot of a consensus message, the element that carries the ECDSA signature below
+  `H_e`, is an opaque byte string. In an outer PROPOSAL, ROUND-CHANGE or COMMIT it holds the wire
+  seal; in a PREPARE and in every nested message it holds exactly 65 zero bytes. Any other value is
+  refused with a named reason.
+- The wire seal is a Falcon-512 signature, in the encoding of the message's own Falcon-512 seal
+  (section 2.6) and without an index, made by the registry row that the index of that Falcon-512 seal
+  names, over
+
+      WIRE-1 = keccak256(RLP["AERE-PQ-WIRE-1", chainId, messageCode, keccak256(E)])
+
+  where `messageCode` is the QBFT sub-protocol code of the message (0x12 PROPOSAL, 0x13 PREPARE,
+  0x14 COMMIT, 0x15 ROUND-CHANGE) and `E` is the received bytes of the whole outer message with the
+  slot element replaced by 0x80 (the empty byte string) and the headers of the lists that contain it
+  recomputed. A COMMIT and a PREPARE are the signed data, `[payload, slot]`; a PROPOSAL and a
+  ROUND-CHANGE wrap it, `[[payload, slot], ...]`. Every other byte of `E` is kept as received, which
+  for the strict RLP decoder of section 2.4 equals `E` computed from a canonical re-encoding.
+- A commit counts by its post-quantum seals alone.
+
+The named refusals, each a decoding refusal (the message is dropped): `AERE-E07-SLOT` (a slot of
+another form than the type and the height require), `AERE-E07-WIRE` (the wire seal does not verify
+under the named row), `AERE-E07-SEAL` (the message's own Falcon-512 seal does not verify, or names
+another row), `AERE-E07-GRAMMAR` (element count, a missing Falcon-512 seal, the commit seal field or
+extra elements), `AERE-E07-HEIGHT` (a carried block, a prepared block or a nested message of another
+height), `AERE-E11-ROUND` (a ROUND-CHANGE round outside [1, 1000]), `AERE-E11-ROW` (an index that names
+no row of the v3 epoch of the height, section 3.6.1, or a row outside the admission set),
+`AERE-E11-NESTED` (a nested round, prepared round or digest other than the carrier requires),
+`AERE-E11-REPEATED-INDEX` (an index repeated within one nested list) and `AERE-E11-BOUND-N` (a nested
+list longer than the bound of the carrier's height).
+
+Startup guards: a node refuses to start with `H_e` set if its binary does not carry every stage E
+package of the Besu-derived client (`AERE-PQC-E-06`). `H_e` is never removed node by node: a node
+without it would refuse every message at or above `H_e` that the others send. Stage E ends only at a
+uniform end height, `aere.pq.ecdsaFreeEndBlock`, from which every height is judged and emitted in the
+form of before `H_e` again; a node refuses an end height at which a row of the epoch in force has no
+ECDSA link (`AERE-PQC-E-07`). Unset end height: stage E, once entered, does not end.
 
 ---
 
