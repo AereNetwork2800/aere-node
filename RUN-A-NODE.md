@@ -14,7 +14,7 @@ is a node nobody can sync from, and the bootnodes section says plainly how diali
 ## The one command
 
 If you have JDK 21 and git, one command verifies the genesis and the registries by sha256, fetches
-upstream Besu at the named commit, applies the mainnet patches in order (0001, then 0003 to 0013; 0002 is the
+upstream Besu at the named commit, applies the mainnet patches in order (0001, then 0003 to 0014; 0002 is the
 testnet's), builds the node, and
 starts a full node syncing chain 2800 from block 0:
 
@@ -453,6 +453,40 @@ the 30 pairs whose bytes differ: line-number tables only). The patch touches 339
 database it synced from genesis with the earlier recipes, follows chain 2800 at the head (four
 readings one minute apart, each within one block of the public endpoint). **If you built a node
 before, `run-node.sh` rebuilds it**, as with every change of the patch set.
+
+## Patch 0014: the fleet distribution of 2026-11-27 (2026-11-27)
+
+Since 2026-11-27 the Besu-derived validators of chain 2800 run a distribution built from the tree of
+patch 0013 plus two upstream security fixes and the stage-E per-peer bound;
+`patches/0014-aere-pq-fleet-2o-upstream-fixes.patch` brings the recipe to that exact tree (the patch
+message lists each change, with the upstream commit and the security advisory of each ported fix).
+What matters for a node that follows the chain:
+
+- **two fixes published by upstream Besu after the base of this recipe**: the MODEXP precompile
+  hands its native route only the operands the input declares, not the whole memory view behind
+  them (GHSA-jqf5-9p33-vgxw), and the EIP-2930 warm address and storage-key sets are built sorted,
+  not hashed (GHSA-p4r9-732h-pw8w). Neither changes what a block computes, so a node built from
+  patch 0013 follows the same chain; it stays exposed to the two slow-downs these fixes remove, so
+  **rebuild with this recipe**;
+- **the stage-E per-peer bound of AIP-22**: a local policy, with no activation height of its own,
+  that counts and charges nothing below the height set by `aere.pq.ecdsaFreeBlock` (unset on chain
+  2800 at this distribution), with a brake (`aere.pq.peerBound.enforce=false`);
+- **two licence notices that patch 0013 left out**: the upstream test configuration file
+  `app/src/test/resources/everything_config.toml` and the build file `datatypes/build.gradle` now
+  carry the Apache License 2.0 section 4(b) notice inside the file, naming patch 0013, the patch
+  that changed them.
+
+Measured 2026-11-27 (the patch generator and its comparison, in the operator repository) on the
+patch files of this package: patches 0001 and 0003 to 0014 applied with plain `git apply` on a
+pristine d2032017 checkout reproduce the source tree of the distribution the validators run, file for
+file, apart from the in-file licence notices and the four comment lines that the message of patch 0003
+describes (reworded on 2026-11-27, line for line, so the compiled code is the same);
+built, the distribution has 3,670 classes, none of them with different code from the
+distribution of the validators (javap of every class whose bytes differ).
+
+(Note added 2026-11-27: each of the sections for patches 0009 to 0013 above describes the distribution the
+validators ran from the date in its heading until the next one; read its "since" as of the day it was
+written. The validators run the distribution of this section.)
 
 ## Sizing the JVM heap: bigger is not faster
 

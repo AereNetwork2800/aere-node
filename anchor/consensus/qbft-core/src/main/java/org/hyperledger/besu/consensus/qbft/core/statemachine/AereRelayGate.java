@@ -86,7 +86,19 @@ public final class AereRelayGate {
     /** A third claim of one author, type, height and round, handled and not relayed. */
     CLAIMS_EXCEEDED,
     /** Any other refusal of the decoder (structural RLP, today's checks). */
-    OTHER;
+    OTHER,
+    /** E13: dropped before any lookup, its peer over the garbage threshold of the interval. */
+    PEER_GARBAGE,
+    /** E13: dropped before any lookup, its peer over the allowance of state refusals of the interval. */
+    PEER_STATE,
+    /** E13: a repetition of one byte string on one connection beyond the margin, charged to the peer ("duplicate"). */
+    PEER_REPEAT,
+    /** E13: it names an author whose budget of the interval is consumed, dropped before verification. */
+    AUTHOR_BUDGET,
+    /** E13: a copy of a frame refused in the same state, dropped before decoding. */
+    STATE_REPEAT,
+    /** E13: bytes refused on themselves before, sent again. */
+    REFUSED_AGAIN;
 
     /**
      * The reason of a decoder refusal code (AereWireSeal.CODE_*).
@@ -109,6 +121,7 @@ public final class AereRelayGate {
         case AereWireSeal.CODE_NESTED -> NESTED;
         case AereWireSeal.CODE_REPEATED -> REPEATED_INDEX;
         case AereWireSeal.CODE_BOUND -> BOUND_N;
+        case AereWireSeal.CODE_BUDGET -> AUTHOR_BUDGET;
         default -> OTHER;
       };
     }

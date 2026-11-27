@@ -30,6 +30,12 @@ Regenerated 2026-09-10 from the production tree over the same file set, so that
 the public recipe carries the same Apache-2.0 section 4(b) modification notices
 that the production sources carry; measured the same day: a build from this
 recipe reproduces the fleet's consensus jars class for class.
+
+Updated 2026-11-27: four comment lines reworded, line for line, here, in the
+production sources and in anchor/ (FalconSealSupport, QbftBlockCreatorAdaptor,
+FalconAttachIntervalTest, QbftAnchorRuleWiringTest). Every file keeps its line
+count, so the compiled classes and their line tables are unchanged; no code
+changes.
 ---
 diff --git a/app/src/main/java/org/hyperledger/besu/cli/BesuCommand.java b/app/src/main/java/org/hyperledger/besu/cli/BesuCommand.java
 index 2767db2eb..df19c1dd2 100644
@@ -3051,7 +3057,7 @@ index 000000000..7049b8414
 +   *
 +   * <p>WHY THIS EXISTS, measured on chain 2800 on 2026-08-08. Attachment was armed on all seven
 +   * validators and the header went from 525 to 3844 bytes, five Falcon seals on EVERY block, about
-+   * 200 GB per node per year against 12 GB of free disk on the tightest host. The anchor producer
++   * 200 GB per node per year, weeks of disk on the validators of the time. The anchor producer
 +   * already has both an interval and a seal cap, but the assembler reached when the anchor is NOT
 +   * armed has neither, and that assembler is the one that runs before the activation height. So the
 +   * cheap-by-design path was unreachable precisely during the window it was needed.
@@ -18008,7 +18014,7 @@ index 000000000..014244362
 + * WHY THIS EXISTS, and the cost that demanded it. On 8 August Falcon seal attachment was switched
 + * on across all seven validators of chain 2800. The header went from 525 to 3844 bytes, that is
 + * FIVE seals on EVERY block. At ~60.3 million blocks per year that is ~200 GB per year per node,
-+ * measured, and the tightest host had 12 GB free. That is 23 days.
++ * measured: weeks of disk on the validators of the time, not years.
 + *
 + * AND NOW THE PART THAT IS THE ACTUAL FINDING. The anchor producer already had both an interval and
 + * a cap, built and proven on 7 August. But the assembler that runs when the anchor is NOT armed had
@@ -38442,7 +38448,7 @@ index 594fe83e4..dd67707b1 100644
 +
 +      // AERE DISC 2026-08-08: the interval gate. Measured on chain 2800 the same day: with all
 +      // seven validators attaching, this assembler wrote FIVE seals into EVERY header, 525 -> 3844
-+      // bytes, about 200 GB per node per year against 12 GB free on the tightest host.
++      // bytes, about 200 GB per node per year: weeks of disk on the validators of the time.
 +      //
 +      // The anchor producer has had an interval and a cap since 7 August. This assembler, the one
 +      // that runs BEFORE the activation height, had neither, so the controls were unreachable
@@ -40559,7 +40565,7 @@ index 000000000..54ec478c0
 +/*
 + * AERE D-148, 2026-08-07. The WIRING of the anchor rules into the validation chain.
 + *
-+ * WHY THIS EXISTS, and it is the very gap CLAUDE.md names as the most expensive one: "a gate that
++ * WHY THIS EXISTS, and it is the very gap our working notes name as the most expensive one: "a gate that
 + * has never failed cannot be believed".
 + *
 + * The three rules are registered in QbftBlockHeaderValidationRulesetFactory. The rules themselves

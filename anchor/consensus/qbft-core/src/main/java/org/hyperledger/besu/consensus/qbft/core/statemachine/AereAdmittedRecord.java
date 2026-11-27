@@ -79,6 +79,18 @@ public final class AereAdmittedRecord {
   }
 
   /**
+   * The height of an admitted frame still in a window (package E13: the state (peer, message) of the per-peer bound is pruned
+   * with the same windows).
+   *
+   * @param bytes the hash of the frame's bytes
+   * @return its height, or -1 when the record holds no live entry for those bytes
+   */
+  public synchronized long heightOf(final Hash bytes) {
+    final Entry e = byBytes.get(bytes);
+    return e == null ? -1L : e.height();
+  }
+
+  /**
    * Records an admitted frame.
    *
    * @param bytes the hash of its exact bytes

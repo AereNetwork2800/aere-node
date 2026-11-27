@@ -125,7 +125,10 @@ public final class AerePqEcdsaFree {
   // in the commit that brings its code
   // 2026-11-17: E14 (the end height of stage E and its startup guard AERE-PQC-E-07) added its marker in the commit that brings
   // its code
-  public static final Set<String> PACKAGES_IN_THIS_BINARY = Set.of("E01", "E04", "E06", "E07", "E09", "E11", "E14");
+  // 2026-11-23: E13 (the per-peer bound and the author's charge of 10.8, AerePeerBound and its use in the controller) added its
+  // marker with its code (delivery -2n); every Besu package of stage E is now declared
+  public static final Set<String> PACKAGES_IN_THIS_BINARY =
+      Set.of("E01", "E04", "E06", "E07", "E09", "E11", "E13", "E14");
 
   /**
    * How many heights of each message type the E-04 line remembers: within this window a height and type is logged once;

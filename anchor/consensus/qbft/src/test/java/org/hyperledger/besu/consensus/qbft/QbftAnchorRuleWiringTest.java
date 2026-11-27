@@ -1,7 +1,7 @@
 /*
  * AERE D-148, 2026-08-07. The WIRING of the anchor rules into the validation chain.
  *
- * WHY THIS EXISTS, and it is the very gap CLAUDE.md names as the most expensive one: "a gate that
+ * WHY THIS EXISTS, and it is the very gap our working notes name as the most expensive one: "a gate that
  * has never failed cannot be believed".
  *
  * The three rules are registered in QbftBlockHeaderValidationRulesetFactory. The rules themselves

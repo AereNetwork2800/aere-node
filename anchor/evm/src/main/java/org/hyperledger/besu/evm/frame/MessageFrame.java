@@ -47,9 +47,9 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
 
-import com.google.common.collect.HashMultimap;
 import com.google.common.collect.Multimap;
 import com.google.common.collect.Table;
+import com.google.common.collect.TreeMultimap;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.bytes.MutableBytes;
@@ -1519,7 +1519,8 @@ public class MessageFrame {
     private Map<String, Object> contextVariables;
     private Optional<Bytes> reason = Optional.empty();
     private Set<Address> eip2930AccessListWarmAddresses = emptySet();
-    private Multimap<Address, Bytes32> eip2930AccessListWarmStorage = HashMultimap.create();
+    // AERE D-620 p4r9 (GHSA-p4r9-732h-pw8w): sorted, not hashed (see MainnetTransactionProcessor.eip2930WarmStorage)
+    private Multimap<Address, Bytes32> eip2930AccessListWarmStorage = TreeMultimap.create();
     private Optional<Eip7928AccessList> eip7928AccessList = Optional.empty();
 
     private Optional<List<VersionedHash>> versionedHashes = Optional.empty();

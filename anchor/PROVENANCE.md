@@ -94,6 +94,7 @@ consensus/qbft/src/main/java/org/hyperledger/besu/consensus/qbft/adaptor/QbftBlo
 consensus/qbft/src/main/java/org/hyperledger/besu/consensus/qbft/adaptor/QbftBlockHeaderAdaptor.java
 consensus/qbft/src/main/java/org/hyperledger/besu/consensus/qbft/adaptor/QbftBlockchainAdaptor.java
 consensus/qbft/src/main/java/org/hyperledger/besu/consensus/qbft/adaptor/QbftFinalStateImpl.java
+consensus/qbft/src/main/java/org/hyperledger/besu/consensus/qbft/adaptor/QbftMessageAdaptor.java
 consensus/qbft/src/main/java/org/hyperledger/besu/consensus/qbft/blockcreation/QbftBlockCreatorFactory.java
 consensus/qbft/src/main/java/org/hyperledger/besu/consensus/qbft/jsonrpc/QbftJsonRpcMethods.java
 consensus/qbft/src/main/java/org/hyperledger/besu/consensus/qbft/network/QbftGossiperImpl.java
@@ -282,10 +283,13 @@ ethereum/p2p/src/main/java/org/hyperledger/besu/ethereum/p2p/discovery/discv4/in
 ethereum/rlp/src/main/java/org/hyperledger/besu/ethereum/rlp/BytesValueRLPInput.java
 ethereum/rlp/src/main/java/org/hyperledger/besu/ethereum/rlp/RLPInput.java
 ethereum/rlp/src/test/java/org/hyperledger/besu/ethereum/rlp/BytesValueRLPInputTest.java
+evm/src/main/java/org/hyperledger/besu/evm/fluent/EVMExecutor.java
 evm/src/main/java/org/hyperledger/besu/evm/frame/MessageFrame.java
 evm/src/main/java/org/hyperledger/besu/evm/frame/TxValues.java
 evm/src/main/java/org/hyperledger/besu/evm/gascalculator/FrontierGasCalculator.java
+evm/src/main/java/org/hyperledger/besu/evm/precompile/BigIntegerModularExponentiationPrecompiledContract.java
 evm/src/main/java/org/hyperledger/besu/evm/precompile/MainnetPrecompiledContracts.java
 evm/src/main/java/org/hyperledger/besu/evm/precompile/P256VerifyPrecompiledContract.java
 evm/src/main/java/org/hyperledger/besu/evm/tracing/OpCodeTracerConfigBuilder.java
+evm/src/test/java/org/hyperledger/besu/evm/precompile/MODEXPPrecompiledContractTest.java
 util/src/main/java/org/hyperledger/besu/util/number/ByteUnits.java

@@ -79,7 +79,24 @@ public class PqStageEBinaryGuardTest {
               List.of(
                   "org.hyperledger.besu.consensus.common.bft.AerePqEcdsaFree#endRefusal",
                   "org.hyperledger.besu.consensus.common.bft.AerePqEcdsaFree#installEnd",
-                  "org.hyperledger.besu.consensus.common.bft.AerePqIdentity#linkedEcdsaOf"));
+                  "org.hyperledger.besu.consensus.common.bft.AerePqIdentity#linkedEcdsaOf"),
+          // 2026-11-23, E13: the per-peer bound of 10.8 (frames counted before any lookup, the copies of an admitted message, the
+          // author's budget) and the controller charging each refusal of the gate to its class
+          "E13",
+              List.of(
+                  "org.hyperledger.besu.consensus.qbft.core.statemachine.AerePeerBound#arrive",
+                  "org.hyperledger.besu.consensus.qbft.core.statemachine.AerePeerBound#copy",
+                  "org.hyperledger.besu.consensus.qbft.core.statemachine.AerePeerBound#authorExhausted",
+                  "org.hyperledger.besu.consensus.qbft.core.statemachine.QbftController#aereCharge"));
+
+  /** The declared set of the binaries before E13 (delivery -2m and earlier): the refusal paths are measured on it. */
+  private static final Set<String> WITHOUT_E13 = without("E13");
+
+  private static Set<String> without(final String p) {
+    final Set<String> s = new HashSet<>(AerePqEcdsaFree.PACKAGES_IN_THIS_BINARY);
+    s.remove(p);
+    return Set.copyOf(s);
+  }
 
   @Test
   public void withHeUnsetTheGuardIsInertWhateverTheWaiver() {
@@ -95,10 +112,23 @@ public class PqStageEBinaryGuardTest {
   }
 
   @Test
-  public void thisBinaryWithHeSetIsRefusedNamingTheMissingPackages() {
+  public void thisBinaryWithHeSetStartsOnEveryChain() {
+    // 2026-11-23 (E13): every Besu package of stage E is declared, so H_e set is not refused on any chain, waiver or not
     for (final long chain : new long[] {PqFinalityLayersGuard.MAINNET_CHAIN_ID, 28001L, REHEARSAL}) {
-      final Optional<String> r =
-          PqFinalityLayersGuard.stageEBinaryRefusal(H_E, chain, null, AerePqEcdsaFree.PACKAGES_IN_THIS_BINARY);
+      for (final String waiver : new String[] {null, "true", "false"}) {
+        assertThat(
+                PqFinalityLayersGuard.stageEBinaryRefusal(H_E, chain, waiver, AerePqEcdsaFree.PACKAGES_IN_THIS_BINARY))
+            .as("chain %s, waiver %s", chain, waiver)
+            .isEmpty();
+      }
+    }
+  }
+
+  @Test
+  public void aBinaryWithoutE13WithHeSetIsRefusedNamingTheMissingPackage() {
+    assertThat(WITHOUT_E13).doesNotContain("E13").hasSize(AerePqEcdsaFree.PACKAGES_IN_THIS_BINARY.size() - 1);
+    for (final long chain : new long[] {PqFinalityLayersGuard.MAINNET_CHAIN_ID, 28001L, REHEARSAL}) {
+      final Optional<String> r = PqFinalityLayersGuard.stageEBinaryRefusal(H_E, chain, null, WITHOUT_E13);
       assertThat(r).as("chain %s", chain).isPresent();
       assertThat(r.get())
           .startsWith(PqFinalityLayersGuard.CODE_E06)
@@ -111,14 +141,13 @@ public class PqStageEBinaryGuardTest {
 
   @Test
   public void theRehearsalWaiverStartsOnARehearsalChainAndIsRefusedOnThePublicOnes() {
-    assertThat(PqFinalityLayersGuard.stageEBinaryRefusal(H_E, REHEARSAL, "true", AerePqEcdsaFree.PACKAGES_IN_THIS_BINARY))
+    // measured on the declared set of the binaries before E13 (with every package declared no waiver is ever needed)
+    assertThat(PqFinalityLayersGuard.stageEBinaryRefusal(H_E, REHEARSAL, "true", WITHOUT_E13))
         .as("28099 with the waiver")
         .isEmpty();
-    assertThat(PqFinalityLayersGuard.stageEBinaryRefusal(H_E, 28098L, " TRUE ", AerePqEcdsaFree.PACKAGES_IN_THIS_BINARY))
-        .isEmpty();
+    assertThat(PqFinalityLayersGuard.stageEBinaryRefusal(H_E, 28098L, " TRUE ", WITHOUT_E13)).isEmpty();
     for (final long chain : new long[] {PqFinalityLayersGuard.MAINNET_CHAIN_ID, 28001L, 0L, -1L}) {
-      final Optional<String> r =
-          PqFinalityLayersGuard.stageEBinaryRefusal(H_E, chain, "true", AerePqEcdsaFree.PACKAGES_IN_THIS_BINARY);
+      final Optional<String> r = PqFinalityLayersGuard.stageEBinaryRefusal(H_E, chain, "true", WITHOUT_E13);
       assertThat(r).as("the waiver on chain %s", chain).isPresent();
       assertThat(r.get())
           .startsWith(PqFinalityLayersGuard.CODE_E06)
@@ -127,7 +156,7 @@ public class PqStageEBinaryGuardTest {
     }
     // a waiver that is not "true" is no waiver (a typo refuses, never passes)
     for (final String notTrue : new String[] {"false", "ture", "", "1", "yes"}) {
-      assertThat(PqFinalityLayersGuard.stageEBinaryRefusal(H_E, REHEARSAL, notTrue, AerePqEcdsaFree.PACKAGES_IN_THIS_BINARY))
+      assertThat(PqFinalityLayersGuard.stageEBinaryRefusal(H_E, REHEARSAL, notTrue, WITHOUT_E13))
           .as("waiver '%s' on 28099", notTrue)
           .hasValueSatisfying(v -> assertThat(v).contains("missing E13 (").doesNotContain("where it is refused"));
     }
@@ -156,9 +185,10 @@ public class PqStageEBinaryGuardTest {
         .containsExactly("E01", "E04", "E06", "E07", "E09", "E11", "E13", "E14");
     assertThat(AerePqEcdsaFree.STAGE_E_BESU_PACKAGES).containsAll(AerePqEcdsaFree.PACKAGES_IN_THIS_BINARY);
     assertThat(AerePqEcdsaFree.missingPackages(AerePqEcdsaFree.PACKAGES_IN_THIS_BINARY))
-        // 2026-11-17 (E14): the end height of stage E and its guard E-07 are in this binary; E13 is not built yet
-        .as("this binary (E14, 2026-11-17): E13 is not built yet")
-        .containsExactly("E13");
+        // 2026-11-23 (E13, delivery -2n): the per-peer bound is in this binary, so every Besu package of stage E is declared
+        // (until 2026-11-17 the missing list was exactly E13)
+        .as("this binary (E13, 2026-11-23): every Besu package of stage E")
+        .isEmpty();
     for (final String p : AerePqEcdsaFree.PACKAGES_IN_THIS_BINARY) {
       assertThat(EVIDENCE).as("the declared package %s names its code in this probe", p).containsKey(p);
       for (final String e : EVIDENCE.get(p)) {

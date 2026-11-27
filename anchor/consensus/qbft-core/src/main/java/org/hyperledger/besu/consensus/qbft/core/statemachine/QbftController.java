@@ -30,6 +30,7 @@ import org.hyperledger.besu.consensus.common.bft.AerePqIdentity;
 import org.hyperledger.besu.consensus.common.bft.AereWireSeal;
 import org.hyperledger.besu.consensus.common.bft.ConsensusRoundIdentifier;
 import org.hyperledger.besu.consensus.common.bft.FalconSeal;
+import org.hyperledger.besu.consensus.common.bft.PqRegistryV3;
 import org.hyperledger.besu.consensus.common.bft.PqSealCache;
 import org.hyperledger.besu.consensus.common.bft.PqSealed;
 import org.hyperledger.besu.consensus.common.bft.blockcreation.PqAnchorProducer;
@@ -75,8 +76,10 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.LongSupplier;
 
 import org.apache.tuweni.bytes.Bytes32;
 import org.slf4j.Logger;
@@ -155,7 +158,14 @@ public class QbftController implements QbftEventHandler {
         @Override
         public void send(final QbftMessage message, final boolean isReplay, final Address author) {}
       };
-  private final AereRelayGate aereRelayGate = new AereRelayGate();
+  // AERE stage E (b), E13 (2026-11-22; AIP-22 10.8 "The relay", its last paragraph): charging repetitions to a peer needs the
+  // relay deduplication sized, per author, at the relay bound per author, not at what an honest author relays (else a Byzantine
+  // author rotates its own entries and has honest peers relay its old messages again, charged to them as repetitions): 2 claims x
+  // (3 x 1,025 rounds for Proposal, Prepare and Commit, and 1,000 for RoundChange) = 8,150 for the height in progress, the only
+  // height this client relays (the Besu form)
+  static final int AERE_RELAY_PER_AUTHOR =
+      AereRelayGate.CLAIMS_PER_ROUND * (3 * (AereRoundGate.MAX_ROUND + 1) + AERE_ROUND_CHANGE_MAX);
+  private final AereRelayGate aereRelayGate = new AereRelayGate(AERE_RELAY_PER_AUTHOR);
   private final AereAdmittedRecord aereAdmittedRecord = new AereAdmittedRecord();
   private final long[] aereE11Refused = new long[AereRelayGate.Reason.values().length];
   private final Map<AereRelayGate.Reason, Long> aereE11LastLine = new EnumMap<>(AereRelayGate.Reason.class);
@@ -163,6 +173,18 @@ public class QbftController implements QbftEventHandler {
   private AereVerificationMemo aereMemo;
   private long aereRefusedBytesHits;
   private BftMessage<?> aereInHand;
+  // AERE stage E (b), E13 (2026-11-22; AIP-22 10.8 "A per-peer rate bound", "Charged to the author", "Before H_e"): the bound on
+  // what one peer, and from H_e one author, may cost this node per interval (AerePeerBound). The connection of the frame in hand
+  // (null for a frame of no peer, and at every replay: a replayed message was counted when it arrived); the clock (the proofs
+  // set it); whether the registry of this node is PENDING (D-358) and whether this node is far behind (the builder wires both):
+  // while either holds this node judges nothing, and its state refusals are counted and charged to nobody.
+  private AerePeerBound aereBound = new AerePeerBound();
+  private Object aerePeerInHand;
+  private LongSupplier aereClock = System::currentTimeMillis;
+  private BooleanSupplier aereRegistryPending = () -> false;
+  private BooleanSupplier aereNodeBehind = () -> false;
+  private long aereBoundLastLine;
+  private long aereBoundLastActivity = -1L;
 
   /** The state a frame was judged in: the generation and the identity of the validator set. */
   private record AereJudged(long generation, int set) {}
@@ -205,6 +227,7 @@ public class QbftController implements QbftEventHandler {
     final AereRoundGate.View view = AereRoundGate.peek(message);
     if (view != null && AereRoundGate.roundOutOfRange(view)) {
       aereRefuseBytes(message, "dropped, not relayed: round " + view.round + " of a " + AereRoundGate.typeName(view.code) + " is outside [0, " + AereRoundGate.MAX_ROUND + "]", false);
+      aereCharge(AereRelayGate.Reason.ROUND, false, AerePqEcdsaFree.active(view.height));
       return;
     }
     if (view != null
@@ -213,6 +236,7 @@ public class QbftController implements QbftEventHandler {
         && !AereDecidedHook.current().wantsPastHeight(view.code, view.height)) {
       aerePastDropped++;
       LOG.trace("AERE E04: a message of past height {} outside every window dropped before decoding", view.height);
+      aereCharge(AereRelayGate.Reason.WINDOW, false, AerePqEcdsaFree.active(view.height));
       return;
     }
     // AERE stage E (b), E11 (2026-11-11; AIP-22 10.8 steps 1 and 2, before any Falcon-512 verification and before any relay): a
@@ -222,6 +246,7 @@ public class QbftController implements QbftEventHandler {
     final boolean aereHe = view != null && AerePqEcdsaFree.active(view.height);
     if (aereHe && aereOutsideEveryWindow(view)) {
       aereE11Refuse(AereRelayGate.Reason.WINDOW, "a message of height " + view.height + " outside every window, dropped undecoded");
+      aereCharge(AereRelayGate.Reason.WINDOW, false, true);
       return;
     }
     // AERE stage E (b), review of E11 (finding 2, written 2026-11-12; AIP-22 10.8 step 1): a Proposal or a Prepare of the chain head
@@ -234,11 +259,13 @@ public class QbftController implements QbftEventHandler {
       aereE11Refuse(
           AereRelayGate.Reason.WINDOW,
           "a " + AereRoundGate.typeName(view.code) + " of height " + view.height + " at or below the chain head, dropped undecoded");
+      aereCharge(AereRelayGate.Reason.WINDOW, false, true);
       return;
     }
     if (aereHe && view.code == QbftV1.ROUND_CHANGE && (view.round < 1 || view.round > AERE_ROUND_CHANGE_MAX)) {
       aereRememberRefusedBytes(message);
       aereE11Refuse(AereRelayGate.Reason.ROUND, "a round change of round " + view.round + " is outside [1, " + AERE_ROUND_CHANGE_MAX + "]");
+      aereCharge(AereRelayGate.Reason.ROUND, false, true);
       return;
     }
     final BftMessage<?> bftMessage;
@@ -248,7 +275,7 @@ public class QbftController implements QbftEventHandler {
       // AERE D-620 g5j7 (adapted): below H_e the certificate lists are capped at the bound N of the height (aereCapBelowHe)
       bftMessage =
           aereHe
-              ? aereDecodeFromHe(message)
+              ? aereDecodeFromHe(message, isReplayed)
               : messageDecoder.decode(message, blockEncoder, aereCapBelowHe(message, view));
     } catch (final RuntimeException e) {
       // a frame the decoder refuses depends on its bytes alone: remembered apart from the admitted keys (10.6 entry 10)
@@ -261,11 +288,15 @@ public class QbftController implements QbftEventHandler {
       // its reason (a stage-E code, else OTHER: structural RLP and today's checks) and logged once per reason per interval, not
       // thrown to the processor's loop (an ERROR with a stack per message)
       if (aereHe) {
-        aereE11Refuse(
+        final AereRelayGate.Reason aereReason =
             e instanceof AereWireSeal.Refused refused
                 ? AereRelayGate.Reason.ofCode(refused.code())
-                : AereRelayGate.Reason.OTHER,
-            String.valueOf(e.getMessage()));
+                : AereRelayGate.Reason.OTHER;
+        aereE11Refuse(aereReason, String.valueOf(e.getMessage()));
+        // E13 (2026-11-22; AIP-22 10.8 "A per-peer rate bound"): charged to the peer by the class of its reason: the bytes alone
+        // (its garbage threshold), a seal that does not verify (the same threshold, under the counter of the verifier generation),
+        // or this node's state (the allowance of state refusals)
+        aereCharge(aereReason, AereWireSeal.ofState(e), true);
         return;
       }
       throw e;
@@ -274,6 +305,7 @@ public class QbftController implements QbftEventHandler {
     // the header's own round) reaches no store and is not relayed; it depends on the bytes alone. Every height, from delivery.
     if (bftMessage instanceof RoundChange rc && !AerePreparedBlock.namesItsBlock(rc)) {
       aereRefuseBytes(message, "dropped, not relayed: the prepared block of a RoundChange at " + rc.getRoundIdentifier().getSequenceNumber() + " is not the block its metadata names", true);
+      aereCharge(AereRelayGate.Reason.NESTED, false, aereHe);
       return;
     }
     final BftMessage<?> aereOuter = aereInHand;
@@ -389,28 +421,79 @@ public class QbftController implements QbftEventHandler {
    */
   @Override
   public void handleMessageEvent(final QbftReceivedMessageEvent msg) {
+    // AERE stage E (b), E13 (2026-11-22; AIP-22 10.8 "A per-peer rate bound"): the connection of the frame is in hand while the
+    // frame is judged, so every refusal below is charged to the peer that sent it
+    final Object aerePeerOuter = aerePeerInHand;
+    aerePeerInHand = msg.getMessage() instanceof AerePeerBound.Framed framed ? framed.aereConnection() : null;
+    try {
+      aereHandleMessageEvent(msg);
+    } finally {
+      aerePeerInHand = aerePeerOuter;
+    }
+  }
+
+  private void aereHandleMessageEvent(final QbftReceivedMessageEvent msg) {
     final MessageData data = msg.getMessage().getData();
+    // E13: every frame of a peer is counted, before any lookup; a peer over its garbage threshold or its allowance of state
+    // refusals is dropped here for the rest of the interval: before the lookups, the decoding and any verification
+    final long aereNow = aereClock.getAsLong();
+    final AerePeerBound.Arrival aereArrival = aereBound.arrive(aerePeerInHand, aereNow, aereBoundGeneration());
+    aereBoundLine(aereNow);
+    if (aereArrival != AerePeerBound.Arrival.PASS) {
+      aereE11Refuse(
+          aereArrival == AerePeerBound.Arrival.DROP_GARBAGE ? AereRelayGate.Reason.PEER_GARBAGE : AereRelayGate.Reason.PEER_STATE,
+          "a frame of a peer over its limit of this interval, dropped before any lookup");
+      return;
+    }
     // AERE D-620 g5j7 (upstream 47d11ed9a669, the duplicate tracker on sha256): the key hashed once, with the Bytes32 forms
     // of MessageTracker, as the upstream controller does (the MessageData forms compute the same sha256 of getData())
     // (a frame without bytes, only a test double, has no key: the tracker never holds it, as before nothing hashed it)
     final Bytes32 messageHash =
         data.getData() == null ? null : org.hyperledger.besu.crypto.Hash.sha256(data.getData());
-    if (duplicateMessageTracker.hasSeenMessage(messageHash) || aereRefusedBytesSeen(data)) {
+    if (duplicateMessageTracker.hasSeenMessage(messageHash)) {
       LOG.trace("Discarded duplicate message");
       return;
     }
+    if (aereRefusedBytesSeen(data)) {
+      // E13: bytes refused on themselves before, sent again: the same byte refusal, charged from H_e (below H_e this set holds
+      // the refusals of this client's gate alone, which 10.8 "Before H_e" does not charge)
+      aereCharge(AereRelayGate.Reason.REFUSED_AGAIN, false, aereFromHe(AereRoundGate.peek(msg.getMessage())));
+      LOG.trace("Discarded duplicate message");
+      return;
+    }
+    final Hash key = data.getData() == null ? null : Hash.hash(data.getData());
     // AERE stage E (b), E11 (2026-11-11; AIP-22 10.8 "The deduplication on exact bytes"): from H_e the admitted frames are held
     // per verified author (AereAdmittedRecord), not in the global tracker of 100 keys; the lookup on exact bytes at arrival is safe
-    if (data.getData() != null && aereAdmittedRecord.contains(Hash.hash(data.getData()))) {
+    if (key != null && aereAdmittedRecord.contains(key)) {
+      // E13 (10.8, the state (peer, message)): the first copy of a peer is charged to nobody; a repetition on the same connection is
+      // counted in the echo allowance when it may be the rule-D echo (a Commit or a Proposal, at most (|set| + 1) x |set| per
+      // interval), else in the margin of repetitions, and beyond the margin it is charged to the peer as "duplicate"
+      final AereRoundGate.View aereView = AereRoundGate.peek(msg.getMessage());
+      final int aereSet = finalState.getValidators().size();
+      final AerePeerBound.Copy aereCopy =
+          aereBound.copy(
+              aerePeerInHand,
+              key,
+              aereAdmittedRecord.heightOf(key),
+              true,
+              aereView != null && (aereView.code == QbftV1.COMMIT || aereView.code == QbftV1.PROPOSAL),
+              (aereSet + 1) * aereSet,
+              aereNow);
+      if (aereCopy == AerePeerBound.Copy.CHARGED) {
+        aereE11Refuse(
+            AereRelayGate.Reason.PEER_REPEAT,
+            "a repetition of an admitted message on one connection beyond the margin, charged to the peer");
+      }
       aereE11Refuse(AereRelayGate.Reason.DUPLICATE, "the exact bytes of an admitted message, dropped before decoding");
       return;
     }
     aereSummaryLine();
     // R1-1 (review of 2026-11-04): a copy of a frame refused in the SAME state is dropped before decoding (see aereRefusedState)
-    final Hash key = data.getData() == null ? null : Hash.hash(data.getData());
     final AereJudged now = key == null ? null : aereJudgedNow();
     if (key != null && now.equals(aereRefusedState.get(key))) {
       aereStateRepeats++;
+      // E13: a state refusal again (10.8: counted in the peer's allowance of state refusals, never in its garbage threshold)
+      aereCharge(AereRelayGate.Reason.STATE_REPEAT, false, aereFromHe(AereRoundGate.peek(msg.getMessage())));
       LOG.trace("Discarded a copy of a frame refused in the same state");
       return;
     }
@@ -434,6 +517,78 @@ public class QbftController implements QbftEventHandler {
       }
       aereSettled = outer;
     }
+  }
+
+  /** E13: whether a frame is of height H_e or above; one whose height cannot be read is judged by the height in progress. */
+  private boolean aereFromHe(final AereRoundGate.View view) {
+    if (view != null) {
+      return AerePqEcdsaFree.active(view.height);
+    }
+    return currentHeightManager != null && AerePqEcdsaFree.active(getCurrentChainHeight());
+  }
+
+  /** E13 (10.8): false while this node itself judges nothing: its registry PENDING (D-358), or the node far behind. */
+  private boolean aereJudges() {
+    return !aereRegistryPending.getAsBoolean() && !aereNodeBehind.getAsBoolean();
+  }
+
+  /**
+   * E13 (10.8): the generation the bound's counter of seal refusals is tied to: the verifier generation and the key epoch (the v3
+   * epoch) of the height in progress. Either one moving resets that counter and opens a transition.
+   */
+  private long aereBoundGeneration() {
+    final long epoch =
+        currentHeightManager == null
+            ? -1L
+            : AerePqIdentity.epochAt(getCurrentChainHeight()).map(PqRegistryV3.Registry::bindHeight).orElse(-1L);
+    return AerePqFinality.verifierGeneration() * 1_000_003L + epoch;
+  }
+
+  /**
+   * E13 (2026-11-22; AIP-22 10.8 "A per-peer rate bound"): charges a refusal of the receive path to the peer in hand, by the class
+   * of its named reason. The refusals this node's state decides go to the allowance of state refusals; a seal that does not
+   * verify to the garbage threshold under the counter of the verifier generation; every refusal that depends on the bytes alone
+   * to the garbage threshold. Copies and admitted messages are not refusals at the gate and are charged where they are judged.
+   *
+   * @param reason the named reason
+   * @param sealVerification whether the refusal is a seal that did not verify (not the form of the seal)
+   * @param fromHe whether the frame is of height H_e or above
+   */
+  private void aereCharge(final AereRelayGate.Reason reason, final boolean sealVerification, final boolean fromHe) {
+    final long now = aereClock.getAsLong();
+    switch (reason) {
+      case WINDOW, ROW, BOUND_N, NOT_IN_SET, AUTHOR_BUDGET, STATE_REPEAT ->
+          aereBound.stateRefusal(aerePeerInHand, reason, fromHe, aereJudges(), now);
+      case WIRE, SEAL -> {
+        if (sealVerification) {
+          aereBound.falseSeal(aerePeerInHand, aereRegistryPending.getAsBoolean(), now);
+        } else {
+          aereBound.garbage(aerePeerInHand, reason, fromHe, now);
+        }
+      }
+      case DUPLICATE, CLAIM_RELAYED, CLAIMS_EXCEEDED, PEER_GARBAGE, PEER_STATE, PEER_REPEAT -> {
+        // not refusals at the gate
+      }
+      default -> aereBound.garbage(aerePeerInHand, reason, fromHe, now);
+    }
+  }
+
+  /**
+   * E13: the counters of the bound on the fleet without a debugger: one INFO line a minute at most, only when a peer or an author
+   * was dropped or charged since the last line; not enforced (the measurement), one line every ten minutes with the peaks.
+   */
+  private void aereBoundLine(final long now) {
+    final boolean measuring = !aereBound.limits().enforce();
+    if (now - aereBoundLastLine < (measuring ? 10 * AERE_LINE_INTERVAL_MILLIS : AERE_LINE_INTERVAL_MILLIS)) {
+      return;
+    }
+    final long activity = aereBound.activity();
+    if (!measuring && activity == aereBoundLastActivity) {
+      return;
+    }
+    aereBoundLastLine = now;
+    aereBoundLastActivity = activity;
+    LOG.info("AERE-E13 bound: {}", aereBound.summary());
   }
 
   /**
@@ -750,6 +905,15 @@ public class QbftController implements QbftEventHandler {
       final Consumer<P> handleMessage,
       final boolean isReplayed) {
     LOG.trace("Received BFT {} message", bftMessage.getClass().getSimpleName());
+    // AERE stage E (b), E13 (2026-11-22; AIP-22 10.8 "Charged to the author"): a message that reached a consumer met 10.3 (from
+    // H_e its outer seals verified at decoding), so it is an admitted message whatever follows (handed over, refused by a quota,
+    // failed at validation): its author is charged once, at this first admission, however many peers bring it, and its bytes
+    // become a first copy of the connection in hand. Below H_e nobody is charged (10.8 "Before H_e").
+    final long aereHeight = bftMessage.getRoundIdentifier().getSequenceNumber();
+    if (AerePqEcdsaFree.active(aereHeight) && message.getData().getData() != null) {
+      aereBound.admitted(
+          aerePeerInHand, Hash.hash(message.getData().getData()), aereHeight, bftMessage.getAuthor(), true, aereClock.getAsLong());
+    }
     // AERE D-412 rule D (step 3): the decision-evidence collector sees every message of the window
     // (D, D+W] BEFORE the height guard and the round filters below, so it also holds commits of old
     // rounds and messages beyond the future-message buffer. Inert below H_ev and without rule D.
@@ -1040,6 +1204,18 @@ public class QbftController implements QbftEventHandler {
   }
 
   private void startNewHeightManager(final QbftBlockHeader parentHeader) {
+    // AERE stage E (b), E13 (2026-11-22): the replays below belong to no peer in hand (each held message was counted, and its
+    // author charged, when it arrived)
+    final Object aerePeerOuter = aerePeerInHand;
+    aerePeerInHand = null;
+    try {
+      aereStartNewHeightManager(parentHeader);
+    } finally {
+      aerePeerInHand = aerePeerOuter;
+    }
+  }
+
+  private void aereStartNewHeightManager(final QbftBlockHeader parentHeader) {
     aereHeads++;
     createNewHeightManager(parentHeader);
     final long newChainHeight = getCurrentHeightManager().getChainHeight();
@@ -1077,7 +1253,7 @@ public class QbftController implements QbftEventHandler {
    * @param message the frame
    * @return the message with its verified outer author
    */
-  private BftMessage<?> aereDecodeFromHe(final QbftMessage message) {
+  private BftMessage<?> aereDecodeFromHe(final QbftMessage message, final boolean isReplayed) {
     final BftMessage<?> formed = AereStageEMessages.formOnly(() -> messageDecoder.decode(message, blockEncoder));
     final long h = formed.getRoundIdentifier().getSequenceNumber();
     final Optional<Address> row =
@@ -1087,6 +1263,14 @@ public class QbftController implements QbftEventHandler {
           AereWireSeal.CODE_ROW,
           "a message at height " + h + " names no row of the admission set (index "
               + AereStageEMessages.claimedIndex(formed).map(String::valueOf).orElse("none") + ")");
+    }
+    // AERE stage E (b), E13 (2026-11-22; AIP-22 10.8 "Charged to the author"): the budget of the author this frame names is
+    // consumed for this interval: dropped here, before any verification, holding nothing under the claimed index (a drop-only
+    // filter; the budget is counted only on the author's verified messages, so nobody else can consume it). A replayed message
+    // was admitted when it arrived and is not filtered.
+    if (!isReplayed && aereBound.authorExhausted(row.get(), aereClock.getAsLong())) {
+      throw AereWireSeal.verification(
+          AereWireSeal.CODE_BUDGET, "a message at height " + h + " names an author whose budget of this interval is consumed");
     }
     // AERE stage E (b), review of E11 (finding 9 (a), written 2026-11-12; AIP-22 10.8 step 4, E04 entry 16): a RoundChange whose
     // carried block its metadata does not name is refused on its bytes alone, so it is judged here, before any verification, and
@@ -1209,6 +1393,7 @@ public class QbftController implements QbftEventHandler {
     aereRelayGate.prune(newChainHeight);
     final long below = blockchain.getChainHeadBlockNumber() - AERE_WINDOWS_BELOW;
     aereAdmittedRecord.prune(below);
+    aereBound.prune(below);
     if (aereMemo != null) {
       aereMemo.prune(below);
     }
@@ -1326,6 +1511,46 @@ public class QbftController implements QbftEventHandler {
     this.aereMemo = memo;
   }
 
+  /**
+   * AERE stage E (b), E13 (2026-11-22; AIP-22 10.8 "A per-peer rate bound"): the bound of this controller (proofs and diagnostics).
+   *
+   * @return the bound
+   */
+  public AerePeerBound aereBound() {
+    return aereBound;
+  }
+
+  /**
+   * E13: replaces the bound (the proofs give one with small limits).
+   *
+   * @param bound the bound
+   */
+  public void aereUseBound(final AerePeerBound bound) {
+    this.aereBound = bound;
+  }
+
+  /**
+   * E13: the clock of the bound (the proofs give their own, so no proof straddles an interval by chance).
+   *
+   * @param clock the time in milliseconds
+   */
+  public void aereUseClock(final LongSupplier clock) {
+    this.aereClock = clock;
+  }
+
+  /**
+   * E13 (10.8, "While the node itself judges nothing"): what the builder knows and the controller does not: whether the registry
+   * of this node is PENDING (D-358: nothing is verified, nothing is charged) and whether this node is far behind the network
+   * (everything it receives is outside its windows). While either holds, state refusals are counted and charged to nobody.
+   *
+   * @param registryPending true while the registry is PENDING
+   * @param nodeBehind true while the node is out of sync
+   */
+  public void aereJudgesUnless(final BooleanSupplier registryPending, final BooleanSupplier nodeBehind) {
+    this.aereRegistryPending = registryPending;
+    this.aereNodeBehind = nodeBehind;
+  }
+
   private boolean processMessage(final BftMessage<?> msg, final QbftMessage rawMsg) {
     final ConsensusRoundIdentifier msgRoundIdentifier = msg.getRoundIdentifier();
     if (isMsgForCurrentHeight(msg, getCurrentChainHeight())) {
@@ -1343,6 +1568,7 @@ public class QbftController implements QbftEventHandler {
         aereE11Refuse(
             AereRelayGate.Reason.NOT_IN_SET,
             "an author verified at height " + msgRoundIdentifier.getSequenceNumber() + " is not in the set of the height in progress");
+        aereCharge(AereRelayGate.Reason.NOT_IN_SET, false, true);
       }
       return known && finalState.isLocalNodeValidator();
     } else if (isMsgForFutureChainHeight(msg, getCurrentChainHeight())) {

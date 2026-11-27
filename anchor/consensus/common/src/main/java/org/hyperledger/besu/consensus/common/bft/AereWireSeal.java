@@ -94,6 +94,12 @@ public final class AereWireSeal {
   /** E11 (10.8 step 4): a nested list longer than the bound N of the carrier's height (a refusal of state). */
   public static final String CODE_BOUND = "AERE-E11-BOUND-N";
 
+  /**
+   * E13 (2026-11-22; AIP-22 10.8 "Charged to the author"): the frame names an author whose budget of the interval is consumed; it
+   * is dropped before verification (a refusal of state: nothing is remembered on its bytes).
+   */
+  public static final String CODE_BUDGET = "AERE-E13-AUTHOR-BUDGET";
+
   private static final Bytes DOMAIN_BYTES = Bytes.wrap(DOMAIN.getBytes(StandardCharsets.US_ASCII));
 
   private AereWireSeal() {}

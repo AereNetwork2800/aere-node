@@ -18,7 +18,7 @@ f0b0e68ce5137c2ecf1ea50b084740c08bc93051e8f11f937536c991a25f9e05  app/src/main/j
 d873888634568c71046f5aaf1dde6d82f4154c16df1267e69ae689b9dc3bdc5d  app/src/main/java/org/hyperledger/besu/controller/BesuControllerBuilder.java
 8cf0b95f32f073b1822f53075f595c95a987b7dd24def3503c69d9247c40f246  app/src/main/java/org/hyperledger/besu/controller/IbftBesuControllerBuilder.java
 67d1f4578053abeeb2d72bea912f87eb228b20a7d4b478786e30431299372c87  app/src/main/java/org/hyperledger/besu/controller/PqTipAdoptionGate.java
-11ca36c946a8899b2cc1245ee4230cfc670582e81d5c72c6b0a407b80092893b  app/src/main/java/org/hyperledger/besu/controller/QbftBesuControllerBuilder.java
+8d26d9682cb3c5d5055c92d26022d936ef2743e162a4c7afc9ce6a0a8bb1f4bb  app/src/main/java/org/hyperledger/besu/controller/QbftBesuControllerBuilder.java
 e874498f57bd1f686c376c9c94f704e43523e05caaffcd3a53adef96d7e963ba  app/src/test/java/org/hyperledger/besu/cli/BesuCommandTest.java
 770bc773d912ea505e846b0d3fa82fae7331265e859792cd461fc9752aaa71f5  app/src/test/java/org/hyperledger/besu/cli/VertxJsonDecodingConfigurationTest.java
 129493150c0b13e8020bdf50c0c1ae07268d4f73a69a821b303bf4894451fa5e  app/src/test/java/org/hyperledger/besu/cli/options/AerePqEmergencyOptionsTest.java
@@ -36,7 +36,7 @@ dddda10d545225b561c9de3845c795c3c83bed6947613f0b2af6a3fc57abd1f0  app/src/test/j
 2ecfe69aa96947d869de8b8bca3ef3b54700241cad3ab733ebc682329e1064ec  app/src/test/java/org/hyperledger/besu/controller/AereEcdsaFreeStartupTest.java
 44b5bfe53cf388cf41f1075bf96f0ea51d47dc605c96c451a692f1e7ae7ec147  app/src/test/java/org/hyperledger/besu/controller/AereRoundBoundRestartTest.java
 e3bbc8c466fce682c5a777f774463b3519ecdf5ce47af39f7c8311c04bde7567  app/src/test/java/org/hyperledger/besu/controller/AereRoundFreeRestartTest.java
-aaa75506583496d92d7d422324dbd784e9221e7c02a336a1e8c401c273690a9d  app/src/test/java/org/hyperledger/besu/controller/AereStageEBinaryStartupTest.java
+e023c51a0c4b81a998bb2c54a0d1ba087c09247730688a51d1d077be600c2606  app/src/test/java/org/hyperledger/besu/controller/AereStageEBinaryStartupTest.java
 f75515fe0cef1f737fa753128aab733e5030fae66d265ed44b1276f391883a71  app/src/test/java/org/hyperledger/besu/controller/PqTipAdoptionGateModeTest.java
 178c3d71d3a99b7189e8782eb6f0a052f77a19ee7502466d1196e95055f55205  app/src/test/java/org/hyperledger/besu/controller/PqTipAdoptionGateRoundTest.java
 839cd18bc7965c3aa978a53d5e22eec355aa9e359aa6959e24b37f6b3a15a03e  app/src/test/java/org/hyperledger/besu/controller/PqTipAdoptionGateSetTest.java
@@ -48,12 +48,12 @@ a3b93f2602e9755d91358c9b3f473235f4d40ae23d912f797cdb03ed7e1348f9  consensus/comm
 5653a499837f9a1df2f46c1a25daed2fe598f6df511b4c290301b4d0425b8550  consensus/common/src/main/java/org/hyperledger/besu/consensus/common/bft/AereCertifiedDecision.java
 42c2baacd80b0f15970cd18b01c1710c9b962cb165e66d2ee8b55c33bce43e17  consensus/common/src/main/java/org/hyperledger/besu/consensus/common/bft/AereDecidedBlockChoiceRule.java
 2eab3e0d424ee45abe5dbe523b18f2959238023fd45dacfe93c9b95a942f3374  consensus/common/src/main/java/org/hyperledger/besu/consensus/common/bft/AereDecidedHead.java
-1dde04b5838406a2ba1d263e069da307f79fbbc293e55400fa8eba0adbc1d8db  consensus/common/src/main/java/org/hyperledger/besu/consensus/common/bft/AerePqEcdsaFree.java
+461cf451c606dc87fa6fc24e6a39c437c642a925fc8a585231454bf0ac440bbe  consensus/common/src/main/java/org/hyperledger/besu/consensus/common/bft/AerePqEcdsaFree.java
 66121bf24a06db1d644502505e7b4a8e2e900a0d2bea4b960a8f4f4a28d78c35  consensus/common/src/main/java/org/hyperledger/besu/consensus/common/bft/AerePqFinality.java
 d1d30f724b8ef8e67716614a3f1c4edfb1b668ff9023a8e5088c7f14dc7a897a  consensus/common/src/main/java/org/hyperledger/besu/consensus/common/bft/AerePqFinalityTags.java
 290d94bb50f23666b131ec19659982c15f1e6cbaf8f8bfe128df9acb2f2f79fd  consensus/common/src/main/java/org/hyperledger/besu/consensus/common/bft/AerePqHeaderSeal.java
 40e12191d753776c6372ffc617a150c4b377ec064e29b94e33c4834c74b9dafb  consensus/common/src/main/java/org/hyperledger/besu/consensus/common/bft/AerePqIdentity.java
-c53382dd4fb1aba3595e8092cdc4ca0f398403e0a0cf6cf119c5f6ee44fd8cdc  consensus/common/src/main/java/org/hyperledger/besu/consensus/common/bft/AereWireSeal.java
+8cad5e62200f7e8e9a5745200bf07b800ced87d9bd590a57e809dee877c535ad  consensus/common/src/main/java/org/hyperledger/besu/consensus/common/bft/AereWireSeal.java
 dfdb28fb2d5016f0cbb7e8ba2cd9ababf18c6530349ddad3bf1e615cb25cc703  consensus/common/src/main/java/org/hyperledger/besu/consensus/common/bft/BftBlockHashing.java
 bd72ac9d2c5fe9f09f6e33437fae2f2a828641bcc5e61223e8989704fb990bf4  consensus/common/src/main/java/org/hyperledger/besu/consensus/common/bft/BftBlockInterface.java
 0b6d31a5e7104f56b7682d5455eb095afa9c690ff7187ef80dcd81ee9adc6fb4  consensus/common/src/main/java/org/hyperledger/besu/consensus/common/bft/BftExtraData.java
@@ -217,7 +217,7 @@ d1916d92355838fb7c070049a938fedc75cdcf716d81ec9c21762f4878b6f7e5  consensus/qbft
 74ed350c3712e8dc3d5167fe7b20206900b250cc07359949346a0f6aa4bb07ef  consensus/qbft-core/src/main/java/org/hyperledger/besu/consensus/qbft/core/payload/PreparePayload.java
 fb6ff345f2e98b93ce84933fd377296ab082ed5209c8523c29fd98ddafc79893  consensus/qbft-core/src/main/java/org/hyperledger/besu/consensus/qbft/core/payload/ProposalPayload.java
 4dfef2eb25b46b72cf9f89cce14ea5e1a647b1c966dcf8cf2cddbc505abfeae1  consensus/qbft-core/src/main/java/org/hyperledger/besu/consensus/qbft/core/payload/RoundChangePayload.java
-1e5e827ff5d7986c528bb043841231ea31259e7a95e22297c1a092ff64c9f718  consensus/qbft-core/src/main/java/org/hyperledger/besu/consensus/qbft/core/statemachine/AereAdmittedRecord.java
+f39096f4733797795e6dfb04c63925a3105d34f7a6106d2c384e7c393de8fe66  consensus/qbft-core/src/main/java/org/hyperledger/besu/consensus/qbft/core/statemachine/AereAdmittedRecord.java
 07bd771b6aeb68934f2aff76eb8825d501ab21cdc9a1c3805d97b93cd502ed7a  consensus/qbft-core/src/main/java/org/hyperledger/besu/consensus/qbft/core/statemachine/AereD454PendingCommits.java
 18aa578961ba65165808c539cf41571060f4f9cf174d901af5a8df0364783f27  consensus/qbft-core/src/main/java/org/hyperledger/besu/consensus/qbft/core/statemachine/AereDecidedConsensus.java
 ea884a86de52156eb9fcdf0b17c87cdf16407740e5867da03548809b73089b89  consensus/qbft-core/src/main/java/org/hyperledger/besu/consensus/qbft/core/statemachine/AereDecidedHook.java
@@ -226,11 +226,12 @@ ea884a86de52156eb9fcdf0b17c87cdf16407740e5867da03548809b73089b89  consensus/qbft
 edd6d6163c5b23873327f330f9fdc32360ccc2023d0532841acae80d9b777637  consensus/qbft-core/src/main/java/org/hyperledger/besu/consensus/qbft/core/statemachine/AereEnvelopeClass.java
 0b7b663367fa9b9caf07851a29aa41f7bb7cc99e17551b21cd2e7044756bbb72  consensus/qbft-core/src/main/java/org/hyperledger/besu/consensus/qbft/core/statemachine/AereFutureMessageBuffer.java
 849f47169c32eed0bd74b0ff999860a1046ea43266967aae018088ca941812d5  consensus/qbft-core/src/main/java/org/hyperledger/besu/consensus/qbft/core/statemachine/AereHeldMessage.java
-de7fa1aaa76e69a0f5c4e772c68b4f7939e06e99f6ae38566971c45d44d69599  consensus/qbft-core/src/main/java/org/hyperledger/besu/consensus/qbft/core/statemachine/AereRelayGate.java
+4073a439c893013f6303577614bcc9ed83ee53262ceb6296997081b1358efb38  consensus/qbft-core/src/main/java/org/hyperledger/besu/consensus/qbft/core/statemachine/AerePeerBound.java
+83d38eb233f8019274f9fd6c6a05240cd261916ae5b1cab63a0d3def4116c411  consensus/qbft-core/src/main/java/org/hyperledger/besu/consensus/qbft/core/statemachine/AereRelayGate.java
 afcba5481506a7bfc5497d21acc9d1c38d84f0d9fbdbcc95c7f5956d718519b7  consensus/qbft-core/src/main/java/org/hyperledger/besu/consensus/qbft/core/statemachine/AereRoundGate.java
 9baa23f88bb10543ac5a6a9c1fdf7675c3938f26ad6d0e41711dc30def039350  consensus/qbft-core/src/main/java/org/hyperledger/besu/consensus/qbft/core/statemachine/AereVerificationMemo.java
 cbb96a3dbd6c60de3b8f476abb563b00626328a36f0eee390ad14dee7d5d3b6a  consensus/qbft-core/src/main/java/org/hyperledger/besu/consensus/qbft/core/statemachine/QbftBlockHeightManager.java
-fd1a1053ba36d990fd892bcfa5175b866a176159d11863d35df0120976e90b35  consensus/qbft-core/src/main/java/org/hyperledger/besu/consensus/qbft/core/statemachine/QbftController.java
+4392c41e40ece2c717a522f90c96469fd8e33eb4bff289b5d43b514501fc438c  consensus/qbft-core/src/main/java/org/hyperledger/besu/consensus/qbft/core/statemachine/QbftController.java
 a9a151f98222e3770bb4cbd15c18f4a87b0959357cf2c3c08e29994f30809b9d  consensus/qbft-core/src/main/java/org/hyperledger/besu/consensus/qbft/core/statemachine/QbftRound.java
 324a5607313f25adb377d633be1f221588f8dafaa47a3c9d1e84fc5697323090  consensus/qbft-core/src/main/java/org/hyperledger/besu/consensus/qbft/core/statemachine/QbftRoundFactory.java
 7dfa0dcaf85938b16e1fa4a83b25a08415a981de85ba9d9bd983f6fa9d1de9c7  consensus/qbft-core/src/main/java/org/hyperledger/besu/consensus/qbft/core/statemachine/RoundChangeArtifacts.java
@@ -287,6 +288,8 @@ a2f544a39a4cc07c626b1bfa5f1bfed8a0c028ba942c2442f84934561b4b80d1  consensus/qbft
 173af132ddb105aa5b5f41e05eceae02ce4b885f1c1b285cfb1f7c903db98db2  consensus/qbft-core/src/test/java/org/hyperledger/besu/consensus/qbft/core/statemachine/AereE11OrderTest.java
 c7d827c169baef489eea443047a4f5b3c9a7ab97d5c52defec527ad65a918573  consensus/qbft-core/src/test/java/org/hyperledger/besu/consensus/qbft/core/statemachine/AereE11ReviewTest.java
 434bc531a12f924de71ae0a7061bd20ee3602ec7694d8494e23d82d2c2dd5924  consensus/qbft-core/src/test/java/org/hyperledger/besu/consensus/qbft/core/statemachine/AereE11WindowsTest.java
+94120bf41c26d08f92a55f1e1ce3155286af3865973de25b45834b938f2e4360  consensus/qbft-core/src/test/java/org/hyperledger/besu/consensus/qbft/core/statemachine/AereE13ControllerTest.java
+26208bb5ddd2ae7361b77c0217182a48d1d53eaf45f64792716ab5f87f9fede5  consensus/qbft-core/src/test/java/org/hyperledger/besu/consensus/qbft/core/statemachine/AereE13PeerBoundTest.java
 3ae9473f4d511afe13a51914647f96ffb4463aaf88a254402fdc9b8d264e7bdb  consensus/qbft-core/src/test/java/org/hyperledger/besu/consensus/qbft/core/statemachine/AereE14EndEnvelopeTest.java
 fe702fb983a9e2cc1304c60bf39b8b288bf9f1715bfad306de0a527d39233563  consensus/qbft-core/src/test/java/org/hyperledger/besu/consensus/qbft/core/statemachine/AereLateSalvageRoundTest.java
 71b052f6f9bfd2267715bbfae13fb55f91d7b05bfb88f5658e5717310f77ff44  consensus/qbft-core/src/test/java/org/hyperledger/besu/consensus/qbft/core/statemachine/AereQhrfBytesTest.java
@@ -325,7 +328,7 @@ bca46ca91803c89eb18d670c740edb4e47ef0bca53a9b4b82ce0c8446e0d6c0e  consensus/qbft
 afbd5e820e5dabfbaa924be2730019cc133fcbd03095f9a8a4b783d8b5e79c90  consensus/qbft-core/src/test/java/org/hyperledger/besu/consensus/qbft/core/validation/PqProposalEnforcementTest.java
 52107af1baa348da6d9fa2d4fcc7e1183ad292cde671d73ce399d94f5ff311c1  consensus/qbft-core/src/test/java/org/hyperledger/besu/consensus/qbft/core/validation/PqRoundBrakeStartupTest.java
 53a4e0246a55c239ed44a61271e6d38c7901e1101dfa53ebd44d7a7f5bcb74ac  consensus/qbft-core/src/test/java/org/hyperledger/besu/consensus/qbft/core/validation/PqRoundChangeEnforcementTest.java
-b9db0fa234750bb1849185b9c5525f7e59e867afd547bc36f441b898eee1d64b  consensus/qbft-core/src/test/java/org/hyperledger/besu/consensus/qbft/core/validation/PqStageEBinaryGuardTest.java
+53821a58dddf162d53d9fe666ddbe3f9159d89f15a7180b56b958acb24cedc64  consensus/qbft-core/src/test/java/org/hyperledger/besu/consensus/qbft/core/validation/PqStageEBinaryGuardTest.java
 54c98f0bb83a267b1e45ccb71f48d7bd97fc4e8dbd260b3be1dfa2e4f77a94f8  consensus/qbft-core/src/test/java/org/hyperledger/besu/consensus/qbft/core/validation/PqTransportIndependenceTest.java
 dc9f9e862a11f0135d26976176a1d1adac3e84fd5f1e06572d8727262cb3374f  consensus/qbft-core/src/test/java/org/hyperledger/besu/consensus/qbft/core/validation/PrepareValidatorPqWiringTest.java
 2c612868dfdd61d86cadc4ca9b34faacf4e43aca88878feb72ac140e1321ef5d  consensus/qbft-core/src/test/java/org/hyperledger/besu/consensus/qbft/core/validation/ProposalPayloadValidatorPqWiringTest.java
@@ -339,6 +342,7 @@ f17781a6f043fe565cb0c9dd1096d5dbf9081f4e5acb820e3a8961de95378250  consensus/qbft
 4f5dcec280dab551c0e4690c9296e219be24118096febf652fe04c7df0b6186c  consensus/qbft/src/main/java/org/hyperledger/besu/consensus/qbft/adaptor/QbftBlockHeaderAdaptor.java
 608a286705d7785d9c79c58f6cd31f33a57a51be0a30e1f278d62caf20b20899  consensus/qbft/src/main/java/org/hyperledger/besu/consensus/qbft/adaptor/QbftBlockchainAdaptor.java
 33057f4120ad9048ce7148790febc1a77f8a6e66078ddf50da934d30006b9100  consensus/qbft/src/main/java/org/hyperledger/besu/consensus/qbft/adaptor/QbftFinalStateImpl.java
+2f9af9def7ca1536ada86875a1e1205f2d825671ff6d461c9ab3633cea1c9927  consensus/qbft/src/main/java/org/hyperledger/besu/consensus/qbft/adaptor/QbftMessageAdaptor.java
 cfb0aad408ab620f28b09914ece7d8d3d09f9e6bbb503070e28d9ef39c023dee  consensus/qbft/src/main/java/org/hyperledger/besu/consensus/qbft/blockcreation/QbftBlockCreatorFactory.java
 cbec6f4e280250ddefe5c79c453b59a07be6435e6f88d5614e92168c855e4693  consensus/qbft/src/main/java/org/hyperledger/besu/consensus/qbft/headervalidationrules/AereBaseFeeImportRule.java
 6f0ef944cc2841434f96b563cfd7a6c0cd8438497a9cd190c41156ff1913a893  consensus/qbft/src/main/java/org/hyperledger/besu/consensus/qbft/headervalidationrules/FalconSealValidationRule.java
@@ -491,7 +495,7 @@ b68f97ee4b03bc67d9170343cf2bdb33dea2b8bd0ead86dd1f0685bea26e6c94  ethereum/core/
 b3f5feddcae2e74f3b2517785a51e61998817fba4977d5f5a3fb9fbb48038af8  ethereum/core/src/main/java/org/hyperledger/besu/ethereum/mainnet/AerePqTransactionSupport.java
 77ddc2e79e38b74cc64d50c9d26944e0034694c02b2da4921d33952ff9176fbe  ethereum/core/src/main/java/org/hyperledger/besu/ethereum/mainnet/MainnetBlockHeaderValidator.java
 e52569fae14cd2d27c1e70b12979bac08ea2a27c4f3091af31ec74318a4511fe  ethereum/core/src/main/java/org/hyperledger/besu/ethereum/mainnet/MainnetProtocolSpecs.java
-6608311c640062b7f37b43770f0cb3811517425568ab24f3037f551ef46dd93e  ethereum/core/src/main/java/org/hyperledger/besu/ethereum/mainnet/MainnetTransactionProcessor.java
+61f9aea25232e956940963466143a7b4f1e57f8d5396099262e45b6353496e0c  ethereum/core/src/main/java/org/hyperledger/besu/ethereum/mainnet/MainnetTransactionProcessor.java
 3addc91353bfcd02b7c345c86d0499cb409474ca3aedd3f0df3e7688c04b6676  ethereum/core/src/main/java/org/hyperledger/besu/ethereum/mainnet/MainnetTransactionValidator.java
 5d6fbb572cb66fbc39cd63109dd51f566a0dfd43f13b1eb0bbe3cf463f88ce33  ethereum/core/src/main/java/org/hyperledger/besu/ethereum/mainnet/WithdrawalsValidator.java
 b3c6811983da5ce74f75a0fccdd87a2385881fa99210cdb0484d357ac0d844ab  ethereum/core/src/main/java/org/hyperledger/besu/ethereum/mainnet/blockstm/AereBlockStmEngine.java
@@ -534,6 +538,7 @@ bc60c9f29ce344d0702848fc611a1ebc9429c869995ea9de193c46f8f3798ccf  ethereum/core/
 20e7ddfd791f4502390ac1fa9d325beaa1aa451c4d19582f9372d58352e4a72f  ethereum/core/src/test/java/org/hyperledger/besu/ethereum/mainnet/AbstractBlockProcessorIntegrationTest.java
 01ac1387d8a7d155a56274c2929b0f129053c78b2602137a7bdd00c8a99009f6  ethereum/core/src/test/java/org/hyperledger/besu/ethereum/mainnet/AereD432GasCapUnsignedTest.java
 aa4999574b158ed3a9d738d7439033d543ed0a748792e0e60d1eb8ca8af84427  ethereum/core/src/test/java/org/hyperledger/besu/ethereum/mainnet/AereD433BftWithdrawalsTest.java
+ee52bfef718691ab0073fc22ce817cad5c695d71e7e2f241746e4f5d044991ef  ethereum/core/src/test/java/org/hyperledger/besu/ethereum/mainnet/AereD620Eip2930WarmSetsCollisionTest.java
 b9bd59c22c1be2de73a6c75650e8e1c37e5b951008dcbf22e3333b8931cbf6ea  ethereum/core/src/test/java/org/hyperledger/besu/ethereum/mainnet/Eip8037GasLimitTest.java
 8463a6691dd7da4ce007eefb739328a405bf07d6293bde887164d3764f0f83d3  ethereum/core/src/test/java/org/hyperledger/besu/ethereum/mainnet/MainnetBlockProcessorTest.java
 a75c322bd30f4dc274f66c734333b70bcd4c1ed4584397780586342c3c10ed09  ethereum/core/src/test/java/org/hyperledger/besu/ethereum/mainnet/RequestsHashMissingBlockImportTest.java
@@ -632,10 +637,12 @@ acb604efe97af59e11e8da13022a28b86149b101cf6ed9ba180d09d14ab7321f  ethereum/p2p/s
 9160c06ae2e1ecb8f575c3f49cdec54e3c6ae275f4357a99da1d557d2d3b02e9  ethereum/rlp/src/main/java/org/hyperledger/besu/ethereum/rlp/BytesValueRLPInput.java
 4c8382645fc22e28f5d9c0c13085d51f85d6cccced001c66cff52927563891bb  ethereum/rlp/src/main/java/org/hyperledger/besu/ethereum/rlp/RLPInput.java
 c3710112fa004212b645f8a2520423ab44321654832cb7013716e623ef300cb7  ethereum/rlp/src/test/java/org/hyperledger/besu/ethereum/rlp/BytesValueRLPInputTest.java
-f53a2c2b619b9a453d6e810e9211d9d640a0b7a3fe3317e3ce260b4ad918a8b0  evm/src/main/java/org/hyperledger/besu/evm/frame/MessageFrame.java
+5d173a608da97b6d8bdd66b99072754b50502d90d5ef3c36464800b9ef863429  evm/src/main/java/org/hyperledger/besu/evm/fluent/EVMExecutor.java
+596f16226684fcd55f5aeb0e5d6dfc978354877e76c10b9fd5e54974ca4c974a  evm/src/main/java/org/hyperledger/besu/evm/frame/MessageFrame.java
 c33f14d3dfc06a5de6d9da519a0060383806473e354b5716804fe72c4d7284e4  evm/src/main/java/org/hyperledger/besu/evm/frame/TxValues.java
 72866e4744d34a120345a1ed3a0699292fd4a63d04d6256b3a7337738441e7bf  evm/src/main/java/org/hyperledger/besu/evm/gascalculator/FrontierGasCalculator.java
 417134787ef4f01af0674bb8e641a7eef3c701e1d9d4e8a1c807faab4bb97d99  evm/src/main/java/org/hyperledger/besu/evm/precompile/AereFalconSupport.java
+5f78668f0f6d2e313ee0954d57a7122741075ceffdae316298fd107fa7843888  evm/src/main/java/org/hyperledger/besu/evm/precompile/BigIntegerModularExponentiationPrecompiledContract.java
 c59d8c714155b347fe64bb378715e71670a8bd42180a97d08156e6c20caa359c  evm/src/main/java/org/hyperledger/besu/evm/precompile/Falcon1024PrecompiledContract.java
 6487810e9b167eb6c0a7046a5226e40936116771efb91013d6c2eb9559c60f97  evm/src/main/java/org/hyperledger/besu/evm/precompile/Falcon512PrecompiledContract.java
 42e4d1442d3478eac8c3177e35318872c365a173d4a16f529356e52944901d50  evm/src/main/java/org/hyperledger/besu/evm/precompile/MLDSA44PrecompiledContract.java
@@ -644,4 +651,5 @@ a2adb2d6a5b6b58bd056430664750c1b416c5ba769781833270be783288d083f  evm/src/main/j
 c4ef4c11f13c7387b79c5d6532299f540d8c4cb82c98a865be2d01053bd5d35e  evm/src/main/java/org/hyperledger/besu/evm/precompile/SHAKE256PrecompiledContract.java
 976daf6471e817ca668942aa07adfc7ede7d59b4c941d0bbb91d02a25fa6fbb4  evm/src/main/java/org/hyperledger/besu/evm/precompile/SLHDSA128sPrecompiledContract.java
 2317dad8c8f7b4c59237881273ba3884edefee7745bd5f76f66cce34d5998f2a  evm/src/main/java/org/hyperledger/besu/evm/tracing/OpCodeTracerConfigBuilder.java
+d5116d115f3fe77034c1152b85ce3da79b4380d4e84afaeb953d73f01fa6bfbf  evm/src/test/java/org/hyperledger/besu/evm/precompile/MODEXPPrecompiledContractTest.java
 2e1bf8c8817d6e4919c5beeda0174c14d079e968d303b2f11ace197bd40f8cb7  util/src/main/java/org/hyperledger/besu/util/number/ByteUnits.java

@@ -16,7 +16,6 @@ package org.hyperledger.besu.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import org.hyperledger.besu.consensus.common.bft.AerePqEcdsaFree;
 import org.hyperledger.besu.consensus.common.bft.AerePqIdentity;
@@ -47,9 +46,10 @@ import org.junit.jupiter.api.Test;
  *
  * <ul>
  *   <li>the fleet of today starts (H_e unset: nothing read, judged or logged);
- *   <li>the fleet of today with H_e set on THIS binary (E11, 2026-11-11: without E13, E14) is refused with E-06 and its reason,
- *       while its order passes E-01 (the control that the refusal is E-06's and nothing else's);
- *   <li>the rehearsal waiver starts on 28099 and writes its ERROR line; it is refused on 2800 and on 28001.
+ *   <li>the fleet of today with H_e set on THIS binary starts on 2800, 28001 and 28099 and writes its line with every package
+ *       (2026-11-23, E13, delivery -2n: the binary declares every Besu package of stage E; until then this probe asked the E-06
+ *       refusal of the partial binaries, now measured on a declared set without E13 in PqStageEBinaryGuardTest);
+ *   <li>on the complete binary the rehearsal waiver waives nothing: H_e starts on every chain and no REHEARSAL BINARY line.
  * </ul>
  */
 class AereStageEBinaryStartupTest {
@@ -164,49 +164,52 @@ class AereStageEBinaryStartupTest {
   }
 
   @Test
-  void theFleetOfTodayWithHeOnThisBinaryIsRefusedByE06() {
+  void theFleetOfTodayWithHeOnThisBinaryStartsOnEveryChain() {
     final long hHdr = fleetHeight("aere.pq.headerBlock");
     final long hFin = fleetHeight("aere.pq.finalityBlock");
     final long hE = hHdr + 120_000L;
     final PqAnchorConfig cfg = fleetAnchorConfig();
-    // control: the order of the heights passes E-01, so a refusal here is E-06's
+    // control: the order of the heights passes E-01
     assertThat(PqFinalityLayersGuard.ecdsaFreeRefusal(hE, hHdr, hFin, cfg, fleetLayers())).isEmpty();
+    // 2026-11-23 (E13, delivery -2n): every Besu package of stage E is declared, so E-06 lets H_e start on every chain (until
+    // 2026-11-23 this probe asked the refusal "missing E13 (" of the partial binaries; that path is measured on a declared set
+    // without E13 in PqStageEBinaryGuardTest)
+    assertThat(AerePqEcdsaFree.missingPackages(AerePqEcdsaFree.PACKAGES_IN_THIS_BINARY)).isEmpty();
     System.setProperty(AerePqEcdsaFree.PROPERTY, Long.toString(hE));
     for (final long chain : new long[] {MAINNET, TESTNET, REHEARSAL}) {
-      assertThatThrownBy(() -> QbftBesuControllerBuilder.verifyEcdsaFreeAtStartup(hHdr, hFin, cfg, fleetLayers(), chain))
+      assertThatCode(() -> QbftBesuControllerBuilder.verifyEcdsaFreeAtStartup(hHdr, hFin, cfg, fleetLayers(), chain))
           .as("chain %s", chain)
-          .isInstanceOf(IllegalStateException.class)
-          .hasMessageStartingWith(PqFinalityLayersGuard.CODE_E06)
-          // 2026-11-17 (E14): the end height is in this binary; E13 is the one package still missing
-          .hasMessageContaining("missing E13 (");
-      assertThat(AerePqEcdsaFree.ecdsaFreeBlock()).as("a refused H_e is not left installed").isEqualTo(AerePqIdentity.NEVER);
+          .doesNotThrowAnyException();
+      assertThat(AerePqEcdsaFree.ecdsaFreeBlock()).as("chain %s", chain).isEqualTo(hE);
+      AerePqEcdsaFree.uninstall();
     }
-    assertThat(log.builderLines()).noneMatch(l -> l.contains(LINE));
+    final List<String> lines = log.builderLines();
+    assertThat(lines)
+        .as("lines %s", lines)
+        .anyMatch(l -> l.contains(LINE + hE) && l.contains("[E01, E04, E06, E07, E09, E11, E13, E14]"));
+    assertThat(lines).noneMatch(l -> l.contains("REHEARSAL BINARY"));
   }
 
   @Test
-  void theRehearsalWaiverStartsOn28099AndIsRefusedOn2800And28001() {
+  void onTheCompleteBinaryTheRehearsalWaiverWaivesNothingAndNoRehearsalLineIsWritten() {
+    // 2026-11-23 (E13, delivery -2n): with every package declared nothing is missing, so the waiver has nothing to waive on any
+    // chain (until 2026-11-23 it started a partial binary on 28099 with the REHEARSAL BINARY line and was refused on 2800 and
+    // 28001; that judgement is measured on a declared set without E13 in PqStageEBinaryGuardTest)
     final long hHdr = fleetHeight("aere.pq.headerBlock");
     final long hFin = fleetHeight("aere.pq.finalityBlock");
     final long hE = hHdr + 120_000L;
     final PqAnchorConfig cfg = fleetAnchorConfig();
     System.setProperty(AerePqEcdsaFree.PROPERTY, Long.toString(hE));
     System.setProperty(AerePqEcdsaFree.PROPERTY_REHEARSAL_PARTIAL, "true");
-    for (final long chain : new long[] {MAINNET, TESTNET}) {
-      assertThatThrownBy(() -> QbftBesuControllerBuilder.verifyEcdsaFreeAtStartup(hHdr, hFin, cfg, fleetLayers(), chain))
+    for (final long chain : new long[] {MAINNET, TESTNET, REHEARSAL}) {
+      assertThatCode(() -> QbftBesuControllerBuilder.verifyEcdsaFreeAtStartup(hHdr, hFin, cfg, fleetLayers(), chain))
           .as("the waiver on chain %s", chain)
-          .isInstanceOf(IllegalStateException.class)
-          .hasMessageStartingWith(PqFinalityLayersGuard.CODE_E06)
-          .hasMessageContaining("is set on chain " + chain + ", where it is refused");
-      assertThat(AerePqEcdsaFree.ecdsaFreeBlock()).isEqualTo(AerePqIdentity.NEVER);
+          .doesNotThrowAnyException();
+      assertThat(AerePqEcdsaFree.ecdsaFreeBlock()).as("chain %s", chain).isEqualTo(hE);
+      AerePqEcdsaFree.uninstall();
     }
-    assertThatCode(() -> QbftBesuControllerBuilder.verifyEcdsaFreeAtStartup(hHdr, hFin, cfg, fleetLayers(), REHEARSAL))
-        .doesNotThrowAnyException();
-    assertThat(AerePqEcdsaFree.ecdsaFreeBlock()).isEqualTo(hE);
     final List<String> lines = log.builderLines();
-    assertThat(lines)
-        .as("lines %s", lines)
-        .anyMatch(l -> l.contains("REHEARSAL BINARY with H_e=" + hE + " on chain " + REHEARSAL) && l.contains("[E13]"));
-    assertThat(lines).anyMatch(l -> l.contains(LINE + hE) && l.contains("[E01, E04, E06, E07, E09, E11, E14]"));
+    assertThat(lines).as("lines %s", lines).noneMatch(l -> l.contains("REHEARSAL BINARY"));
+    assertThat(lines).anyMatch(l -> l.contains(LINE + hE) && l.contains("[E01, E04, E06, E07, E09, E11, E13, E14]"));
   }
 }

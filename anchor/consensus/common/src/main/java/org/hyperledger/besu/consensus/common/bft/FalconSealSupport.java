@@ -1545,7 +1545,7 @@ public final class FalconSealSupport {
    *
    * <p>WHY THIS EXISTS, measured on chain 2800 on 2026-08-08. Attachment was armed on all seven
    * validators and the header went from 525 to 3844 bytes, five Falcon seals on EVERY block, about
-   * 200 GB per node per year against 12 GB of free disk on the tightest host. The anchor producer
+   * 200 GB per node per year, weeks of disk on the validators of the time. The anchor producer
    * already has both an interval and a seal cap, but the assembler reached when the anchor is NOT
    * armed has neither, and that assembler is the one that runs before the activation height. So the
    * cheap-by-design path was unreachable precisely during the window it was needed.

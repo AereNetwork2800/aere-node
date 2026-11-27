@@ -793,6 +793,13 @@ public class QbftBesuControllerBuilder extends BesuControllerBuilder {
       final AereVerificationMemo aereMemo = new AereVerificationMemo();
       AerePqFinality.installMemo(aereMemo);
       aereController.aereUseMemo(aereMemo);
+      // AERE stage E (b), E13 (2026-11-22; AIP-22 10.8 "A per-peer rate bound", "While the node itself judges nothing"): what
+      // the per-peer bound of the controller cannot know by itself: the registry of this node PENDING (D-358: nothing is verified,
+      // so nothing is charged) and this node out of sync (everything it receives is outside its windows). While either holds, the
+      // state refusals are counted and charged to nobody. The bound itself reads its sizes at construction (aere.pq.peerBound.*)
+      // and refuses the start on a size that is not a positive number (AERE-PQC-E13-01).
+      aereController.aereJudgesUnless(
+          () -> FalconSealSupport.instance().lateAnchorPending(), () -> !syncState.isInSync());
     }
     // AERE D-412 rule D (step 3): the wiring (collector, echo, replay, own-round decision, advance of D on its own
     // executor, NewChainHead(D) into this event queue) becomes the process hook of the controller and the rounds.

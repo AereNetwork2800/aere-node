@@ -57,6 +57,7 @@ PATCHES=(
   "0011-aere-pq-decided-consensus-and-hardening.patch"
   "0012-aere-pq-decided-restart-recovery.patch"
   "0013-aere-pq-fleet-2m-upstream-fixes.patch"
+  "0014-aere-pq-fleet-2o-upstream-fixes.patch"
 )
 
 # --- locate self -------------------------------------------------------------------------------

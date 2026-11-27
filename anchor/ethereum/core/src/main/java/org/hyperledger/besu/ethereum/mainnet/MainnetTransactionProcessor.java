@@ -54,13 +54,13 @@ import org.hyperledger.besu.evm.worldstate.CodeDelegationHelper;
 import org.hyperledger.besu.evm.worldstate.WorldUpdater;
 
 import java.util.Deque;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 
-import com.google.common.collect.HashMultimap;
 import com.google.common.collect.Multimap;
+import com.google.common.collect.TreeMultimap;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.slf4j.Logger;
@@ -76,6 +76,29 @@ public class MainnetTransactionProcessor {
   }
 
   private static final Set<Address> EMPTY_ADDRESS_SET = Set.of();
+
+  /**
+   * AERE D-620 p4r9 (GHSA-p4r9-732h-pw8w, upstream d89bec82ce09): the warm address set a transaction builds from its EIP-2930
+   * access list. Sorted, not hashed: Address has a grindable base-31 hashCode and does not declare Comparable of itself, so a
+   * hashed set of colliding addresses is probed with equals() on every insertion (4,000 colliding addresses: 16 million probes,
+   * 1.3 s, measured on the -2n jars). Same membership as the HashSet it replaces, so nothing a block computes changes; the
+   * frame's own warm sets are TreeSet / TreeBasedTable since D-434 (upstream adfa98d013).
+   *
+   * @return an empty sorted set
+   */
+  static Set<Address> eip2930WarmAddressSet() {
+    return new TreeSet<>();
+  }
+
+  /**
+   * AERE D-620 p4r9: the warm storage a transaction builds from its EIP-2930 access list, sorted by address and slot for the
+   * same reason as {@link #eip2930WarmAddressSet()}; a SetMultimap like the HashMultimap it replaces (a repeated slot once).
+   *
+   * @return an empty sorted multimap
+   */
+  static Multimap<Address, Bytes32> eip2930WarmStorage() {
+    return TreeMultimap.create();
+  }
 
   protected final GasCalculator gasCalculator;
 
@@ -255,7 +278,8 @@ public class MainnetTransactionProcessor {
 
       operationTracer.tracePrepareTransaction(worldState, transaction);
 
-      final Set<Address> eip2930WarmAddressList = new HashSet<>(Address.SIZE);
+      // AERE D-620 p4r9 (GHSA-p4r9-732h-pw8w): the EIP-2930 warm sets are sorted, not hashed (see eip2930WarmAddressSet)
+      final Set<Address> eip2930WarmAddressList = eip2930WarmAddressSet();
 
       final long previousNonce = sender.incrementNonce();
       LOG.trace(
@@ -310,7 +334,7 @@ public class MainnetTransactionProcessor {
           transaction.getAccessList().orElse(List.of());
       // we need to keep a separate hash set of addresses in case they specify no storage.
       // No-storage is a common pattern, especially for Externally Owned Accounts
-      final Multimap<Address, Bytes32> eip2930StorageList = HashMultimap.create();
+      final Multimap<Address, Bytes32> eip2930StorageList = eip2930WarmStorage();
       int accessListStorageCount = 0;
       for (final var entry : eip2930AccessListEntries) {
         final Address address = entry.address();

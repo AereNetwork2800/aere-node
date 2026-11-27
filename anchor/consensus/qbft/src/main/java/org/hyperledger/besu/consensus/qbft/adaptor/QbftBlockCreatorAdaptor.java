@@ -213,7 +213,7 @@ public class QbftBlockCreatorAdaptor implements QbftBlockCreator {
 
       // AERE DISC 2026-08-08: the interval gate. Measured on chain 2800 the same day: with all
       // seven validators attaching, this assembler wrote FIVE seals into EVERY header, 525 -> 3844
-      // bytes, about 200 GB per node per year against 12 GB free on the tightest host.
+      // bytes, about 200 GB per node per year: weeks of disk on the validators of the time.
       //
       // The anchor producer has had an interval and a cap since 7 August. This assembler, the one
       // that runs BEFORE the activation height, had neither, so the controls were unreachable

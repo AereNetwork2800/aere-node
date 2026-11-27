@@ -4,7 +4,7 @@
  * WHY THIS EXISTS, and the cost that demanded it. On 8 August Falcon seal attachment was switched
  * on across all seven validators of chain 2800. The header went from 525 to 3844 bytes, that is
  * FIVE seals on EVERY block. At ~60.3 million blocks per year that is ~200 GB per year per node,
- * measured, and the tightest host had 12 GB free. That is 23 days.
+ * measured: weeks of disk on the validators of the time, not years.
  *
  * AND NOW THE PART THAT IS THE ACTUAL FINDING. The anchor producer already had both an interval and
  * a cap, built and proven on 7 August. But the assembler that runs when the anchor is NOT armed had
