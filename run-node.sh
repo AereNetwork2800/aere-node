@@ -309,6 +309,7 @@ export BESU_OPTS="\
 -Daere.pq.chainId=2800 \
 -Daere.pq.commitPq.forkBlock=17250000 \
 -Daere.pq.commitRoundBlock=24148752 \
+-Daere.pq.ecdsaFreeBlock=31992200 \
 -Daere.pq.finalityBlock=24300000 \
 -Daere.pq.headerBlock=25080000 \
 -Daere.pq.hybridRegistry=$REG/hibrid-10.properties \
