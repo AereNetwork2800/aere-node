@@ -439,7 +439,8 @@ advisory of every ported fix). What matters for a node that follows the chain:
   execution requests whose header carries no `requestsHash` is refused) matches every header of
   chain 2800 from Prague, all 26,174,359 of them measured on 2026-11-21;
 - **the stage-E work of AIP-22**: local message-handling bounds that act now, and the ECDSA-free
-  consensus messages, inert while `aere.pq.ecdsaFreeBlock` is unset (it is unset on chain 2800);
+  consensus messages, inert while `aere.pq.ecdsaFreeBlock` is unset (unset on chain 2800 at this
+  distribution; there it is block 31,992,200, reached on 2026-12-17, and `run-node.sh` sets it);
 - **the JSON-RPC form of a type 0x50 transaction** now carries `v`, `r`, `s` and `yParity`, all
   zero, so that client libraries that require these fields can read a block that contains one.
 
@@ -470,7 +471,7 @@ What matters for a node that follows the chain:
   **rebuild with this recipe**;
 - **the stage-E per-peer bound of AIP-22**: a local policy, with no activation height of its own,
   that counts and charges nothing below the height set by `aere.pq.ecdsaFreeBlock` (unset on chain
-  2800 at this distribution), with a brake (`aere.pq.peerBound.enforce=false`);
+  2800 at this distribution, block 31,992,200 there since 2026-12-17), with a brake (`aere.pq.peerBound.enforce=false`);
 - **two licence notices that patch 0013 left out**: the upstream test configuration file
   `app/src/test/resources/everything_config.toml` and the build file `datatypes/build.gradle` now
   carry the Apache License 2.0 section 4(b) notice inside the file, naming patch 0013, the patch

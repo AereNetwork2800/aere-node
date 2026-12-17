@@ -70,6 +70,9 @@ Amended 2026-11-26 (section 2.8 added; nothing removed). Patch 0013, published 2
 check above found it; the publication step now runs that check before it pushes. The code is inert on chain 2800: its
 height, `aere.pq.ecdsaFreeBlock`, is unset there.
 
+Amended 2026-12-17 (section 2.8). The sentence above describes the date it carries: on chain 2800 the height is block
+31,992,200, reached on 2026-12-17, and section 2.8 is in force there from that block.
+
 ## 0. Conventions, and how every statement here is grounded
 
 Every normative statement in this document carries one of three markers:
@@ -537,13 +540,15 @@ same verdict, hash and quorum for the same block; the two public readers answer 
 Specification and the two-client conformance record: `aere-research/aips/AIP-21.md`, `aips/aip21-conformitate/`
 in the Aere repository.
 
-### 2.8 Consensus messages without ECDSA: the wire seal `AERE-PQ-WIRE-1` (AIP-22 stage E; in the recipe since patch 0013, inert on chain 2800; added 2026-11-26)
+### 2.8 Consensus messages without ECDSA: the wire seal `AERE-PQ-WIRE-1` (AIP-22 stage E; in the recipe since patch 0013; in force on chain 2800 from block 31,992,200; added 2026-11-26, amended 2026-12-17)
 
 Patch 0013 (published 2026-11-25) carries the consensus-message handling of AIP-22 stage E. It is
 switched by one height, `H_e`, the system property `aere.pq.ecdsaFreeBlock`, read once at startup
-and outside the emergency brake (source: `AerePqEcdsaFree.java`). **Unset means never, and on chain
-2800 it is unset:** `run-node.sh` does not set it, so a node built from this recipe judges and emits
-every consensus message exactly as section 2.6 states. The stage E specification text is a draft
+and outside the emergency brake (source: `AerePqEcdsaFree.java`). **Unset means never. On chain
+2800 it is block 31,992,200, reached on 2026-12-17,** and `run-node.sh` sets it: below that block a node
+built from this recipe judges and emits every consensus message exactly as section 2.6 states, and from
+it as this section states. (*Amended 2026-12-17:* until 2026-12-16 the property was unset on chain 2800,
+and this paragraph said so.) The stage E specification text is a draft
 and is not part of the published AIPs; this section states what the published code does, so that a
 second implementation can be judged against the same bytes. (*Added 2026-11-26:* the domain entered
 the published recipe with patch 0013 and was missing here until this date.)
@@ -622,7 +627,7 @@ messages in that validator's name to the second client (corrected 2026-11-04: fr
 below `f` = 3, whose own commits stay sealed with its own key; combined with `f` Byzantine
 validators, the misled second client would count as one more faulty node, and that case is not
 analyzed (*Corrected 2026-10-09:* until that date this paragraph said that all four messages "carry
-and require" seals, without the second client's exception). Node identity and transport (RLPx) remain classical secp256k1 ECDSA, and so did the per-block header artifact between anchors until block 25,080,000 (AIP-22 stage 5), which carries the Falcon-512 seal of its proposer from that block; a commit still carries the ECDSA commit seal of its validator as an additional check, and every consensus message still carries the ECDSA envelope of the upstream wire format, whose form both clients judge and which, since block 24,300,000 (AIP-22 stage 4), no longer names its author on the Besu-derived validators (AIP-22, section 5). The anchor is a binding, not a
+and require" seals, without the second client's exception). Node identity and transport (RLPx) remain classical secp256k1 ECDSA, and so did the per-block header artifact between anchors until block 25,080,000 (AIP-22 stage 5), which carries the Falcon-512 seal of its proposer from that block; since block 31,992,200, under AIP-22 stage E, no consensus message, a commit included, carries an ECDSA signature, and every consensus message still carries the ECDSA envelope of the upstream wire format, whose form both clients judge and which, since block 24,300,000 (AIP-22 stage 4), no longer names its author on the Besu-derived validators (AIP-22, section 5). The anchor is a binding, not a
 replacement, and "post-quantum consensus" without these qualifications overstates (source:
 `anchor/README.md`, section 2.6 as amended). None of this code has been audited by a third party (source: `anchor/README.md`,
 "What is not proven here").
