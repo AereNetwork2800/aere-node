@@ -13,12 +13,13 @@ Paths that DO resolve are written relative to a side-by-side checkout of the Aer
 repositories, so they begin with a repository name, for example
 `aere-contracts/contracts/pqc/AereCryptoRegistry.sol`.
 
-Unresolvable distinct paths in this repository: **24** (23 when measured on 2026-10-21; on 2026-10-28 `vectors/SURSE.md` was translated into English and no longer cites an internal tool, so its entry was removed, leaving 22; on 2026-11-27 the patch 0014 notes in `RUN-A-NODE.md` named two upstream Besu files that carry the licence notices patch 0013 had left out, `app/src/test/resources/everything_config.toml` and `datatypes/build.gradle`: both are files of the upstream Besu source tree, which you open in a checkout of upstream Besu at the base commit the recipe names, not in this repository).
+Unresolvable distinct paths in this repository: **25** (23 when measured on 2026-10-21; on 2026-10-28 `vectors/SURSE.md` was translated into English and no longer cites an internal tool, so its entry was removed, leaving 22; on 2026-11-27 the patch 0014 notes in `RUN-A-NODE.md` named two upstream Besu files that carry the licence notices patch 0013 had left out, `app/src/test/resources/everything_config.toml` and `datatypes/build.gradle`: both are files of the upstream Besu source tree, which you open in a checkout of upstream Besu at the base commit the recipe names, not in this repository; on 2026-12-24 `AERE-MODIFIED-JSON.txt` was added: the recipe writes it at the root of the source tree it patches, so you read it there after applying the patches, not in this repository).
 
 - `admission-params.json`  cited in: aere-node/validator/README.md
 - `aere-candidacy.json`  cited in: aere-node/RUN-A-NODE.md, aere-node/validator/README.md
 - `aerenew/publish-bundle/stage-anchor.cjs`  cited in: aere-node/anchor/README.md
 - `app/src/test/resources/everything_config.toml`  cited in: aere-node/RUN-A-NODE.md
+- `AERE-MODIFIED-JSON.txt`  cited in: aere-node/RUN-A-NODE.md
 - `ARMAREA-IMPUNERII-MESAJELOR-2026-09-02.md`  cited in: aere-node/SPEC.md
 - `armeaza-impunerea-pe-flota.sh`  cited in: aere-node/SPEC.md
 - `CE-DEVINE-INVALID-LA-ANCORA-2026-08-07.md`  cited in: aere-node/SPEC.md
