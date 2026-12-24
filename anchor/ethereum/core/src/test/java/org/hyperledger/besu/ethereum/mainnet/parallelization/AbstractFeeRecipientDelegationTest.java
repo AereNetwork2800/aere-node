@@ -16,7 +16,7 @@
  *
  * This file was modified by contributors to the Aere Network, as required by section 4(b) of the
  * Apache License 2.0. The copyright header above is the upstream one and is left exactly as it was
- * found, as section 4(c) requires. The change itself is in patches/0013-aere-pq-fleet-2m-upstream-fixes.patch.
+ * found, as section 4(c) requires. The change itself is in patches/0015-aere-pq-fleet-2r-rekey-and-upstream-fixes.patch.
  */
 package org.hyperledger.besu.ethereum.mainnet.parallelization;
 

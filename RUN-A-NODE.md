@@ -14,7 +14,7 @@ is a node nobody can sync from, and the bootnodes section says plainly how diali
 ## The one command
 
 If you have JDK 21 and git, one command verifies the genesis and the registries by sha256, fetches
-upstream Besu at the named commit, applies the mainnet patches in order (0001, then 0003 to 0014; 0002 is the
+upstream Besu at the named commit, applies the mainnet patches in order (0001, then 0003 to 0015; 0002 is the
 testnet's), builds the node, and
 starts a full node syncing chain 2800 from block 0:
 
@@ -488,6 +488,35 @@ distribution of the validators (javap of every class whose bytes differ).
 (Note added 2026-11-27: each of the sections for patches 0009 to 0013 above describes the distribution the
 validators ran from the date in its heading until the next one; read its "since" as of the day it was
 written. The validators run the distribution of this section.)
+
+## Patch 0015: the fleet distribution of 2026-12-22 (2026-12-24)
+
+Since 2026-12-22 the Besu-derived validators of chain 2800 run a distribution built from the tree of
+patch 0014 plus the changes of `patches/0015-aere-pq-fleet-2r-rekey-and-upstream-fixes.patch` (the patch message lists each
+one, with the upstream commit and the security advisory of each ported fix). What matters for a node
+that follows the chain:
+
+- **AIP-27, "same address, new key"**: a transaction of type `0x51` moves an account from its secp256k1
+  key to a post-quantum key without changing the address. Every rule of it is bound to the height in
+  `aere.rekey.forkBlock`. Chain 2800 does not set that height at this distribution, so nothing changes
+  there. On a network where a height is set, a node built without this patch stops at the first block
+  that carries a `0x51` transaction;
+- **seven fixes published by upstream Besu after the base of this recipe**. None of them changes which
+  blocks are valid, so a node built from patch 0014 follows the same chain. Two of them concern a node
+  that accepts peers from the internet: the addresses it learns through discovery
+  (GHSA-x2vq-8vfg-4gr4) and the authorization list of an EIP-7702 transaction it reads from a peer
+  (GHSA-fg6x-vrrf-7qff); one concerns a node whose JSON-RPC is open to others
+  (`eth_simulateV1`, GHSA-63m7-w5gq-3293). **Rebuild with this recipe**;
+- **the notice for modified JSON files**: a JSON file cannot carry a comment, so
+  `AERE-MODIFIED-JSON.txt`, at the root of the patched tree, names each upstream JSON file the recipe
+  changes, as section 4(b) of the Apache License 2.0 requires.
+
+Measured 2026-12-21 (the patch generator and its comparison, in the operator repository) on the
+patch files of this package: patches 0001 and 0003 to 0015 applied with plain `git apply` on a
+pristine d2032017 checkout reproduce the source tree of the distribution the validators run, file for
+file, apart from the licence notices and the source comments that the patch message describes; built,
+the distribution has 3,677 classes, none of them with different code from the
+distribution of the validators (javap of every class whose bytes differ).
 
 ## Sizing the JVM heap: bigger is not faster
 

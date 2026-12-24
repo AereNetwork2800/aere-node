@@ -215,7 +215,7 @@ public class MainnetTransactionValidator implements TransactionValidator {
 
     if (maybeBaseFee.isPresent()) {
       final Wei price = feeMarket.getTransactionPriceCalculator().price(transaction, maybeBaseFee);
-      if (!transactionValidationParams.allowUnderpriced()
+      if (!transactionValidationParams.allowUnderpricedGas()
           && !transactionValidationParams.isPreserveCallerGasPricing()
           && price.compareTo(maybeBaseFee.orElseThrow()) < 0) {
         return ValidationResult.invalid(
@@ -250,7 +250,7 @@ public class MainnetTransactionValidator implements TransactionValidator {
         throw new IllegalArgumentException(
             "blob fee must be provided from blocks containing blobs");
         // tx.getMaxFeePerBlobGas can be empty for eth_call
-      } else if (!transactionValidationParams.allowUnderpriced()
+      } else if (!transactionValidationParams.allowUnderpricedGas()
           && maybeBlobFee.get().compareTo(transaction.getMaxFeePerBlobGas().get()) > 0) {
         return ValidationResult.invalid(
             TransactionInvalidReason.BLOB_GAS_PRICE_BELOW_CURRENT_BLOB_BASE_FEE,
@@ -305,16 +305,34 @@ public class MainnetTransactionValidator implements TransactionValidator {
       if (sender.getCodeHash() != null) codeHash = sender.getCodeHash();
     }
 
-    final Wei upfrontCost =
-        transaction.getUpfrontCost(gasCalculator.blobGasCost(transaction.getBlobCount()));
-    if (!validationParams.allowUnderpriced() && upfrontCost.compareTo(senderBalance) > 0) {
+    // check if the sender has enough balance to pay for the gas
+    final Wei maxUpfrontGasCost =
+        transaction.getMaxUpfrontGasCost(gasCalculator.blobGasCost(transaction.getBlobCount()));
+    if (!validationParams.allowUnderpricedGas() && maxUpfrontGasCost.compareTo(senderBalance) > 0) {
       return ValidationResult.invalid(
-          TransactionInvalidReason.UPFRONT_COST_EXCEEDS_BALANCE,
+          TransactionInvalidReason.UPFRONT_GAS_COST_EXCEEDS_BALANCE,
           String.format(
-              "transaction up-front cost %s exceeds transaction sender account balance %s for sender %s",
-              upfrontCost.toQuantityHexString(),
+              "transaction up-front gas cost %s exceeds transaction sender account balance %s for sender %s",
+              maxUpfrontGasCost.toQuantityHexString(),
               senderBalance.toQuantityHexString(),
               transaction.getSender()));
+    }
+
+    // then check if the sender has enough balance to pay to the value transfer if present
+    if (!transaction.getValue().isZero()) {
+      final Wei actualCompareBalance =
+          validationParams.allowUnderpricedGas()
+              ? senderBalance // ignore gas cost when underpriced gas is allowed
+              : senderBalance.subtract(maxUpfrontGasCost);
+      if (transaction.getValue().compareTo(actualCompareBalance) > 0) {
+        return ValidationResult.invalid(
+            TransactionInvalidReason.INSUFFICIENT_FUNDS_FOR_TRANSFER,
+            String.format(
+                "transfer value %s exceeds transaction sender account balance %s for sender %s",
+                transaction.getValue().toQuantityHexString(),
+                senderBalance.toQuantityHexString(),
+                transaction.getSender()));
+      }
     }
 
     if (Long.compareUnsigned(transaction.getNonce(), senderNonce) < 0) {
@@ -331,6 +349,11 @@ public class MainnetTransactionValidator implements TransactionValidator {
           String.format(
               "transaction nonce %s does not match sender account nonce %s for sender %s",
               transaction.getNonce(), senderNonce, transaction.getSender()));
+    }
+
+    // AERE AIP-27: a type-0x51 sender is authorized by the key record in its code, and only by it
+    if (transaction.getType() == TransactionType.AERE_PQ_REKEYED) {
+      return AereRekeySupport.validateRekeyedSender(transaction, sender);
     }
 
     if (!validationParams.isAllowContractAddressAsSender()

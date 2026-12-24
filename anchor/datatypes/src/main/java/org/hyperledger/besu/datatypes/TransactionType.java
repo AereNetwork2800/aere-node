@@ -37,10 +37,12 @@ public enum TransactionType {
   /** Eip7702 transaction type. */
   DELEGATE_CODE(0x04),
   /** AIP-20: Aere post-quantum authorized transaction (ML-DSA), no secp256k1 signature. */
-  AERE_PQ(0x50);
+  AERE_PQ(0x50),
+  /** AIP-27: a transaction sent by an account whose ECDSA key was replaced by a post-quantum one. */
+  AERE_PQ_REKEYED(0x51);
 
   private static final Set<TransactionType> ACCESS_LIST_SUPPORTED_TRANSACTION_TYPES =
-      EnumSet.of(ACCESS_LIST, EIP1559, BLOB, DELEGATE_CODE, AERE_PQ);
+      EnumSet.of(ACCESS_LIST, EIP1559, BLOB, DELEGATE_CODE, AERE_PQ, AERE_PQ_REKEYED);
 
   private static final Set<TransactionType> LEGACY_FEE_MARKET_TRANSACTION_TYPES =
       EnumSet.of(FRONTIER, ACCESS_LIST);
@@ -72,7 +74,7 @@ public enum TransactionType {
               tt.supportBaseFeeMarket = !LEGACY_FEE_MARKET_TRANSACTION_TYPES.contains(tt);
               tt.supportBlob = tt == BLOB;
               tt.supportDelegatedCode = tt == DELEGATE_CODE;
-              tt.supportPqAuthorization = tt == AERE_PQ;
+              tt.supportPqAuthorization = tt == AERE_PQ || tt == AERE_PQ_REKEYED;
               if (tt == FRONTIER) {
                 for (int i = Byte.toUnsignedInt(MIN_LEGACY_TX_OPAQUE_BYTE);
                     i < Byte.toUnsignedInt(MAX_LEGACY_TX_OPAQUE_BYTE);

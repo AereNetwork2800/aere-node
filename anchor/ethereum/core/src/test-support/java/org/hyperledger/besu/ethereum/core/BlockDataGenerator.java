@@ -536,7 +536,7 @@ public class BlockDataGenerator {
       case BLOB -> blobTransaction(payload, to);
       case DELEGATE_CODE -> null;
       // AIP-20 transactions need ML-DSA keys; the random generator does not produce them (same as 7702)
-      case AERE_PQ -> null;
+      case AERE_PQ, AERE_PQ_REKEYED -> null;
     };
   }
 

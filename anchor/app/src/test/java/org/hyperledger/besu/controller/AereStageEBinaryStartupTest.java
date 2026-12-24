@@ -42,10 +42,11 @@ import org.junit.jupiter.api.Test;
  * fleet of 2800 of TODAY, read from the repository (the resource {@code aere-e07/flota-2800.properties}, DERIVED by
  * an internal derivation tool from the public validator kit, checked against inaltimi.json and the -2i switching
  * bundle; never written by hand): H_ev = H_hdr = 25,080,000, H_fin 24,300,000, H_r 24,148,752, H_id 20,836,228, brake unset,
- * H_e unset.
+ * H_e 31,992,200 (stage E active on 2800 since 2026-12-17; until then H_e was unset here).
  *
  * <ul>
- *   <li>the fleet of today starts (H_e unset: nothing read, judged or logged);
+ *   <li>the fleet of today starts with its H_e (31,992,200) and writes its line with every package; a node without H_e (the
+ *       fleet before 2026-12-17) starts and reads nothing;
  *   <li>the fleet of today with H_e set on THIS binary starts on 2800, 28001 and 28099 and writes its line with every package
  *       (2026-11-23, E13, delivery -2n: the binary declares every Besu package of stage E; until then this probe asked the E-06
  *       refusal of the partial binaries, now measured on a declared set without E13 in PqStageEBinaryGuardTest);
@@ -55,6 +56,9 @@ import org.junit.jupiter.api.Test;
 class AereStageEBinaryStartupTest {
 
   private static final String LINE = "AERE PQ ECDSA-FREE: H_e=";
+  /** H_e on chain 2800: stage E active since block 31,992,200 (2026-12-17), the value of inaltimi.json and of the fleet. */
+  private static final long HE_2800 = 31_992_200L;
+  private static final String PACKAGES = "[E01, E04, E06, E07, E09, E11, E13, E14]";
   private static final long MAINNET = 2800L;
   private static final long TESTNET = 28001L;
   private static final long REHEARSAL = 28099L;
@@ -138,14 +142,38 @@ class AereStageEBinaryStartupTest {
     return () -> l;
   }
 
+  /**
+   * 2026-12-18: the fleet of today carries H_e (stage E active on 2800 since block 31,992,200). It starts with its own H_e, the four
+   * layers judged by FIN-02, and writes its line with every package; until 2026-12-17 this case read the fleet without H_e, which is
+   * now {@link #aNodeWithoutHeStartsAndReadsNothing()}.
+   */
   @Test
-  void theFleetOfTodayStarts() {
+  void theFleetOfTodayStartsWithItsHe() {
+    assertThat(fleetHeight(AerePqEcdsaFree.PROPERTY)).as("H_e on the fleet").isEqualTo(HE_2800);
+    final long hHdr = fleetHeight("aere.pq.headerBlock");
+    final long hFin = fleetHeight("aere.pq.finalityBlock");
+    assertThat(fleet.getProperty(PqAnchorConfig.PROPERTY_DISABLE)).as("the brake unset on the fleet").isNull();
+    final PqAnchorConfig cfg = fleetAnchorConfig();
+    assertThat(PqFinalityLayersGuard.ecdsaFreeRefusal(HE_2800, hHdr, hFin, cfg, fleetLayers())).isEmpty();
+    System.setProperty(AerePqEcdsaFree.PROPERTY, fleet.getProperty(AerePqEcdsaFree.PROPERTY));
+    assertThatCode(() -> QbftBesuControllerBuilder.verifyEcdsaFreeAtStartup(hHdr, hFin, cfg, fleetLayers(), MAINNET))
+        .doesNotThrowAnyException();
+    assertThat(AerePqEcdsaFree.ecdsaFreeBlock()).isEqualTo(HE_2800);
+    final List<String> lines = log.builderLines();
+    assertThat(lines).as("lines %s", lines).anyMatch(l -> l.contains(LINE + HE_2800) && l.contains(PACKAGES));
+    assertThat(lines).noneMatch(l -> l.contains("REHEARSAL BINARY"));
+  }
+
+  /** A node started without H_e (the fleet before 2026-12-17, this configuration with H_e removed) starts and reads nothing. */
+  @Test
+  void aNodeWithoutHeStartsAndReadsNothing() {
+    fleet.remove(AerePqEcdsaFree.PROPERTY);
     assertThat(fleetHeight("aere.pq.headerBlock")).isEqualTo(25_080_000L);
     assertThat(fleetHeight("aere.d412.hev")).isEqualTo(25_080_000L);
     assertThat(fleetHeight("aere.pq.finalityBlock")).isEqualTo(24_300_000L);
     assertThat(fleetHeight("aere.pq.commitRoundBlock")).isEqualTo(24_148_752L);
     assertThat(fleetHeight("aere.pq.identityBlock")).isEqualTo(20_836_228L);
-    assertThat(fleet.getProperty(AerePqEcdsaFree.PROPERTY)).as("H_e unset on the fleet").isNull();
+    assertThat(fleet.getProperty(AerePqEcdsaFree.PROPERTY)).as("H_e removed from the fleet copy").isNull();
     assertThat(fleet.getProperty(PqAnchorConfig.PROPERTY_DISABLE)).as("the brake unset on the fleet").isNull();
     final PqAnchorConfig cfg = fleetAnchorConfig();
     assertThat(cfg.disabled()).isFalse();

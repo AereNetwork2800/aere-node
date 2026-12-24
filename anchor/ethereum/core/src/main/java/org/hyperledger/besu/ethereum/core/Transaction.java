@@ -270,6 +270,10 @@ public class Transaction
             pqAuthorization.isPresent(),
             "Must specify a post-quantum authorization for an AIP-20 transaction");
         checkArgument(signature == null, "An AIP-20 transaction carries no secp256k1 signature");
+        checkArgument(
+            pqAuthorization.get().isRekeyed()
+                == (transactionType == TransactionType.AERE_PQ_REKEYED),
+            "AIP-27: a named sender belongs to type 0x51, and type 0x51 needs one");
       } else {
         checkArgument(
             pqAuthorization.isEmpty(),
@@ -686,7 +690,7 @@ public class Transaction
    *
    * @return the max up-front cost for the gas the transaction can use.
    */
-  private Wei getMaxUpfrontGasCost(final long blobGasPerBlock) {
+  public Wei getMaxUpfrontGasCost(final long blobGasPerBlock) {
     return getUpfrontGasCost(
         getMaxGasPrice(), getMaxFeePerBlobGas().orElse(Wei.ZERO), blobGasPerBlock);
   }
@@ -901,7 +905,7 @@ public class Transaction
       final Optional<AerePqAuthorization> pqAuthorization) {
     final Bytes preimage =
         switch (transactionType) {
-          case AERE_PQ ->
+          case AERE_PQ, AERE_PQ_REKEYED ->
               AerePqTransactionEncoder.signingPreimage(
                   nonce,
                   maxPriorityFeePerGas,
@@ -1311,7 +1315,7 @@ public class Transaction
             detachedTo,
             value,
             signature,
-            payload,
+            payload.detachedCopy(),
             detachedAccessList,
             sender,
             chainId,
@@ -1539,7 +1543,10 @@ public class Transaction
 
     public Builder guessType() {
       if (pqAuthorization.isPresent()) {
-        transactionType = TransactionType.AERE_PQ;
+        transactionType =
+            pqAuthorization.get().isRekeyed()
+                ? TransactionType.AERE_PQ_REKEYED
+                : TransactionType.AERE_PQ;
       } else if (codeDelegationAuthorizations.isPresent()) {
         transactionType = TransactionType.DELEGATE_CODE;
       } else if (versionedHashes != null && !versionedHashes.isEmpty()) {

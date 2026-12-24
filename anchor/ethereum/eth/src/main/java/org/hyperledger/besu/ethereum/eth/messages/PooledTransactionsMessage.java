@@ -21,6 +21,7 @@
 package org.hyperledger.besu.ethereum.eth.messages;
 
 import org.hyperledger.besu.ethereum.core.Transaction;
+import org.hyperledger.besu.ethereum.core.encoding.CodeDelegationListLimit;
 import org.hyperledger.besu.ethereum.core.encoding.EncodingContext;
 import org.hyperledger.besu.ethereum.core.encoding.TransactionDecoder;
 import org.hyperledger.besu.ethereum.core.encoding.TransactionEncoder;
@@ -83,17 +84,47 @@ public final class PooledTransactionsMessage extends AbstractMessageData {
   }
 
   public List<Transaction> transactions(final int maxTransactions) {
+    return transactions(maxTransactions, CodeDelegationListLimit.UNLIMITED);
+  }
+
+  /**
+   * The transactions in this response, refusing any EIP-7702 authorization list longer than the
+   * limit allows.
+   *
+   * @param maxTransactions the most transactions this response may carry
+   * @param codeDelegationListLimit the longest authorization list a transaction may carry
+   * @return the decoded transactions
+   * @throws RLPException if the response is malformed or exceeds either limit
+   */
+  public List<Transaction> transactions(
+      final int maxTransactions, final CodeDelegationListLimit codeDelegationListLimit) {
     if (pooledTransactions == null) {
       final BytesValueRLPInput in = new BytesValueRLPInput(getData(), false);
       pooledTransactions =
           in.readList(
-              input -> TransactionDecoder.decodeRLP(input, EncodingContext.POOLED_TRANSACTION),
+              input ->
+                  TransactionDecoder.decodeRLP(
+                      input, EncodingContext.POOLED_TRANSACTION, codeDelegationListLimit),
               maxTransactions);
-    } else if (pooledTransactions.size() > maxTransactions) {
-      throw new RLPException(
-          String.format(
-              "List of %d elements exceeds the maximum permitted size of %d",
-              pooledTransactions.size(), maxTransactions));
+    } else {
+      if (pooledTransactions.size() > maxTransactions) {
+        throw new RLPException(
+            String.format(
+                "List of %d elements exceeds the maximum permitted size of %d",
+                pooledTransactions.size(), maxTransactions));
+      }
+      // Already decoded, possibly under a looser limit, so check the lists that were kept.
+      for (final Transaction transaction : pooledTransactions) {
+        final int codeDelegations = transaction.codeDelegationListSize();
+        final int maxCodeDelegations =
+            codeDelegationListLimit.maxCodeDelegations(transaction.getGasLimit());
+        if (codeDelegations > maxCodeDelegations) {
+          throw new RLPException(
+              String.format(
+                  "List of %d elements exceeds the maximum permitted size of %d",
+                  codeDelegations, maxCodeDelegations));
+        }
+      }
     }
     return pooledTransactions;
   }

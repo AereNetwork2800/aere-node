@@ -123,7 +123,7 @@ the section 4(b) notice of changed files), and each keeps its original notice pe
 
 <!-- GENERAT: lista de mai jos se rescrie de unealta de licentiere din depozitul de constructie -->
 
-## anchor/: every file that carries someone else's copyright (generated 2026-11-26)
+## anchor/: every file that carries someone else's copyright (generated 2026-12-21)
 
 This list is **generated from the files this package actually ships**, not written by hand: the
 previous hand-written table fell behind the tree on 2026-09-12 and seven upstream files went
@@ -132,8 +132,8 @@ repository, and the publisher refuses to ship a package whose list disagrees wit
 You do not need that tool to check the list: every row below names a file in this package, and
 `grep -i copyright` on it shows the same line.
 
-Measured 2026-11-26 over `anchor/`: **655 files**. **379** carry someone
-else's copyright alone, **153** carry a shared notice naming both upstream and us, and **66** name only
+Measured 2026-12-21 over `anchor/`: **709 files**. **423** carry someone
+else's copyright alone, **156** carry a shared notice naming both upstream and us, and **73** name only
 `contributors to the AERE Network`; 57 carry no copyright line at all.
 The first two groups are the table below. A shared notice is listed too: those are precisely the
 upstream files we changed, so section 4(b) has something to say about each of them.
@@ -159,6 +159,7 @@ notice (4(c)), and where we changed it the words **modified by Aere Network** ar
 | `anchor/app/src/main/java/org/hyperledger/besu/controller/IbftBesuControllerBuilder.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/app/src/main/java/org/hyperledger/besu/controller/PqTipAdoptionGate.java` | `Copyright contributors to Besu / AERE Network.` | upstream, **modified by Aere Network** |
 | `anchor/app/src/main/java/org/hyperledger/besu/controller/QbftBesuControllerBuilder.java` | `Copyright ConsenSys AG.` | upstream |
+| `anchor/app/src/test/java/org/hyperledger/besu/cli/AereD667TrieLogsUnderFullTest.java` | `Copyright contributors to Besu / AERE Network.` | upstream, **modified by Aere Network** |
 | `anchor/app/src/test/java/org/hyperledger/besu/cli/BesuCommandTest.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/app/src/test/java/org/hyperledger/besu/cli/VertxJsonDecodingConfigurationTest.java` | `Copyright contributors to Besu.` | upstream |
 | `anchor/app/src/test/java/org/hyperledger/besu/cli/options/AerePqEmergencyOptionsTest.java` | `Copyright contributors to Besu / AERE Network.` | upstream, **modified by Aere Network** |
@@ -253,6 +254,7 @@ notice (4(c)), and where we changed it the words **modified by Aere Network** ar
 | `anchor/consensus/common/src/main/java/org/hyperledger/besu/consensus/common/validator/blockbased/VoteTally.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/consensus/common/src/main/java/org/hyperledger/besu/consensus/common/validator/blockbased/VoteTallyUpdater.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/consensus/common/src/test-support/java/org/hyperledger/besu/consensus/common/bft/payload/NonRecoverableSignature.java` | `Copyright contributors to Besu.` | upstream |
+| `anchor/consensus/common/src/test/java/org/hyperledger/besu/consensus/common/bft/AereD705RegistryCoverageByIdTest.java` | `Copyright contributors to Besu / AERE Network.` | upstream, **modified by Aere Network** |
 | `anchor/consensus/common/src/test/java/org/hyperledger/besu/consensus/common/bft/AereDecidedBlockChoiceRuleTest.java` | `Copyright contributors to Besu / AERE Network.` | upstream, **modified by Aere Network** |
 | `anchor/consensus/common/src/test/java/org/hyperledger/besu/consensus/common/bft/AereDecidedChainFixture.java` | `Copyright contributors to Besu / AERE Network.` | upstream, **modified by Aere Network** |
 | `anchor/consensus/common/src/test/java/org/hyperledger/besu/consensus/common/bft/AereDecidedHeadTest.java` | `Copyright contributors to Besu / AERE Network.` | upstream, **modified by Aere Network** |
@@ -451,7 +453,12 @@ notice (4(c)), and where we changed it the words **modified by Aere Network** ar
 | `anchor/datatypes/src/main/java/org/hyperledger/besu/datatypes/TransactionType.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/api/src/integration-test/java/org/hyperledger/besu/ethereum/api/jsonrpc/JsonRpcTestMethodsFactory.java` | `Copyright contributors to Besu.` | upstream |
 | `anchor/ethereum/api/src/integration-test/java/org/hyperledger/besu/ethereum/api/jsonrpc/methods/DebugTraceCallStepLimitIntegrationTest.java` | `Copyright contributors to Besu.` | upstream |
+| `anchor/ethereum/api/src/integration-test/java/org/hyperledger/besu/ethereum/api/jsonrpc/methods/fork/frontier/EthCallIntegrationTest.java` | `Copyright ConsenSys AG.` | upstream |
+| `anchor/ethereum/api/src/integration-test/java/org/hyperledger/besu/ethereum/api/jsonrpc/methods/fork/frontier/EthEstimateGasIntegrationTest.java` | `Copyright ConsenSys AG.` | upstream |
+| `anchor/ethereum/api/src/integration-test/java/org/hyperledger/besu/ethereum/api/jsonrpc/methods/fork/london/EthCallIntegrationTest.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/api/src/main/java/org/hyperledger/besu/ethereum/api/ApiConfiguration.java` | `Copyright ConsenSys AG.` | upstream |
+| `anchor/ethereum/api/src/main/java/org/hyperledger/besu/ethereum/api/graphql/internal/response/GraphQLError.java` | `Copyright ConsenSys AG.` | upstream |
+| `anchor/ethereum/api/src/main/java/org/hyperledger/besu/ethereum/api/handlers/JsonRpcExecutorHandler.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
 | `anchor/ethereum/api/src/main/java/org/hyperledger/besu/ethereum/api/jsonrpc/JsonRpcConfiguration.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/api/src/main/java/org/hyperledger/besu/ethereum/api/jsonrpc/JsonRpcErrorConverter.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/api/src/main/java/org/hyperledger/besu/ethereum/api/jsonrpc/RpcMethod.java` | `Copyright ConsenSys AG.` | upstream |
@@ -464,6 +471,7 @@ notice (4(c)), and where we changed it the words **modified by Aere Network** ar
 | `anchor/ethereum/api/src/main/java/org/hyperledger/besu/ethereum/api/jsonrpc/internal/filter/LogFilter.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/api/src/main/java/org/hyperledger/besu/ethereum/api/jsonrpc/internal/filter/PendingTransactionFilter.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/api/src/main/java/org/hyperledger/besu/ethereum/api/jsonrpc/internal/methods/AbstractDebugTraceBlock.java` | `Copyright contributors to Besu.` | upstream |
+| `anchor/ethereum/api/src/main/java/org/hyperledger/besu/ethereum/api/jsonrpc/internal/methods/AbstractEstimateGas.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
 | `anchor/ethereum/api/src/main/java/org/hyperledger/besu/ethereum/api/jsonrpc/internal/methods/AbstractTraceCall.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
 | `anchor/ethereum/api/src/main/java/org/hyperledger/besu/ethereum/api/jsonrpc/internal/methods/DebugTraceBlock.java` | `Copyright contributors to Besu.` | upstream |
 | `anchor/ethereum/api/src/main/java/org/hyperledger/besu/ethereum/api/jsonrpc/internal/methods/DebugTraceBlockByHash.java` | `Copyright contributors to Besu.` | upstream |
@@ -498,9 +506,11 @@ notice (4(c)), and where we changed it the words **modified by Aere Network** ar
 | `anchor/ethereum/api/src/main/java/org/hyperledger/besu/ethereum/api/jsonrpc/websocket/subscription/pending/PendingTransactionDetailResult.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/api/src/main/java/org/hyperledger/besu/ethereum/api/query/BlockchainQueries.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/api/src/main/java/org/hyperledger/besu/ethereum/api/query/LogsQuery.java` | `Copyright ConsenSys AG.` | upstream |
+| `anchor/ethereum/api/src/test/java/org/hyperledger/besu/ethereum/api/handlers/JsonRpcExecutorHandlerTest.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
 | `anchor/ethereum/api/src/test/java/org/hyperledger/besu/ethereum/api/jsonrpc/AbstractJsonRpcHttpServiceTest.java` | `Copyright contributors to Besu.` | upstream |
 | `anchor/ethereum/api/src/test/java/org/hyperledger/besu/ethereum/api/jsonrpc/JsonRpcConfigurationTest.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/api/src/test/java/org/hyperledger/besu/ethereum/api/jsonrpc/JsonRpcHttpServiceTest.java` | `Copyright ConsenSys AG.` | upstream |
+| `anchor/ethereum/api/src/test/java/org/hyperledger/besu/ethereum/api/jsonrpc/RpcErrorTypeConverterTest.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/api/src/test/java/org/hyperledger/besu/ethereum/api/jsonrpc/internal/filter/FilterManagerLogFilterTest.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/api/src/test/java/org/hyperledger/besu/ethereum/api/jsonrpc/internal/filter/FilterManagerTest.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/api/src/test/java/org/hyperledger/besu/ethereum/api/jsonrpc/internal/filter/FilterRepositoryTest.java` | `Copyright ConsenSys AG.` | upstream |
@@ -512,6 +522,7 @@ notice (4(c)), and where we changed it the words **modified by Aere Network** ar
 | `anchor/ethereum/api/src/test/java/org/hyperledger/besu/ethereum/api/jsonrpc/internal/methods/DebugTraceBlockStreamerPrecompileTest.java` | `Copyright contributors to Besu.` | upstream |
 | `anchor/ethereum/api/src/test/java/org/hyperledger/besu/ethereum/api/jsonrpc/internal/methods/DebugTraceBlockTest.java` | `Copyright contributors to Besu.` | upstream |
 | `anchor/ethereum/api/src/test/java/org/hyperledger/besu/ethereum/api/jsonrpc/internal/methods/DebugTraceTransactionTest.java` | `Copyright ConsenSys AG.` | upstream |
+| `anchor/ethereum/api/src/test/java/org/hyperledger/besu/ethereum/api/jsonrpc/internal/methods/EthEstimateGasTest.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/api/src/test/java/org/hyperledger/besu/ethereum/api/jsonrpc/internal/methods/EthGetFilterLogsTest.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/api/src/test/java/org/hyperledger/besu/ethereum/api/jsonrpc/internal/methods/EthNewFilterTest.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/api/src/test/java/org/hyperledger/besu/ethereum/api/jsonrpc/internal/methods/EthSendRawTransactionTest.java` | `Copyright ConsenSys AG.` | upstream |
@@ -529,10 +540,13 @@ notice (4(c)), and where we changed it the words **modified by Aere Network** ar
 | `anchor/ethereum/api/src/test/java/org/hyperledger/besu/ethereum/api/jsonrpc/websocket/methods/WebSocketMethodsFactoryTest.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/api/src/test/java/org/hyperledger/besu/ethereum/api/jsonrpc/websocket/subscription/SubscriptionManagerTest.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/api/src/test/java/org/hyperledger/besu/ethereum/api/query/AereHeadStateRetryTest.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
+| `anchor/ethereum/blockcreation/src/main/java/org/hyperledger/besu/ethereum/blockcreation/txselection/selectors/ProcessingResultTransactionSelector.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
 | `anchor/ethereum/core/src/main/java/org/hyperledger/besu/ethereum/MainnetBlockValidator.java` | `Copyright ConsenSys AG.` | upstream |
+| `anchor/ethereum/core/src/main/java/org/hyperledger/besu/ethereum/core/Payload.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
 | `anchor/ethereum/core/src/main/java/org/hyperledger/besu/ethereum/core/Transaction.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
 | `anchor/ethereum/core/src/main/java/org/hyperledger/besu/ethereum/core/Util.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/core/src/main/java/org/hyperledger/besu/ethereum/core/encoding/BlobTransactionDecoder.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
+| `anchor/ethereum/core/src/main/java/org/hyperledger/besu/ethereum/core/encoding/CodeDelegationListLimit.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
 | `anchor/ethereum/core/src/main/java/org/hyperledger/besu/ethereum/core/encoding/CodeDelegationTransactionDecoder.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
 | `anchor/ethereum/core/src/main/java/org/hyperledger/besu/ethereum/core/encoding/EIP1559TransactionDecoder.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
 | `anchor/ethereum/core/src/main/java/org/hyperledger/besu/ethereum/core/encoding/FrontierTransactionDecoder.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
@@ -544,13 +558,16 @@ notice (4(c)), and where we changed it the words **modified by Aere Network** ar
 | `anchor/ethereum/core/src/main/java/org/hyperledger/besu/ethereum/mainnet/MainnetProtocolSpecs.java` | `Copyright contributors to Besu.` | upstream |
 | `anchor/ethereum/core/src/main/java/org/hyperledger/besu/ethereum/mainnet/MainnetTransactionProcessor.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/core/src/main/java/org/hyperledger/besu/ethereum/mainnet/MainnetTransactionValidator.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
+| `anchor/ethereum/core/src/main/java/org/hyperledger/besu/ethereum/mainnet/TransactionValidationParams.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/core/src/main/java/org/hyperledger/besu/ethereum/mainnet/WithdrawalsValidator.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
 | `anchor/ethereum/core/src/main/java/org/hyperledger/besu/ethereum/mainnet/feemarket/LondonFeeMarket.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/core/src/main/java/org/hyperledger/besu/ethereum/mainnet/headervalidationrules/RequestsHashPresentValidationRule.java` | `Copyright contributors to Besu.` | upstream |
 | `anchor/ethereum/core/src/main/java/org/hyperledger/besu/ethereum/mainnet/parallelization/ParallelBlockTransactionProcessor.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
 | `anchor/ethereum/core/src/main/java/org/hyperledger/besu/ethereum/mainnet/parallelization/ParallelizedConcurrentTransactionProcessor.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
 | `anchor/ethereum/core/src/main/java/org/hyperledger/besu/ethereum/mainnet/parallelization/TransactionCollisionDetector.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
+| `anchor/ethereum/core/src/main/java/org/hyperledger/besu/ethereum/transaction/BlockStateCalls.java` | `Copyright contributors to Besu.` | upstream |
 | `anchor/ethereum/core/src/main/java/org/hyperledger/besu/ethereum/transaction/TransactionInvalidReason.java` | `Copyright ConsenSys AG.` | upstream |
+| `anchor/ethereum/core/src/main/java/org/hyperledger/besu/ethereum/transaction/exceptions/BlockStateCallException.java` | `Copyright contributors to Besu.` | upstream |
 | `anchor/ethereum/core/src/main/java/org/hyperledger/besu/ethereum/trie/pathbased/bonsai/BonsaiWorldStateProvider.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
 | `anchor/ethereum/core/src/main/java/org/hyperledger/besu/ethereum/trie/pathbased/bonsai/provider/CodeFetcher.java` | `Copyright contributors to Besu.` | upstream |
 | `anchor/ethereum/core/src/main/java/org/hyperledger/besu/ethereum/trie/pathbased/bonsai/worldview/BonsaiWorldState.java` | `Copyright ConsenSys AG.` | upstream |
@@ -566,13 +583,18 @@ notice (4(c)), and where we changed it the words **modified by Aere Network** ar
 | `anchor/ethereum/core/src/test-support/java/org/hyperledger/besu/ethereum/core/InMemoryKeyValueStorageProvider.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/core/src/test-support/java/org/hyperledger/besu/ethereum/core/TransactionTestFixture.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/core/src/test/java/org/hyperledger/besu/ethereum/MainnetBlockValidatorTest.java` | `Copyright ConsenSys AG.` | upstream |
+| `anchor/ethereum/core/src/test/java/org/hyperledger/besu/ethereum/core/TransactionDetachedCopyTest.java` | `Copyright contributors to Besu.` | upstream |
 | `anchor/ethereum/core/src/test/java/org/hyperledger/besu/ethereum/core/encoding/AereD620CodeDelegationChainIdTest.java` | `Copyright contributors to Besu.` | upstream |
+| `anchor/ethereum/core/src/test/java/org/hyperledger/besu/ethereum/core/encoding/AereD620CodeDelegationListLimitTest.java` | `Copyright contributors to Besu.` | upstream |
+| `anchor/ethereum/core/src/test/java/org/hyperledger/besu/ethereum/core/encoding/CodeDelegationTransactionDecoderTest.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
 | `anchor/ethereum/core/src/test/java/org/hyperledger/besu/ethereum/core/encoding/FrontierTransactionDecoderTest.java` | `Copyright contributors to Besu.` | upstream |
 | `anchor/ethereum/core/src/test/java/org/hyperledger/besu/ethereum/mainnet/AbstractBlockProcessorIntegrationTest.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
 | `anchor/ethereum/core/src/test/java/org/hyperledger/besu/ethereum/mainnet/AereD432GasCapUnsignedTest.java` | `Copyright contributors to Besu.` | upstream |
 | `anchor/ethereum/core/src/test/java/org/hyperledger/besu/ethereum/mainnet/AereD433BftWithdrawalsTest.java` | `Copyright contributors to Besu.` | upstream |
 | `anchor/ethereum/core/src/test/java/org/hyperledger/besu/ethereum/mainnet/Eip8037GasLimitTest.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
 | `anchor/ethereum/core/src/test/java/org/hyperledger/besu/ethereum/mainnet/MainnetBlockProcessorTest.java` | `Copyright ConsenSys AG.` | upstream |
+| `anchor/ethereum/core/src/test/java/org/hyperledger/besu/ethereum/mainnet/MainnetTransactionProcessorTest.java` | `Copyright ConsenSys AG.` | upstream |
+| `anchor/ethereum/core/src/test/java/org/hyperledger/besu/ethereum/mainnet/MainnetTransactionValidatorTest.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
 | `anchor/ethereum/core/src/test/java/org/hyperledger/besu/ethereum/mainnet/RequestsHashMissingBlockImportTest.java` | `Copyright contributors to Besu.` | upstream |
 | `anchor/ethereum/core/src/test/java/org/hyperledger/besu/ethereum/mainnet/feemarket/LondonFeeMarketAereFloorTest.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
 | `anchor/ethereum/core/src/test/java/org/hyperledger/besu/ethereum/mainnet/headervalidationrules/RequestsHashPresentValidationRuleTest.java` | `Copyright contributors to Besu.` | upstream |
@@ -582,6 +604,8 @@ notice (4(c)), and where we changed it the words **modified by Aere Network** ar
 | `anchor/ethereum/core/src/test/java/org/hyperledger/besu/ethereum/mainnet/parallelization/OptimisticParallelBlockProcessorIntegrationTest.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
 | `anchor/ethereum/core/src/test/java/org/hyperledger/besu/ethereum/mainnet/parallelization/OptimisticTransactionProcessorUnitTest.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
 | `anchor/ethereum/core/src/test/java/org/hyperledger/besu/ethereum/mainnet/parallelization/TransactionCollisionDetectorTest.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
+| `anchor/ethereum/core/src/test/java/org/hyperledger/besu/ethereum/transaction/BlockSimulatorTest.java` | `Copyright contributors to Besu.` | upstream |
+| `anchor/ethereum/core/src/test/java/org/hyperledger/besu/ethereum/transaction/BlockStateCallsTest.java` | `Copyright contributors to Besu.` | upstream |
 | `anchor/ethereum/core/src/test/java/org/hyperledger/besu/ethereum/trie/pathbased/bonsai/AbstractIsolationTests.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
 | `anchor/ethereum/core/src/test/java/org/hyperledger/besu/ethereum/trie/pathbased/bonsai/worldview/BonsaiWorldStateMissingCodeTest.java` | `Copyright contributors to Besu.` | upstream |
 | `anchor/ethereum/core/src/test/java/org/hyperledger/besu/ethereum/trie/pathbased/bonsai/worldview/accumulator/BonsaiWorldStateUpdateAccumulatorParallelCommitTest.java` | `Copyright contributors to Besu.` | upstream |
@@ -594,11 +618,13 @@ notice (4(c)), and where we changed it the words **modified by Aere Network** ar
 | `anchor/ethereum/eth/src/main/java/org/hyperledger/besu/ethereum/eth/manager/peertask/task/GetPooledTransactionsFromPeerTask.java` | `Copyright contributors to Besu.` | upstream |
 | `anchor/ethereum/eth/src/main/java/org/hyperledger/besu/ethereum/eth/manager/snap/SnapProtocolManager.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
 | `anchor/ethereum/eth/src/main/java/org/hyperledger/besu/ethereum/eth/manager/snap/SnapServer.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
+| `anchor/ethereum/eth/src/main/java/org/hyperledger/besu/ethereum/eth/manager/task/BufferedGetPooledTransactionsFromPeerFetcher.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/eth/src/main/java/org/hyperledger/besu/ethereum/eth/messages/NewBlockHashesMessage.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/eth/src/main/java/org/hyperledger/besu/ethereum/eth/messages/NewPooledTransactionHashesMessage.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/eth/src/main/java/org/hyperledger/besu/ethereum/eth/messages/PooledTransactionsMessage.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/eth/src/main/java/org/hyperledger/besu/ethereum/eth/messages/TransactionsMessage.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/eth/src/main/java/org/hyperledger/besu/ethereum/eth/sync/BlockPropagationManager.java` | `Copyright ConsenSys AG.` | upstream |
+| `anchor/ethereum/eth/src/main/java/org/hyperledger/besu/ethereum/eth/sync/DefaultSynchronizer.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/eth/src/main/java/org/hyperledger/besu/ethereum/eth/sync/DownloadHeadersStep.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/eth/src/main/java/org/hyperledger/besu/ethereum/eth/sync/MissingCodeFetcher.java` | `Copyright contributors to Besu.` | upstream |
 | `anchor/ethereum/eth/src/main/java/org/hyperledger/besu/ethereum/eth/sync/PropagatedBlockAdoptionGate.java` | `Copyright contributors to Besu / AERE Network.` | upstream, **modified by Aere Network** |
@@ -626,6 +652,8 @@ notice (4(c)), and where we changed it the words **modified by Aere Network** ar
 | `anchor/ethereum/eth/src/test/java/org/hyperledger/besu/ethereum/eth/manager/peertask/task/GetPooledTransactionsFromPeerTaskTest.java` | `Copyright contributors to Besu.` | upstream |
 | `anchor/ethereum/eth/src/test/java/org/hyperledger/besu/ethereum/eth/manager/snap/AereD434SnapCapTest.java` | `Copyright contributors to Besu.` | upstream |
 | `anchor/ethereum/eth/src/test/java/org/hyperledger/besu/ethereum/eth/manager/snap/SnapProtocolManagerTest.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
+| `anchor/ethereum/eth/src/test/java/org/hyperledger/besu/ethereum/eth/manager/task/BufferedGetPooledTransactionsFromPeerFetcherTest.java` | `Copyright contributors to Besu.` | upstream |
+| `anchor/ethereum/eth/src/test/java/org/hyperledger/besu/ethereum/eth/messages/AereD620CodeDelegationGossipLimitTest.java` | `Copyright contributors to Besu.` | upstream |
 | `anchor/ethereum/eth/src/test/java/org/hyperledger/besu/ethereum/eth/messages/NewBlockHashesMessageTest.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/eth/src/test/java/org/hyperledger/besu/ethereum/eth/messages/NewBlockMessageTest.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/eth/src/test/java/org/hyperledger/besu/ethereum/eth/messages/NewPooledTransactionHashesMessageTest.java` | `Copyright ConsenSys AG.` | upstream |
@@ -635,6 +663,7 @@ notice (4(c)), and where we changed it the words **modified by Aere Network** ar
 | `anchor/ethereum/eth/src/test/java/org/hyperledger/besu/ethereum/eth/sync/BlockBroadcasterTest.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/eth/src/test/java/org/hyperledger/besu/ethereum/eth/sync/MissingCodeFetcherTest.java` | `Copyright contributors to Besu.` | upstream |
 | `anchor/ethereum/eth/src/test/java/org/hyperledger/besu/ethereum/eth/sync/ProcessingBlocksManagerTest.java` | `Copyright contributors to Besu.` | upstream |
+| `anchor/ethereum/eth/src/test/java/org/hyperledger/besu/ethereum/eth/sync/state/AereD607UnsubscribeInSyncTest.java` | `Copyright contributors to Besu / AERE Network.` | upstream, **modified by Aere Network** |
 | `anchor/ethereum/eth/src/test/java/org/hyperledger/besu/ethereum/eth/sync/state/PendingBlocksManagerTest.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/eth/src/test/java/org/hyperledger/besu/ethereum/eth/sync/state/SyncStateTest.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/eth/src/test/java/org/hyperledger/besu/ethereum/eth/transactions/AbstractTransactionPoolTest.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
@@ -656,20 +685,38 @@ notice (4(c)), and where we changed it the words **modified by Aere Network** ar
 | `anchor/ethereum/eth/src/test/java/org/hyperledger/besu/ethereum/eth/transactions/layered/LayeredPendingTransactionsTest.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
 | `anchor/ethereum/eth/src/test/java/org/hyperledger/besu/ethereum/eth/transactions/layered/LayersTest.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
 | `anchor/ethereum/eth/src/test/java/org/hyperledger/besu/ethereum/eth/transactions/layered/ReplayTest.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
+| `anchor/ethereum/eth/src/test/java/org/hyperledger/besu/ethereum/eth/transactions/sorter/AbstractPendingTransactionsTestBase.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
 | `anchor/ethereum/evmtool/src/test/java/org/hyperledger/besu/evmtool/AereJ2cmForkTest.java` | `Copyright contributors to Besu / AERE Network.` | upstream, **modified by Aere Network** |
 | `anchor/ethereum/evmtool/src/test/java/org/hyperledger/besu/evmtool/StateTestSubCommandTest.java` | `Copyright ConsenSys AG.` | upstream |
+| `anchor/ethereum/p2p/src/main/java/org/hyperledger/besu/ethereum/p2p/config/DiscoveryConfiguration.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/p2p/src/main/java/org/hyperledger/besu/ethereum/p2p/config/RlpxConfiguration.java` | `Copyright ConsenSys AG.` | upstream |
+| `anchor/ethereum/p2p/src/main/java/org/hyperledger/besu/ethereum/p2p/discovery/discv4/PeerDiscoveryAgentV4.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/p2p/src/main/java/org/hyperledger/besu/ethereum/p2p/discovery/discv4/VertxPeerDiscoveryAgent.java` | `Copyright ConsenSys AG.` | upstream |
+| `anchor/ethereum/p2p/src/main/java/org/hyperledger/besu/ethereum/p2p/discovery/discv4/internal/PeerDiscoveryController.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/p2p/src/main/java/org/hyperledger/besu/ethereum/p2p/discovery/discv4/internal/packet/PacketDeserializer.java` | `Copyright contributors to Besu.` | upstream |
+| `anchor/ethereum/p2p/src/main/java/org/hyperledger/besu/ethereum/p2p/network/DefaultP2PNetwork.java` | `Copyright ConsenSys AG.` | upstream |
+| `anchor/ethereum/p2p/src/main/java/org/hyperledger/besu/ethereum/p2p/peers/PeerAddressPolicy.java` | `Copyright contributors to Besu.` | upstream |
+| `anchor/ethereum/p2p/src/test/java/org/hyperledger/besu/ethereum/p2p/config/DiscoveryConfigurationTest.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/p2p/src/test/java/org/hyperledger/besu/ethereum/p2p/discovery/discv4/AereD620DiscoveryAdmissionTest.java` | `Copyright contributors to Besu.` | upstream |
+| `anchor/ethereum/p2p/src/test/java/org/hyperledger/besu/ethereum/p2p/discovery/discv4/PeerDiscoveryAgentV4Test.java` | `Copyright ConsenSys AG.` | upstream |
+| `anchor/ethereum/p2p/src/test/java/org/hyperledger/besu/ethereum/p2p/discovery/discv4/internal/PeerDiscoveryControllerTest.java` | `Copyright contributors to Besu.` | upstream |
+| `anchor/ethereum/p2p/src/test/java/org/hyperledger/besu/ethereum/p2p/network/DefaultP2PNetworkTest.java` | `Copyright ConsenSys AG.` | upstream |
+| `anchor/ethereum/p2p/src/test/java/org/hyperledger/besu/ethereum/p2p/peers/PeerAddressPolicyTest.java` | `Copyright contributors to Besu.` | upstream |
 | `anchor/ethereum/rlp/src/main/java/org/hyperledger/besu/ethereum/rlp/BytesValueRLPInput.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/rlp/src/main/java/org/hyperledger/besu/ethereum/rlp/RLPInput.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/ethereum/rlp/src/test/java/org/hyperledger/besu/ethereum/rlp/BytesValueRLPInputTest.java` | `Copyright ConsenSys AG.` | upstream |
+| `anchor/evm/src/main/java/org/hyperledger/besu/evm/UInt256.java` | `Copyright ConsenSys AG.` | upstream |
+| `anchor/evm/src/main/java/org/hyperledger/besu/evm/account/MutableAccount.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/evm/src/main/java/org/hyperledger/besu/evm/fluent/EVMExecutor.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
 | `anchor/evm/src/main/java/org/hyperledger/besu/evm/frame/MessageFrame.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/evm/src/main/java/org/hyperledger/besu/evm/frame/TxValues.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
 | `anchor/evm/src/main/java/org/hyperledger/besu/evm/gascalculator/FrontierGasCalculator.java` | `Copyright ConsenSys AG.` | upstream |
+| `anchor/evm/src/main/java/org/hyperledger/besu/evm/operation/AbstractCallOperation.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
+| `anchor/evm/src/main/java/org/hyperledger/besu/evm/operation/ExtCodeCopyOperation.java` | `Copyright ConsenSys AG.` | upstream |
+| `anchor/evm/src/main/java/org/hyperledger/besu/evm/operation/ExtCodeHashOperation.java` | `Copyright ConsenSys AG.` | upstream |
+| `anchor/evm/src/main/java/org/hyperledger/besu/evm/operation/ExtCodeSizeOperation.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/evm/src/main/java/org/hyperledger/besu/evm/precompile/BigIntegerModularExponentiationPrecompiledContract.java` | `Copyright ConsenSys AG.` | upstream |
+| `anchor/evm/src/main/java/org/hyperledger/besu/evm/precompile/ECRECPrecompiledContract.java` | `Copyright ConsenSys AG.` | upstream |
 | `anchor/evm/src/main/java/org/hyperledger/besu/evm/precompile/MainnetPrecompiledContracts.java` | `Copyright contributors to Hyperledger Besu.` | upstream |
 | `anchor/evm/src/main/java/org/hyperledger/besu/evm/precompile/P256VerifyPrecompiledContract.java` | `Copyright contributors to Besu.` | upstream |
 | `anchor/evm/src/main/java/org/hyperledger/besu/evm/tracing/OpCodeTracerConfigBuilder.java` | `Copyright contributors to Besu.` | upstream |

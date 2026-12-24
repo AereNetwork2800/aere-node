@@ -53,7 +53,7 @@ public class DebugTraceCall extends AbstractTraceCall {
           .from(TransactionValidationParams.transactionSimulator())
           .isAllowFutureNonce(true)
           .isAllowExceedingBalance(true)
-          .allowUnderpriced(true)
+          .allowUnderpricedGas(true)
           .build();
 
   public DebugTraceCall(

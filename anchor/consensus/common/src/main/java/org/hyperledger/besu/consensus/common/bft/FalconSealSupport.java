@@ -3597,7 +3597,9 @@ public final class FalconSealSupport {
       return;
     }
     final int n = validators.size();
-    final int keyed = (int) validators.stream().filter(registeredValidatorAddresses()::contains).count();
+    // AERE D-705 (2026-12-05): counted in the form the set was READ at (ids from H_id), not against the v2 addresses alone,
+    // which gave 0 on every node from H_id (the false "0 of N" warning). The rule is keyedCount below.
+    final int keyed = keyedCount(validators, observedValidatorsHeight, registeredValidatorAddresses());
     final String signature = n + "/" + keyed;
     if (signature.equals(lastCoverageSignature)) {
       return;
@@ -3625,6 +3627,51 @@ public final class FalconSealSupport {
         n,
         worstCaseKeyedSigners(n, keyed),
         BftHelpers.calculateRequiredValidatorQuorum(n));
+  }
+
+  /**
+   * AERE D-705 (2026-12-05). How many members of an observed validator set hold an anchored Falcon
+   * key, judged in the form the set was READ at. Below H_id the set carries the ECDSA addresses the
+   * v2 registry binds. From H_id it carries the ids of the v3 epoch in force while the v2 registry
+   * still binds addresses, so counting the set against the v2 addresses alone gave zero on every
+   * node, and every Besu validator wrote a false "0 of N" warning at startup. Three regimes, by the
+   * height the set was read at: below H_id the address itself is in the v2 registry; from H_id to
+   * H_k the ECDSA address the id links to ({@link AerePqIdentity#linkedEcdsaOf}) is, because the v2
+   * registry is still the key source there; from H_k the row of the id in the epoch in force carries
+   * a falcon-512 key (no epoch, no row or no key: not keyed). It decides nothing: its only reader is
+   * the coverage report.
+   *
+   * @param validators the observed validator set
+   * @param height the height the set was read at
+   * @param registered the addresses the v2 registry binds
+   * @return how many of them hold an anchored Falcon key
+   */
+  static int keyedCount(
+      final Collection<Address> validators, final long height, final Set<Address> registered) {
+    int keyed = 0;
+    for (final Address v : validators) {
+      if (!AerePqIdentity.active(height)) {
+        if (registered.contains(v)) {
+          keyed++;
+        }
+        continue;
+      }
+      final byte[] id = v.getBytes().toArrayUnsafe();
+      if (AerePqIdentity.keysFromV3(height)) {
+        final boolean v3Keyed =
+            AerePqIdentity.epochAt(height).flatMap(e -> e.rowOf(id)).flatMap(r -> r.key("falcon-512")).isPresent();
+        if (v3Keyed) {
+          keyed++;
+        }
+      } else {
+        final boolean linkedKeyed =
+            AerePqIdentity.linkedEcdsaOf(id, height).filter(registered::contains).isPresent();
+        if (linkedKeyed) {
+          keyed++;
+        }
+      }
+    }
+    return keyed;
   }
 
   /**

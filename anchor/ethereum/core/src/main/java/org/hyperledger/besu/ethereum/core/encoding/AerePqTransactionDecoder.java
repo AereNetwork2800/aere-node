@@ -51,6 +51,8 @@ public class AerePqTransactionDecoder {
    * @return the transaction
    */
   public static Transaction decode(final Bytes input) {
+    // AERE AIP-27: type 0x51 names its sender between the access list and the algorithm
+    final boolean rekeyed = input.get(0) == AerePqAuthorization.TYPE_BYTE_REKEYED;
     final RLPInput txRlp = RLP.input(input.slice(1)); // skip the transaction type byte
     txRlp.enterList();
     // AERE D-620 cidw (2026-11-12): a chain id is a uint256; an unbounded one is rendered into the validator's error through the
@@ -58,7 +60,7 @@ public class AerePqTransactionDecoder {
     final BigInteger chainId = txRlp.readBigIntegerScalar(32);
     final Transaction.Builder builder =
         Transaction.builder()
-            .type(TransactionType.AERE_PQ)
+            .type(rekeyed ? TransactionType.AERE_PQ_REKEYED : TransactionType.AERE_PQ)
             .chainId(chainId)
             .nonce(txRlp.readLongScalar())
             .maxPriorityFeePerGas(Wei.of(txRlp.readUInt256Scalar()))
@@ -82,6 +84,7 @@ public class AerePqTransactionDecoder {
             .sizeForAnnouncement(input.size())
             .sizeForBlockInclusion(input.size())
             .hash(Hash.hash(input));
+    final Address rekeyedSender = rekeyed ? Address.wrap(txRlp.readBytes()) : null;
     final int algId = txRlp.readIntScalar();
     final AerePqAlgorithm algorithm =
         AerePqAlgorithm.byId(algId)
@@ -92,7 +95,7 @@ public class AerePqTransactionDecoder {
     final Bytes publicKey = txRlp.readBytes();
     final Bytes signature = txRlp.readBytes();
     final AerePqAuthorization authorization =
-        new AerePqAuthorization(algorithm, publicKey, signature);
+        new AerePqAuthorization(algorithm, publicKey, signature, rekeyedSender);
     if (!authorization.lengthsValid()) {
       throw new IllegalArgumentException(
           "AIP-20: "

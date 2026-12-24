@@ -22,6 +22,7 @@ package org.hyperledger.besu.ethereum.eth.manager.peertask.task;
 
 import org.hyperledger.besu.datatypes.Hash;
 import org.hyperledger.besu.ethereum.core.Transaction;
+import org.hyperledger.besu.ethereum.core.encoding.CodeDelegationListLimit;
 import org.hyperledger.besu.ethereum.eth.EthProtocol;
 import org.hyperledger.besu.ethereum.eth.manager.EthPeerImmutableAttributes;
 import org.hyperledger.besu.ethereum.eth.manager.peertask.InvalidPeerTaskResponseException;
@@ -44,9 +45,28 @@ import java.util.function.Predicate;
 public class GetPooledTransactionsFromPeerTask implements PeerTask<List<Transaction>> {
 
   private final SequencedSet<Hash> hashes;
+  private final CodeDelegationListLimit codeDelegationListLimit;
 
+  /**
+   * A task that does not bound authorization lists (tests). Production code passes the pool's
+   * limit to {@link #GetPooledTransactionsFromPeerTask(List, CodeDelegationListLimit)}.
+   *
+   * @param hashes the hashes to request
+   */
   public GetPooledTransactionsFromPeerTask(final List<Hash> hashes) {
+    this(hashes, CodeDelegationListLimit.UNLIMITED);
+  }
+
+  /**
+   * A task that refuses, before decoding it, any EIP-7702 authorization list longer than the limit.
+   *
+   * @param hashes the hashes to request
+   * @param codeDelegationListLimit the longest authorization list a transaction may carry
+   */
+  public GetPooledTransactionsFromPeerTask(
+      final List<Hash> hashes, final CodeDelegationListLimit codeDelegationListLimit) {
     this.hashes = new LinkedHashSet<>(hashes);
+    this.codeDelegationListLimit = codeDelegationListLimit;
   }
 
   @Override
@@ -67,7 +87,8 @@ public class GetPooledTransactionsFromPeerTask implements PeerTask<List<Transact
         PooledTransactionsMessage.readFrom(messageData);
     final List<Transaction> responseTransactions;
     try {
-      responseTransactions = pooledTransactionsMessage.transactions(hashes.size());
+      responseTransactions =
+          pooledTransactionsMessage.transactions(hashes.size(), codeDelegationListLimit);
     } catch (RLPException e) {
       throw new MalformedRlpFromPeerException(e, messageData.getData());
     }

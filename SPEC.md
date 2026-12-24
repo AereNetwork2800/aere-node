@@ -56,7 +56,7 @@ round than the proposal message (section 2.6, dated note). The other changes (th
 decisions, its identity judged at the height of the set it is compared with, the seal store written off the
 consensus thread, the start/stop lifecycle of the BFT coordinator) are internal to a validator and are described in
 the patch message; nothing removed. (Note added 2026-11-27: "since that date" is as of this amendment; the
-validators now run the distribution of patch 0014, see RUN-A-NODE.md.)
+validators ran the distribution of patch 0014 from that date, and that of patch 0015 since 2026-12-22, see RUN-A-NODE.md.)
 
 Amended 2026-11-11 (sections 3.5 and 3.6.1; nothing removed). The domains that the published recipe adds were not all named
 here: the four v3 registry domains of AIP-22 stage 3 (patch 0008; in force on chain 2800 since block 20,836,228, 2026-09-30)
@@ -102,7 +102,7 @@ Primary sources in this bundle:
 |---|---|
 | Genesis, byte for byte as the fleet runs it | `genesis.json` |
 | Operator instructions, follower configuration | `RUN-A-NODE.md` |
-| Client changes vs upstream Besu | `patches/0001..0014` (0002 testnet only), `precompiles/`, `anchor/` |
+| Client changes vs upstream Besu | `patches/0001..0015` (0002 testnet only), `precompiles/`, `anchor/` |
 | Falcon validator registries | `registries/` |
 | NIST test vectors for the precompiles | `vectors/` |
 | From-genesis import proof and its measured boundaries | `IMPORT-PROOF-STARE-2026-08-15.md` |

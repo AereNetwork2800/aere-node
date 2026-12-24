@@ -20,17 +20,27 @@ import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 
 /**
- * The post-quantum authorization of a type-0x50 transaction (AIP-20): the algorithm, the raw public
- * key and the raw signature. No secp256k1 material exists for such a transaction.
+ * The post-quantum authorization of a type-0x50 transaction (AIP-20) or of a type-0x51 transaction
+ * (AIP-27): the algorithm, the raw public key and the raw signature. No secp256k1 material exists
+ * for such a transaction.
+ *
+ * <p>A type-0x50 sender is derived from its key. A type-0x51 sender is named by the transaction
+ * ({@code rekeyedSender}), because an account whose key was replaced keeps its old address; the
+ * transaction is valid only while that account's code is the key record of this key (AIP-27).
  *
  * @param algorithm the ML-DSA parameter set
  * @param publicKey the raw public key, exactly {@code algorithm.publicKeyLength()} bytes
  * @param signature the raw signature, exactly {@code algorithm.signatureLength()} bytes
+ * @param rekeyedSender the named sender of a type-0x51 transaction, null for type 0x50
  */
-public record AerePqAuthorization(AerePqAlgorithm algorithm, Bytes publicKey, Bytes signature) {
+public record AerePqAuthorization(
+    AerePqAlgorithm algorithm, Bytes publicKey, Bytes signature, Address rekeyedSender) {
 
-  /** The EIP-2718 type byte of the transaction this authorization belongs to. */
+  /** The EIP-2718 type byte of an AIP-20 transaction. */
   public static final byte TYPE_BYTE = (byte) 0x50;
+
+  /** The EIP-2718 type byte of an AIP-27 transaction sent by a rekeyed account. */
+  public static final byte TYPE_BYTE_REKEYED = (byte) 0x51;
 
   /**
    * Validates the record's invariants at construction.
@@ -38,12 +48,47 @@ public record AerePqAuthorization(AerePqAlgorithm algorithm, Bytes publicKey, By
    * @param algorithm the algorithm
    * @param publicKey the public key
    * @param signature the signature
+   * @param rekeyedSender the named sender of a type-0x51 transaction, or null
    */
   public AerePqAuthorization(
-      final AerePqAlgorithm algorithm, final Bytes publicKey, final Bytes signature) {
+      final AerePqAlgorithm algorithm,
+      final Bytes publicKey,
+      final Bytes signature,
+      final Address rekeyedSender) {
     this.algorithm = Objects.requireNonNull(algorithm, "algorithm");
     this.publicKey = Objects.requireNonNull(publicKey, "publicKey");
     this.signature = Objects.requireNonNull(signature, "signature");
+    this.rekeyedSender = rekeyedSender;
+  }
+
+  /**
+   * The authorization of a type-0x50 transaction.
+   *
+   * @param algorithm the algorithm
+   * @param publicKey the public key
+   * @param signature the signature
+   */
+  public AerePqAuthorization(
+      final AerePqAlgorithm algorithm, final Bytes publicKey, final Bytes signature) {
+    this(algorithm, publicKey, signature, null);
+  }
+
+  /**
+   * Whether this authorizes a type-0x51 transaction (the sender is named, not derived).
+   *
+   * @return true for type 0x51
+   */
+  public boolean isRekeyed() {
+    return rekeyedSender != null;
+  }
+
+  /**
+   * The type byte of the transaction this authorization belongs to.
+   *
+   * @return 0x51 for a rekeyed sender, 0x50 otherwise
+   */
+  public byte typeByte() {
+    return isRekeyed() ? TYPE_BYTE_REKEYED : TYPE_BYTE;
   }
 
   /**
@@ -58,7 +103,7 @@ public record AerePqAuthorization(AerePqAlgorithm algorithm, Bytes publicKey, By
   }
 
   /**
-   * The bytes charged as authorization data (AIP-20 gas rule).
+   * The bytes charged as authorization data (AIP-20 gas rule, kept unchanged by AIP-27).
    *
    * @return key length plus signature length
    */
@@ -67,12 +112,13 @@ public record AerePqAuthorization(AerePqAlgorithm algorithm, Bytes publicKey, By
   }
 
   /**
-   * The sender address of AIP-20: {@code keccak256(0x50 || alg_id || public_key)[12:32]}.
+   * The sender: the named one for type 0x51, otherwise the AIP-20 address {@code
+   * keccak256(0x50 || alg_id || public_key)[12:32]}.
    *
-   * @return the derived sender
+   * @return the sender
    */
   public Address senderAddress() {
-    return deriveSender(algorithm, publicKey);
+    return isRekeyed() ? rekeyedSender : deriveSender(algorithm, publicKey);
   }
 
   /**
@@ -94,7 +140,7 @@ public record AerePqAuthorization(AerePqAlgorithm algorithm, Bytes publicKey, By
    * @return the copy
    */
   public AerePqAuthorization detachedCopy() {
-    return new AerePqAuthorization(algorithm, publicKey.copy(), signature.copy());
+    return new AerePqAuthorization(algorithm, publicKey.copy(), signature.copy(), rekeyedSender);
   }
 
   @Override
@@ -105,6 +151,8 @@ public record AerePqAuthorization(AerePqAlgorithm algorithm, Bytes publicKey, By
         + publicKey.size()
         + "B, sig="
         + signature.size()
-        + "B}";
+        + "B"
+        + (isRekeyed() ? ", rekeyed sender=" + rekeyedSender : "")
+        + "}";
   }
 }

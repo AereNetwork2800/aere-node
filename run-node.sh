@@ -58,6 +58,7 @@ PATCHES=(
   "0012-aere-pq-decided-restart-recovery.patch"
   "0013-aere-pq-fleet-2m-upstream-fixes.patch"
   "0014-aere-pq-fleet-2o-upstream-fixes.patch"
+  "0015-aere-pq-fleet-2r-rekey-and-upstream-fixes.patch"
 )
 
 # --- locate self -------------------------------------------------------------------------------

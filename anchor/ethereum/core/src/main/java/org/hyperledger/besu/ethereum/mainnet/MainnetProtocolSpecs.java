@@ -1068,7 +1068,8 @@ public abstract class MainnetProtocolSpecs {
                         TransactionType.EIP1559,
                         TransactionType.BLOB,
                         TransactionType.DELEGATE_CODE,
-                        TransactionType.AERE_PQ),
+                        TransactionType.AERE_PQ,
+                        TransactionType.AERE_PQ_REKEYED),
                     Set.of(BlobType.KZG_CELL_PROOFS),
                     evm.getMaxInitcodeSize()))
         .transactionPoolPreProcessor(new OsakaTransactionPoolPreProcessor())

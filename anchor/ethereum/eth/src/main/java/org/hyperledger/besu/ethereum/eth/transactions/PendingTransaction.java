@@ -166,7 +166,7 @@ public abstract class PendingTransaction
           case EIP1559 -> computeEIP1559MemorySize();
           case BLOB -> computeBlobMemorySize();
           case DELEGATE_CODE -> computeDelegateCodeMemorySize();
-          case AERE_PQ -> computeAerePqMemorySize();
+          case AERE_PQ, AERE_PQ_REKEYED -> computeAerePqMemorySize();
         }
         + PENDING_TRANSACTION_SHALLOW_SIZE;
   }

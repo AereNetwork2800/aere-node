@@ -109,8 +109,9 @@ Both patches target upstream commit `d2032017bb3b8cb215a97303980a1e4a643f7180`, 
 | `patches/0012-aere-pq-decided-restart-recovery.patch` | the fleet distribution of 2026-11-10: the directory of rule D's durable state (`aere.pq.decided.stateDir`, the data directory when unset), the sync state's listeners called with no sync lock held, a validator's own journaled decisions of the decided window kept for the echo after a restart, and a height already on the chain started on the head | the tree after 0011 |
 | `patches/0013-aere-pq-fleet-2m-upstream-fixes.patch` | the fleet distribution of 2026-11-24: security and robustness fixes published by upstream Besu after the base of this recipe, ported with their tests (peer discovery, transaction decoding and pool limits, JSON-RPC subscription, filter and trace limits, devp2p gossip bounds, BFT message and seal checks, parallel execution), the layered pool's eviction of transactions their sender cannot pay, `v`, `r`, `s` and `yParity` in the JSON-RPC form of a type `0x50` transaction, and the AIP-22 stage-E message handling; the ECDSA-free messages of stage E stay inert while `aere.pq.ecdsaFreeBlock` is unset, and one upstream fix (EIP-6780: a failed transaction's selfdestructs) is armed at the height `aere.j2cm.forkBlock`; at that distribution chain 2800 set neither (since then the first is block 31,992,200, reached on 2026-12-17, and the second block 29,200,000) | the tree after 0012 |
 | `patches/0014-aere-pq-fleet-2o-upstream-fixes.patch` | the fleet distribution of 2026-11-27: two security fixes published by upstream Besu after the base of this recipe, ported with their tests (the MODEXP precompile hands its native route only the operands its input declares, GHSA-jqf5-9p33-vgxw; the EIP-2930 warm address and storage-key sets are built sorted, GHSA-p4r9-732h-pw8w), the AIP-22 stage-E per-peer bound, a local policy that counts and charges nothing below `aere.pq.ecdsaFreeBlock` (unset on chain 2800 at that distribution, block 31,992,200 there since 2026-12-17), and the Apache License 2.0 section 4(b) notice in the two upstream files that are not Java source and that 0013 changed without it | the tree after 0013 |
+| `patches/0015-aere-pq-fleet-2r-rekey-and-upstream-fixes.patch` | the fleet distribution of 2026-12-22: AIP-27, the re-keying transaction (type `0x51`: an account moves from its secp256k1 key to a post-quantum key and keeps its address), every rule of it bound to the height `aere.rekey.forkBlock`, which chain 2800 does not set at this distribution; seven fixes published by upstream Besu after the base of this recipe, ported with their tests (discovered peer addresses, GHSA-x2vq-8vfg-4gr4; the EIP-7702 authorization list read from a peer, GHSA-fg6x-vrrf-7qff; the block numbers of `eth_simulateV1`, GHSA-63m7-w5gq-3293; the payload a pooled transaction keeps, GHSA-g5mf-3x5j-7q9j; SDIV and SMOD under a JDK 25 compiler defect, GHSA-hq9h-5hr4-xp4j; two JSON-RPC answers); two fixes and one option, off by default, of ours | the tree after 0014 |
 
-`run-node.sh` applies 0001 and 0003 to 0014, in that order; 0002 is for the testnet only. A node
+`run-node.sh` applies 0001 and 0003 to 0015, in that order; 0002 is for the testnet only. A node
 built without 0008 follows the chain up to block 20,836,227 and refuses block 20,836,228. (Note added 2026-10-09: 0009 is not needed to follow
 the chain today; it keeps the recipe equal to what the fleet runs, see `RUN-A-NODE.md`. Note added
 2026-10-14: the same holds for 0010 while `aere.pq.commitRoundBlock` is unset on chain 2800, which
@@ -264,6 +265,15 @@ upstream commit you fetch from Hyperledger. The result compiles. The compiled pr
 NIST vectors the same way the addresses on chain 2800 answer them.
 
 ---
+
+## The public testnet (chain 28001)
+
+Folder [`testnet/`](testnet/README.md): a one-page guide and a script that checks its files against their digests,
+builds the node of this repository and follows the public testnet from block 0, verifying every block. The testnet
+runs the same consensus rules as chain 2800 at its own heights, with coins that have no value.
+
+Being a validator there is open to operators who do not work with us. There is no payment, no deposit and no token to
+buy, on either side; the steps are in the same guide.
 
 ## Correction, 2026-07-20
 

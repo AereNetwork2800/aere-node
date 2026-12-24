@@ -49,6 +49,8 @@ public class TransactionEncoder {
           TransactionType.DELEGATE_CODE,
           CodeDelegationTransactionEncoder::encode,
           TransactionType.AERE_PQ,
+          AerePqTransactionEncoder::encode,
+          TransactionType.AERE_PQ_REKEYED,
           AerePqTransactionEncoder::encode);
 
   private static final ImmutableMap<TransactionType, Encoder> POOLED_TRANSACTION_ENCODERS =

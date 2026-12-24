@@ -4,3 +4,6 @@ vectors/** -text
 registries/*.json -text
 registries/*.properties -text
 validator/** text eol=lf
+testnet/** text eol=lf
+testnet/genesis.json -text
+testnet/registries/* -text

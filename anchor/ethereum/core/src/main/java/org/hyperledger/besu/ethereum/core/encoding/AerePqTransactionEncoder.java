@@ -122,7 +122,12 @@ public class AerePqTransactionEncoder {
                   rlpOutput);
               rlpOutput.endList();
             });
-    return Bytes.concatenate(Bytes.of(TransactionType.AERE_PQ.getSerializedType()), encoded);
+    return Bytes.concatenate(
+        Bytes.of(
+            authorization.isRekeyed()
+                ? TransactionType.AERE_PQ_REKEYED.getSerializedType()
+                : TransactionType.AERE_PQ.getSerializedType()),
+        encoded);
   }
 
   private static void writeUnsignedFields(
@@ -146,6 +151,10 @@ public class AerePqTransactionEncoder {
     out.writeUInt256Scalar(value);
     out.writeBytes(payload);
     writeAccessList(out, accessList);
+    if (authorization.isRekeyed()) {
+      // AERE AIP-27: the named sender of type 0x51
+      out.writeBytes(authorization.rekeyedSender().getBytes());
+    }
     out.writeIntScalar(authorization.algorithm().id());
     out.writeBytes(authorization.publicKey());
   }

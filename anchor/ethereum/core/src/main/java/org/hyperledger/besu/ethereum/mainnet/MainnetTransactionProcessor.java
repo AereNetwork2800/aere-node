@@ -42,6 +42,7 @@ import org.hyperledger.besu.ethereum.trie.pathbased.bonsai.worldview.MissingCode
 import org.hyperledger.besu.evm.Code;
 import org.hyperledger.besu.evm.account.Account;
 import org.hyperledger.besu.evm.account.MutableAccount;
+import org.hyperledger.besu.evm.account.MutableAccount.BalanceUnderflowException;
 import org.hyperledger.besu.evm.blockhash.BlockHashLookup;
 import org.hyperledger.besu.evm.frame.MessageFrame;
 import org.hyperledger.besu.evm.gascalculator.GasCalculator;
@@ -50,6 +51,7 @@ import org.hyperledger.besu.evm.processor.AbstractMessageProcessor;
 import org.hyperledger.besu.evm.processor.ContractCreationProcessor;
 import org.hyperledger.besu.evm.processor.MessageCallProcessor;
 import org.hyperledger.besu.evm.tracing.OperationTracer;
+import org.hyperledger.besu.evm.worldstate.AereKeyRecord;
 import org.hyperledger.besu.evm.worldstate.CodeDelegationHelper;
 import org.hyperledger.besu.evm.worldstate.WorldUpdater;
 
@@ -251,6 +253,13 @@ public class MainnetTransactionProcessor {
                 TransactionInvalidReason.INVALID_TRANSACTION_FORMAT,
                 AerePqTransactionSupport.inactiveMessage(blockHeader.getNumber())));
       }
+      if (transaction.getType() == TransactionType.AERE_PQ_REKEYED
+          && !AereKeyRecord.isActiveAt(blockHeader.getNumber())) {
+        return TransactionProcessingResult.invalid(
+            ValidationResult.invalid(
+                TransactionInvalidReason.INVALID_TRANSACTION_FORMAT,
+                "AIP-27 type 0x51 transactions are not valid at block " + blockHeader.getNumber()));
+      }
       ValidationResult<TransactionInvalidReason> validationResult =
           transactionValidator.validate(
               transaction,
@@ -303,11 +312,11 @@ public class MainnetTransactionProcessor {
             upfrontGasCost,
             previousBalance,
             sender.getBalance());
-      } catch (final IllegalStateException ise) {
-        if (transactionValidationParams.allowUnderpriced()) {
-          LOG.trace("Allowing account balance underflow as requested");
+      } catch (final BalanceUnderflowException bue) {
+        if (transactionValidationParams.allowUnderpricedGas()) {
+          LOG.trace("Allowing account balance underflow as requested", bue);
         } else {
-          throw ise;
+          throw bue;
         }
       }
 
@@ -347,13 +356,17 @@ public class MainnetTransactionProcessor {
         eip2930WarmAddressList.add(miningBeneficiary);
       }
 
+      // AERE AIP-27: a key replacement pays the verification of the key it names as intrinsic gas
+      final boolean rekeyAttempt =
+          AereRekeySupport.isRekeyAttempt(transaction, blockHeader.getNumber());
+      final long rekeyGas = rekeyAttempt ? AereRekeySupport.intrinsicGas(transaction) : 0L;
       final long accessListGas =
           gasCalculator.accessListGasCost(eip2930AccessListEntries.size(), accessListStorageCount);
       final long codeDelegationGas =
           gasCalculator.delegateCodeGasCost(transaction.codeDelegationListSize());
       final long intrinsicRegularGas =
           gasCalculator.transactionIntrinsicGasCost(
-              transaction, clampedAdd(accessListGas, codeDelegationGas));
+              transaction, clampedAdd(clampedAdd(accessListGas, codeDelegationGas), rekeyGas));
 
       // EIP-8037: Validate that gas limit covers both regular AND state intrinsic gas.
       // This must be checked before frame construction to reject the tx at the intrinsic level.
@@ -438,9 +451,26 @@ public class MainnetTransactionProcessor {
         @SuppressWarnings("OptionalGetWithoutIsPresent") // isContractCall tests isPresent
         final Address to = transaction.getTo().get();
         accessLocationTracker.ifPresent(t -> t.addTouchedAccount(to));
-        final Code code =
+        final Code fromAccount =
             processCodeFromAccount(
                 worldState, eip2930WarmAddressList, worldState.get(to), accessLocationTracker);
+        final Code code;
+        if (rekeyAttempt) {
+          // AERE AIP-27: the record is written in worldUpdater, which is committed only if the
+          // transaction succeeds; a refused replacement runs the INVALID opcode, so the
+          // transaction fails, its gas is used up and nothing else changes.
+          final AereRekeySupport.Verdict rekey = AereRekeySupport.judge(transaction);
+          if (rekey.ok()) {
+            worldUpdater.getAccount(senderAddress).setCode(rekey.record());
+            code = Code.EMPTY_CODE;
+          } else {
+            LOG.debug("AIP-27: key replacement by {} refused: {}", senderAddress, rekey.reason());
+            code = AereRekeySupport.REFUSED_CODE;
+          }
+        } else {
+          // AERE AIP-27: a key record (here or behind a delegation) runs as no code
+          code = AereKeyRecord.hidesCode(fromAccount) ? Code.EMPTY_CODE : fromAccount;
+        }
 
         initialFrame =
             commonMessageFrameBuilder
@@ -586,7 +616,7 @@ public class MainnetTransactionProcessor {
       if (blockHeader.getBaseFee().isPresent()) {
         final Wei baseFee = blockHeader.getBaseFee().get();
         final boolean gasPriceBelowBaseFee = transactionGasPrice.compareTo(baseFee) < 0;
-        if (transactionValidationParams.allowUnderpriced()
+        if (transactionValidationParams.allowUnderpricedGas()
             || transactionValidationParams.isPreserveCallerGasPricing()) {
           coinbaseCalculator =
               gasPriceBelowBaseFee ? (a, b, c) -> Wei.ZERO : coinbaseFeePriceCalculator;
@@ -727,6 +757,15 @@ public class MainnetTransactionProcessor {
           0,
           EMPTY_ADDRESS_SET,
           0L);
+
+      // if this happens when simulating allowing underpriced gas, then it could happen that the
+      // sender has insufficient funds for the transfer, so return invalid as a result.
+      if (re instanceof BalanceUnderflowException
+          && transactionValidationParams.allowUnderpricedGas()) {
+        return TransactionProcessingResult.invalid(
+            ValidationResult.invalid(
+                TransactionInvalidReason.INSUFFICIENT_FUNDS_FOR_TRANSFER, re.getMessage()));
+      }
 
       LOG.error("Critical Exception Processing Transaction", re);
       return TransactionProcessingResult.invalid(

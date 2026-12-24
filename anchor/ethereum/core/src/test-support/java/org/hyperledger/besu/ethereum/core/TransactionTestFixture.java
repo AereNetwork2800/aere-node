@@ -120,6 +120,7 @@ public class TransactionTestFixture {
         builder.codeDelegations(codeDelegations.orElse(List.of(CODE_DELEGATION)));
         break;
       case AERE_PQ:
+      case AERE_PQ_REKEYED:
         throw new IllegalArgumentException(
             "AIP-20 transactions need ML-DSA keys; this fixture does not create them");
     }

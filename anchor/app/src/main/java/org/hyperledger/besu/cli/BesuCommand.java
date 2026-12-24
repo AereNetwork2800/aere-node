@@ -2323,7 +2323,8 @@ public class BesuCommand implements DefaultCommandValues, Runnable {
     }
 
     if (SyncMode.FULL.equals(getDefaultSyncModeIfNotSet())
-        && DataStorageFormat.BONSAI.equals(dataStorageConfiguration.getDataStorageFormat())) {
+        && DataStorageFormat.BONSAI.equals(dataStorageConfiguration.getDataStorageFormat())
+        && !aereTrieLogsUnderFull()) {
       final PathBasedExtraStorageConfiguration pathBasedExtraStorageConfiguration =
           dataStorageConfiguration.getPathBasedExtraStorageConfiguration();
       if (pathBasedExtraStorageConfiguration.getLimitTrieLogsEnabled()) {
@@ -2353,6 +2354,39 @@ public class BesuCommand implements DefaultCommandValues, Runnable {
       }
     }
     return dataStorageConfiguration;
+  }
+
+  /** AERE D-667: the node property that keeps limit-trie-logs as configured under FULL sync. */
+  static final String AERE_TRIE_LOGS_UNDER_FULL = "aere.trieLog.limitUnderFull";
+
+  private boolean aereTrieLogsUnderFullLogged;
+
+  /**
+   * AERE D-667 (2026-12-06). Upstream forces {@code --bonsai-limit-trie-logs-enabled=false} under
+   * {@code --sync-mode=FULL} with BONSAI storage, on the assumption that a FULL-sync node wants the
+   * historic trie logs (24.6.0 changelog); the logs themselves exist to cope with reorgs before a
+   * block is final. On a QBFT chain a block is final when it is imported, so a node operator may opt
+   * in, with the node property {@code aere.trieLog.limitUnderFull=true}, to keep the option as
+   * configured (by default: pruning on, the retention of {@code --bonsai-historical-block-limit}).
+   * Any other value, or none, leaves upstream behaviour unchanged. An archive node never sets it.
+   *
+   * @return true when the opt-in property is exactly "true"
+   */
+  private boolean aereTrieLogsUnderFull() {
+    if (!"true".equals(System.getProperty(AERE_TRIE_LOGS_UNDER_FULL))) {
+      return false;
+    }
+    if (!aereTrieLogsUnderFullLogged) {
+      aereTrieLogsUnderFullLogged = true;
+      logger.info(
+          "AERE-D667: {} is kept as configured under --sync-mode={} and --data-storage-format={}"
+              + " ({}=true): QBFT blocks are final when imported",
+          PathBasedExtraStorageOptions.LIMIT_TRIE_LOGS_ENABLED,
+          SyncMode.FULL,
+          DataStorageFormat.BONSAI,
+          AERE_TRIE_LOGS_UNDER_FULL);
+    }
+    return true;
   }
 
   /**
