@@ -80,8 +80,8 @@ There is no published minimum-hardware spec sheet for AERE, so treat the
 following as **guidance, not a documented requirement**. The Foundation confirms
 final sizing on application.
 
-- The node is configured with a **4 GB JVM heap** (`-Xmx4g`), matching the live
-  validators. Give the host meaningful headroom above that. A reasonable
+- The kit starts the node with a **4 GB JVM heap** (`-Xmx4g`). Give the host
+  meaningful headroom above that. A reasonable
   starting point is **4 vCPU, 8 GB RAM, NVMe SSD**, but confirm on application.
 - **A CPU with SHA hardware instructions** (x86 SHA-NI, or the ARMv8 SHA2 extension). A validator signs
   an SLH-DSA-SHA2-128s seal on the consensus thread at the parent of every anchor block; measured on
