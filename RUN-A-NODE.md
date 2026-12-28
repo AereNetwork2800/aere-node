@@ -520,6 +520,15 @@ file, apart from the licence notices and the source comments that the patch mess
 the distribution has 3,677 classes, none of them with different code from the
 distribution of the validators (javap of every class whose bytes differ).
 
+## Patch 0016: for a validator admitted after the v3 key height (2026-12-28)
+
+From the height in `aere.pq.registryV3.keysFrom`, the keys that verify a seal come from the v3 registry epoch in force. Three
+places in the client still asked the older registries, which hold no row for a validator admitted later: such a node refused
+to start. `patches/0016-aere-pq-validator-admitted-after-key-height.patch` makes the epoch in force answer.
+`run-node.sh` applies it only with `--new-validator`, which `testnet/run-testnet-node.sh --validator` passes. The change is local
+to the node that starts and needs no activation height. The validators of chain 2800 are in the older registries, so they do not
+need it; their distribution, described in the section above, does not carry it at this date.
+
 ## Sizing the JVM heap: bigger is not faster
 
 Measured 2026-09-06 on one machine, one database and one chain, syncing chain 2800 from genesis in a

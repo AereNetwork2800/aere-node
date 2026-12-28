@@ -3,7 +3,7 @@
 # run-testnet-node.sh - follow the Aere Network public testnet (chain 28001) from block 0 with the node this
 #                       repository builds, the same binary that follows chain 2800.
 #
-# It holds no key and signs nothing. It checks the genesis, the registries and the options against SHA256SUMS,
+# Without --validator it holds no key and signs nothing. It checks the genesis, the registries and the options against SHA256SUMS,
 # builds the node with ../run-node.sh --no-start, and starts a full sync that verifies
 # every block, the post-quantum certificates included.
 #
@@ -18,12 +18,15 @@
 #   --rpc-port <n>       JSON-RPC port, on 127.0.0.1 only. Default: 8545.
 #   --full-threshold     Judge anchor certificates at the network's own seal threshold (use it once the node has
 #                        reached the head: see README.md, "After the first sync").
+#   --validator          Run as an ADMITTED validator: also load your two key files and emit post-quantum seals.
+#                        Only after we confirm that your row is in a published registry epoch (README.md, section 3).
+#   --keys-dir <dir>     Where validator-keys.sh wrote the two key files. Default: ~/.aere-validator/keys
 #   --dry-run            Verify the files and print the command, then stop.
 #   -h | --help          Print this help and exit.
 #
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DATA="$HERE/testnet-data"; BESU=""; BUILD="$HERE/../.besu-build"; P2P=30303; RPC=8545; CEILING=1; DRY=0
+DATA="$HERE/testnet-data"; BESU=""; BUILD="$HERE/../.besu-build"; P2P=30303; RPC=8545; CEILING=1; DRY=0; VALIDATOR=0; KEYS=~/.aere-validator/keys
 die() { printf 'FATAL: %s\n' "$*" >&2; exit 1; }
 need() { [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"; }
 while [ $# -gt 0 ]; do
@@ -34,6 +37,8 @@ while [ $# -gt 0 ]; do
     --p2p-port) need "$@"; P2P="$2"; shift 2 ;;
     --rpc-port) need "$@"; RPC="$2"; shift 2 ;;
     --full-threshold) CEILING=""; shift ;;
+    --validator) VALIDATOR=1; shift ;;
+    --keys-dir) need "$@"; KEYS="$2"; shift 2 ;;
     --dry-run) DRY=1; shift ;;
     -h|--help) awk 'NR>=2 && /^#/{sub(/^# ?/,"");print;next} NR>=2{exit}' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) die "unknown option: $1 (try --help)" ;;
@@ -43,18 +48,33 @@ for v in "$P2P" "$RPC"; do case "$v" in ''|*[!0-9]*) die "a port must be a numbe
 
 # 1. the files are the published ones
 ( cd "$HERE" && sha256sum -c --quiet SHA256SUMS ) || die "a file does not match SHA256SUMS; refusing to run"
-[ "$(grep -c . "$HERE/SHA256SUMS")" -ge 9 ] || die "SHA256SUMS lists too few files; refusing to run"
+[ "$(grep -c . "$HERE/SHA256SUMS")" -ge 11 ] || die "SHA256SUMS lists too few files; refusing to run"
 echo "files: $(grep -c . "$HERE/SHA256SUMS") verified against SHA256SUMS"
 
 # 2. the node (../run-node.sh rebuilds only when the patch series of this repository changed since the last build)
 if [ -z "$BESU" ]; then
-  [ "$DRY" = 1 ] || bash "$HERE/../run-node.sh" --no-start --build-dir "$BUILD"
+  [ "$DRY" = 1 ] || bash "$HERE/../run-node.sh" --no-start --build-dir "$BUILD" $([ "$VALIDATOR" = 1 ] && echo --new-validator)
   BESU="$BUILD/build/install/besu/bin/besu"
 fi
 [ "$DRY" = 1 ] || [ -x "$BESU" ] || die "no built node found (${BESU:-none}); pass --besu <path to bin/besu>"
 
 # 3. the options of the running network, with the paths of this directory
 OPTS="$(sed -e "s#@GENESIS@#$HERE/genesis.json#g" -e "s#@REGISTRIES@#$HERE/registries#g" "$HERE/options.txt" | tr '\n' ' ')"
+if [ "$VALIDATOR" = 1 ]; then
+  # A validator judges at the full threshold, signs with the identity its candidacy named, and seals from the heights
+  # the running validators use. Each check below is a way in which a node would start and stay silent, or be refused.
+  mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1" 2>/dev/null; }
+  CEILING=""; FK="$KEYS/falcon-512.key"; SK="$KEYS/slh-dsa-sha2-128s.key"
+  [ -s "$DATA/key" ] || die "$DATA/key is missing: a validator starts on the data directory its candidacy was made with (--data-path)"
+  for k in "$FK" "$SK" "$DATA/key"; do
+    [ -s "$k" ] || die "$k is missing; run ../validator/validator-keys.sh first, or pass --keys-dir"
+    case "$(mode_of "$k")" in 600|400) ;; *) die "$k must be readable by its owner only. Run: chmod 600 '$k'" ;; esac
+  done
+  case "$FK$SK$DATA" in *[[:space:]]*) die "the key and data paths must not contain spaces" ;; esac
+  # the validators' values replace the reader's (their own seal cap), and add the heights from which they emit
+  while IFS= read -r l; do [ -n "$l" ] || continue; name="${l%%=*}="; keep=""; for o in $OPTS; do case "$o" in "$name"*) ;; *) keep="$keep$o " ;; esac; done; OPTS="$keep$l "; done < "$HERE/validator-options.txt"
+  OPTS="$OPTS-Daere.falcon.key=$FK -Daere.pq.hybrid.key.slh-dsa-sha2-128s=$SK "
+fi
 [ -n "$CEILING" ] && OPTS="$OPTS-Daere.pq.anchor.minSealsCeiling=$CEILING"
 export BESU_OPTS="-Xmx${AERE_TESTNET_HEAP:-1500m} $OPTS"
 BOOT="$(paste -sd, "$HERE/bootnodes.txt")"
@@ -67,6 +87,6 @@ CMD=("$BESU" --genesis-file="$HERE/genesis.json" --data-path="$DATA" --network-i
   --bootnodes="$BOOT" --static-nodes-file="$DATA/static-nodes.json" --p2p-port="$P2P"
   --rpc-http-enabled --rpc-http-host=127.0.0.1 --rpc-http-port="$RPC" --rpc-http-api=ETH,NET,WEB3,QBFT
   --min-gas-price=0)
-echo "chain 28001, data $DATA, rpc http://127.0.0.1:$RPC, seal threshold $([ -n "$CEILING" ] && echo "lowered to $CEILING for the first sync" || echo "the network's own")"
+echo "chain 28001, $([ "$VALIDATOR" = 1 ] && echo "VALIDATOR with the keys in $KEYS" || echo "following, no key"), data $DATA, rpc http://127.0.0.1:$RPC, seal threshold $([ -n "$CEILING" ] && echo "lowered to $CEILING for the first sync" || echo "the network's own")"
 if [ "$DRY" = 1 ]; then printf '%s\n' "$BESU_OPTS" | tr ' ' '\n'; printf '%s\n' "${CMD[@]}"; exit 0; fi
 exec "${CMD[@]}"

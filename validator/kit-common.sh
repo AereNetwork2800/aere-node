@@ -49,7 +49,11 @@ kit_find_lib() {
     | while read -r p; do printf '%s %s\n' "$(sha256_of "$BUNDLE_DIR/patches/$p" < /dev/null)" "$p"; done || true)"
   [ -n "$want" ] || die "cannot read the patch list from run-node.sh"
   got="$(cat "$b/.aere-patchset" 2>/dev/null || true)"
-  [ "$got" = "$want" ] || die "the build at $b was not made from this bundle's patch series (or the marker .aere-patchset is missing).
+  # the same series followed by the patches of --new-validator is the other build this bundle publishes
+  local more
+  more="$(sed -n '/^NEW_VALIDATOR_PATCHES=(/,/^)/p' "$BUNDLE_DIR/run-node.sh" | grep -oE '"[0-9]{4}-[A-Za-z0-9._-]+\.patch"' | tr -d '"' \
+    | while read -r p; do printf '%s %s\n' "$(sha256_of "$BUNDLE_DIR/patches/$p" < /dev/null)" "$p"; done || true)"
+  [ "$got" = "$want" ] || { [ -n "$more" ] && [ "$got" = "$want"$'\n'"$more" ]; } || die "the build at $b was not made from this bundle's patch series (or the marker .aere-patchset is missing).
   Rebuild with: ./run-node.sh --no-start --rebuild"
   ok "build from the published patch series: $LIB"
   local u

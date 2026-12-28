@@ -26,6 +26,7 @@
 #   --sync-min-peers <n> Minimum peers before full sync starts. Default: Besu's default (5). Lower it
 #                        (e.g. 1) on a young network where few public peers are reachable.
 #   --rebuild            Force a rebuild even if a built node is already present.
+#   --new-validator      Also apply patch 0016, for a node admitted as a validator (testnet/README.md, section 3).
 #   --no-start           Do everything up to and including the build, then stop. Does not start the node.
 #   -h | --help          Print this help and exit.
 #
@@ -59,6 +60,11 @@ PATCHES=(
   "0013-aere-pq-fleet-2m-upstream-fixes.patch"
   "0014-aere-pq-fleet-2o-upstream-fixes.patch"
   "0015-aere-pq-fleet-2r-rekey-and-upstream-fixes.patch"
+)
+# Applied after the others with --new-validator, and only then: the patches a validator admitted after the network's v3 key
+# height needs to start with its own keys. A node that follows the chain does not need them.
+NEW_VALIDATOR_PATCHES=(
+  "0016-aere-pq-validator-admitted-after-key-height.patch"
 )
 
 # --- locate self -------------------------------------------------------------------------------
@@ -99,6 +105,7 @@ while [ $# -gt 0 ]; do
     --sync-min-peers) SYNC_MIN_PEERS="${2:-}"; shift 2 ;;
     --rebuild)   REBUILD=1; shift ;;
     --no-start)  NO_START=1; shift ;;
+    --new-validator) PATCHES+=("${NEW_VALIDATOR_PATCHES[@]}"); shift ;;
     -h|--help)   usage ;;
     *) die "unknown argument: $1 (try --help)" ;;
   esac

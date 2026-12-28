@@ -39,6 +39,7 @@ does not apply cleanly on this base": pull the repository first. A build made fr
 | --- | --- |
 | `genesis.json` | The genesis of chain 28001 that the running nodes use |
 | `options.txt` | The options of the running network: the heights at which each rule starts, the pins of the registries |
+| `validator-options.txt` | What the running validators set on top of them, used only with `--validator` |
 | `registries/` | The validators' public keys, one file per epoch |
 | `bootnodes.txt` | Two public peers |
 | `SHA256SUMS` | The digests the script checks before it starts |
@@ -61,8 +62,28 @@ subject "testnet validator" and the public address of your node. Then:
    ```
 
 3. You send back the candidacy file. It holds public keys and the signatures that prove you hold the private
-   ones. We verify it and publish the new epoch, and every node loads it.
-4. The current validators vote you in, and your node starts proposing and sealing blocks.
+   ones. We verify it and publish the new registry epoch in this repository, together with the height at which
+   it starts.
+4. Before that height, with your node at the head, pull the repository and restart your node as a validator.
+   Go straight to `--validator`: the new epoch holds your row, and a node that finds its own row there without
+   the keys of that row refuses to start (`AERE-PQC-KEY-NEXT-02`).
+
+   ```bash
+   ./run-testnet-node.sh --validator --data-path testnet-data      # keys from ~/.aere-validator/keys, or --keys-dir
+   ```
+
+   It loads your two key files and the heights from which the running validators emit post-quantum seals
+   (`validator-options.txt`). It refuses to start if a key is missing or readable by others.
+
+   Two lines in the log at start show that both keys are loaded, each with your index in the registry:
+   `AERE PQC KEY-ADDR: this node holds Falcon key index N` and `AERE HIBRID: the slh-dsa-sha2-128s key of
+   validator index N is not in the older registry`. The first one is marked WARN. Both are expected for a new
+   validator: its row exists only in the newest epoch.
+5. Tell us it is running. We check that it is connected and at the head, and only then do the current validators
+   vote you in. The order matters: a validator voted in before its keys are loaded stays silent, and the network
+   loses a round every time its turn comes.
+
+If the node refuses to start and the log names a code (`AERE-PQC-...`), send us that line. It holds no secret.
 
 You can leave whenever you like: tell us, and the same kind of vote removes your node.
 

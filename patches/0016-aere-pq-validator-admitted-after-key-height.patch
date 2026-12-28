@@ -1,0 +1,386 @@
+From da73b50809060b7ac8754c2753f836fdfb4b38be Mon Sep 17 00:00:00 2001
+From: Aere Network <node@aere.network>
+Date: Mon, 28 Dec 2026 11:56:24 +0200
+Subject: [PATCH] Aere Network: a validator admitted after the v3 key height
+ can start and seal
+
+AERE patch: the delta on top of patch 0015 that lets a validator admitted after the network's
+v3 key height (aere.pq.registryV3.keysFrom) start with its own keys and attach its seals.
+
+Why this patch exists: from that height the keys that verify a seal come from the v3 registry
+epoch in force. Three places in this client still asked the older registries, which hold no row
+for a validator admitted later, or hold, under the same index, the row of one that has left:
+
+- the load of the local SLH-DSA key refused to start (AERE-PQC-HYBRID-CONF-05);
+- the guard that binds a local Falcon key to its machine refused an index the older manifest
+  binds to a validator that has left (AERE-PQC-KEY-ADDR-01);
+- the gate that arms the attachment of the Falcon seal asked for the address of the local index in
+  the older manifest, and without it kept the seals of that node off.
+
+What it changes: from the v3 key height the epoch in force answers these questions, and
+AERE-PQC-KEY-NEXT-02 still refuses a node that does not hold the keys of its own row. Below that
+height, and on a node where it is not set, nothing changes. The change is local to the node that
+starts: it does not change which blocks or messages are valid, so it needs no activation height,
+and a node that is already a validator is not affected.
+
+Tests: AereAdmittedAfterHkTest (6), each case with its negative.
+
+Licence notices (Apache License 2.0, section 4(b)): this patch changes no upstream source file.
+The two source files it changes are Aere Network's own, added by patch 0003, and the test is new.
+---
+ .../common/bft/FalconSealSupport.java         |  54 ++++++
+ .../common/bft/HybridSealSupport.java         |  35 +++-
+ .../common/bft/AereAdmittedAfterHkTest.java   | 172 ++++++++++++++++++
+ 3 files changed, 253 insertions(+), 8 deletions(-)
+ create mode 100755 consensus/common/src/test/java/org/hyperledger/besu/consensus/common/bft/AereAdmittedAfterHkTest.java
+
+diff --git a/consensus/common/src/main/java/org/hyperledger/besu/consensus/common/bft/FalconSealSupport.java b/consensus/common/src/main/java/org/hyperledger/besu/consensus/common/bft/FalconSealSupport.java
+index 765601802c..0d3b047a61 100755
+--- a/consensus/common/src/main/java/org/hyperledger/besu/consensus/common/bft/FalconSealSupport.java
++++ b/consensus/common/src/main/java/org/hyperledger/besu/consensus/common/bft/FalconSealSupport.java
+@@ -2860,6 +2860,21 @@ public final class FalconSealSupport {
+           bound);
+       return;
+     }
++    // AERE (2026-12-28, a validator admitted after H_k): an index the manifest gave to a validator that has left is reused by the
++    // v3 epochs. The mistake this guard exists for is a machine handed the key the manifest holds at that index; a key that is NOT
++    // that one is judged by AERE-PQC-KEY-NEXT-02 against the rows of the v3 epochs, when this node reads its keys from them.
++    final FalconPublicKeyParameters listed = registry.get(localIndex);
++    if (judgedByTheV3Epochs(
++        listed == null ? null : listed.getH(),
++        localPrivateKey.getPublicKey(),
++        System.getProperty(AerePqIdentity.PROPERTY_KEYS_FROM))) {
++      LOG.warn(
++          "AERE PQC KEY-ADDR: the manifest binds index {} to {} with another key, so that row belongs to a validator from before "
++              + "this node was admitted; the local key is judged against the v3 epochs instead (AERE-PQC-KEY-NEXT-02).",
++          localIndex,
++          bound);
++      return;
++    }
+     throw new ActivationConfigException(
+         ActivationConfigException.Kind.UNSAFE,
+         "AERE-PQC-KEY-ADDR-01",
+@@ -2888,6 +2903,30 @@ public final class FalconSealSupport {
+             + "(VerificaPotrivireaCheilor) before starting.");
+   }
+ 
++  /**
++   * AERE (2026-12-28): whether the v3 epoch in force at a height answers for this node, i.e. holds the row of one of its keys.
++   *
++   * @param blockNumber the height
++   * @param localIndexAt the index this node signs as at a height, or -1
++   * @return true from H_k when the epoch in force holds a row of this node
++   */
++  static boolean v3RowAnswersFor(
++      final long blockNumber, final java.util.function.LongToIntFunction localIndexAt) {
++    return AerePqIdentity.keysFromV3(blockNumber) && localIndexAt.applyAsInt(blockNumber) >= 0;
++  }
++
++  /**
++   * AERE (2026-12-28): whether a local Falcon key whose index the manifest binds to another address is left to the v3 guard.
++   *
++   * @param listed the key the manifest holds at that index, or null
++   * @param local the public key of the local key
++   * @param keysFrom the configured H_k, or null
++   * @return true only when H_k is configured and the manifest holds a DIFFERENT key at that index
++   */
++  static boolean judgedByTheV3Epochs(final byte[] listed, final byte[] local, final String keysFrom) {
++    return keysFrom != null && !keysFrom.isBlank() && listed != null && !java.util.Arrays.equals(listed, local);
++  }
++
+   /**
+    * D2 HARDENING (a). THIS NODE's own signing identity, which is the one place in the stack that
+    * legitimately has no height.
+@@ -3536,6 +3575,21 @@ public final class FalconSealSupport {
+     // which refuses to start a node whose armed threshold is above what the fleet is guaranteed to
+     // produce (AERE-PQC-CFG-UNSAFE-08), and it is measured in PqForkThresholdReachabilityTest.
+     if (localIndex < 0 || indexToAddress.get(localIndex) == null) {
++      // AERE (2026-12-28, a validator admitted after H_k): from H_k every verifier resolves the signer of a seal through the v3
++      // epoch in force, and a validator admitted after H_k has no row in the anchored manifest. Asking only the manifest kept
++      // the seals of exactly that node off for good: a member of the set none of whose messages count. The same local question
++      // is asked of the registry the verifiers read: does the epoch in force hold the row of a key of this node?
++      if (v3RowAnswersFor(blockNumber, this::localIndexAt)) {
++        if (loggedAttachmentOn.compareAndSet(false, true)) {
++          LOG.info(
++              "AERE PQC: seal ATTACHMENT ARMED at block {} (attachBlock={}) through row {} of the v3 epoch in force; the "
++                  + "anchored manifest does not list this node, which was admitted after it.",
++              blockNumber,
++              attachBlock,
++              localIndexAt(blockNumber));
++        }
++        return true;
++      }
+       if (loggedCoverageBlocked.compareAndSet(false, true)) {
+         LOG.error(
+             "AERE PQC: attachment height {} reached at block {} but the anchored registry does not "
+diff --git a/consensus/common/src/main/java/org/hyperledger/besu/consensus/common/bft/HybridSealSupport.java b/consensus/common/src/main/java/org/hyperledger/besu/consensus/common/bft/HybridSealSupport.java
+index d267ac6287..88f3af9fda 100755
+--- a/consensus/common/src/main/java/org/hyperledger/besu/consensus/common/bft/HybridSealSupport.java
++++ b/consensus/common/src/main/java/org/hyperledger/besu/consensus/common/bft/HybridSealSupport.java
+@@ -16,7 +16,9 @@
+  *   CONF-05  the local key does not bind: index outside the registry, scheme unknown to the
+  *            schedule, index different from the local Falcon index, or the probe signature does
+  *            not verify against the public key the registry holds (the loader's positive
+- *            control: a key that fails its own probe must not boot a node that believes itself armed)
++ *            control: a key that fails its own probe must not boot a node that believes itself armed);
++ *            with aere.pq.registryV3.keysFrom set, a key this registry does not know is held for the v3 epochs
++ *            instead, and AERE-PQC-KEY-NEXT-02 judges it (a validator admitted after that height)
+  *
+  * A mistyped comma does NOT silently boot the node disarmed: the anchor loader's lesson.
+  */
+@@ -213,6 +215,8 @@ public final class HybridSealSupport {
+ 
+     // Local private keys, one file per non-Falcon scheme the schedule ever names.
+     final Map<String, SealScheme.PrivateHandle> keys = new HashMap<>();
++    // keys that belong to v3 epochs only (AIP-22 stage 3b-ii next keys, and the base key of a validator admitted after H_k)
++    final Map<String, java.util.List<SealScheme.PrivateHandle>> next = new HashMap<>();
+     Integer boundIndex = null;
+     for (final SealScheme scheme : SealSchemes.all()) {
+       if (scheme.id().equals(SealSchemes.FALCON_512.id())) {
+@@ -246,14 +250,29 @@ public final class HybridSealSupport {
+       // PUBLIC key the registry holds for this index. A key that fails it must not boot a
+       // node that believes itself armed.
+       final Optional<byte[]> pub = registry.publicKey(index, scheme.id());
++      final byte[] probe = ("AERE-HYBRID-KEY-PROBE:" + index).getBytes(StandardCharsets.UTF_8);
++      final Optional<byte[]> sig = scheme.sign(handle, probe);
++      final boolean listed = pub.isPresent() && sig.isPresent() && scheme.verifyRaw(pub.get(), probe, sig.get());
++      // AERE (2026-12-28, a validator admitted after H_k): this registry stopped being a source of keys at H_k, so it has no row for
++      // a later validator, or holds one of a validator that left under the same index. When the node reads its keys from the v3
++      // epochs, a key this registry does not know is held for them, and AERE-PQC-KEY-NEXT-02 refuses it unless it is the key of
++      // this node's row there. Without H_k nothing changes: the refusals below stand.
++      final String keysFrom = reader.property(AerePqIdentity.PROPERTY_KEYS_FROM);
++      if (!listed && sig.isPresent() && keysFrom != null && !keysFrom.isBlank()) {
++        next.computeIfAbsent(scheme.id(), x -> new java.util.ArrayList<>()).add(handle);
++        LOG.info(
++            "AERE HIBRID: the {} key of validator index {} is not in the older registry; it is held for the v3 epochs and judged"
++                + " against this node's row there",
++            scheme.id(),
++            index);
++        continue;
++      }
+       if (pub.isEmpty()) {
+         throw new IllegalStateException(
+             "AERE-PQC-HYBRID-CONF-05: the registry holds no " + scheme.id() + " key for index "
+                 + index + " (from '" + keyPath + "')");
+       }
+-      final byte[] probe = ("AERE-HYBRID-KEY-PROBE:" + index).getBytes(StandardCharsets.UTF_8);
+-      final Optional<byte[]> sig = scheme.sign(handle, probe);
+-      if (sig.isEmpty() || !scheme.verifyRaw(pub.get(), probe, sig.get())) {
++      if (!listed) {
+         throw new IllegalStateException(
+             "AERE-PQC-HYBRID-CONF-05: the local " + scheme.id() + " key at index " + index
+                 + " does NOT verify against the registry's public key. Wrong key, wrong index,"
+@@ -275,7 +294,7 @@ public final class HybridSealSupport {
+ 
+     // AERE AIP-22 stage 3b-ii: this node's NEXT keys per scheme (aere.pq.hybrid.key.<scheme>.next, comma list, same file
+     // format). They belong to later v3 epochs, so no registry probe here: the startup guard checks each against its v3 row.
+-    final Map<String, java.util.List<SealScheme.PrivateHandle>> next = new HashMap<>();
++    // (the map is declared above, beside the base keys)
+     for (final SealScheme scheme : SealSchemes.all()) {
+       if (scheme.id().equals(SealSchemes.FALCON_512.id())) {
+         continue;
+@@ -302,7 +321,7 @@ public final class HybridSealSupport {
+       }
+     }
+ 
+-    if (attachFrom != HybridSealProducer.NEVER && keys.isEmpty()) {
++    if (attachFrom != HybridSealProducer.NEVER && keys.isEmpty() && next.isEmpty()) {
+       throw new IllegalStateException(
+           "AERE-PQC-HYBRID-CONF-04: emission is armed from " + attachFrom + " but this node"
+               + " holds no local hybrid key (" + PROPERTY_KEY_PREFIX + "<scheme> unset)."
+@@ -310,12 +329,12 @@ public final class HybridSealSupport {
+     }
+ 
+     final HybridSealProducer producer =
+-        keys.isEmpty()
++        keys.isEmpty() && next.isEmpty()
+             ? HybridSealProducer.disarmed()
+             : new HybridSealProducer(
+                 attachFrom,
+                 schedule,
+-                boundIndex,
++                boundIndex == null ? -1 : boundIndex,
+                 keys,
+                 anchorConfig.anchorBlock(),
+                 next,
+diff --git a/consensus/common/src/test/java/org/hyperledger/besu/consensus/common/bft/AereAdmittedAfterHkTest.java b/consensus/common/src/test/java/org/hyperledger/besu/consensus/common/bft/AereAdmittedAfterHkTest.java
+new file mode 100755
+index 0000000000..9f269b6866
+--- /dev/null
++++ b/consensus/common/src/test/java/org/hyperledger/besu/consensus/common/bft/AereAdmittedAfterHkTest.java
+@@ -0,0 +1,172 @@
++/*
++ * AERE (2026-12-28): a validator admitted AFTER H_k, the height from which keys are read from the v3 epochs. The older registries (the
++ * anchored manifest, the hybrid registry) stopped being a source of keys at H_k, so they have no row for it, or hold under its index the
++ * row of a validator that left. What must hold: such a node loads its SLH-DSA key and seals from its row of the v3 epoch, and its Falcon
++ * seal attachment is armed there; and, each with its negative, nothing changes for a node without H_k, below H_k, or holding a key
++ * that no row of the epoch carries.
++ */
++package org.hyperledger.besu.consensus.common.bft;
++
++import static org.assertj.core.api.Assertions.assertThat;
++import static org.assertj.core.api.Assertions.assertThatThrownBy;
++
++import java.io.IOException;
++import java.nio.charset.StandardCharsets;
++import java.util.HashMap;
++import java.util.List;
++import java.util.Map;
++import java.util.TreeMap;
++import java.util.function.LongToIntFunction;
++
++import org.apache.tuweni.bytes.Bytes;
++import org.junit.jupiter.api.AfterEach;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++
++public class AereAdmittedAfterHkTest {
++
++  private static final String SLH = "slh-dsa-sha2-128s";
++  private static final long H_K = 1000L;
++  private PqRegistryV3Test.Proba v0;
++  private PqRegistryV3Test.Proba v1;
++  private PqRegistryV3Test.Proba left;
++  private PqRegistryV3Test.Proba admitted;
++
++  /** Properties and files in memory. */
++  private static final class Reader implements HybridSealSupport.ConfigReader {
++    final Map<String, String> props = new HashMap<>();
++    final Map<String, String> files = new HashMap<>();
++
++    @Override
++    public String property(final String name) {
++      return props.get(name);
++    }
++
++    @Override
++    public String environment(final String name) {
++      return null;
++    }
++
++    @Override
++    public byte[] file(final String path) throws IOException {
++      final String s = files.get(path);
++      if (s == null) {
++        throw new IOException("no such file: " + path);
++      }
++      return s.getBytes(StandardCharsets.UTF_8);
++    }
++  }
++
++  @BeforeEach
++  public void build() {
++    v0 = PqRegistryV3Test.proba();
++    v1 = PqRegistryV3Test.proba();
++    left = PqRegistryV3Test.proba();
++    admitted = PqRegistryV3Test.proba();
++    final var rows = new java.util.ArrayList<com.fasterxml.jackson.databind.node.ObjectNode>();
++    int i = 0;
++    for (final PqRegistryV3Test.Proba p : List.of(v0, v1, admitted)) {
++      final var d = new PqRegistryV3Test.Draft(PqRegistryV3.idOf(p.falconStd()), PqRegistryV3Test.both(p), p);
++      rows.add(PqRegistryV3Test.rowJson(H_K, 3, i++, d, true, false));
++    }
++    final PqRegistryV3.Registry e =
++        PqRegistryV3.load(
++            PqRegistryV3Test.manifest(H_K, List.copyOf(rows)), PqRegistryV3Test.CHAIN, List.of("falcon-512", SLH), null, true);
++    final TreeMap<Long, PqRegistryV3.Registry> epochs = new TreeMap<>();
++    epochs.put(H_K, e);
++    AerePqIdentity.uninstall();
++    AerePqIdentity.install(new AerePqIdentity.Config(H_K, epochs, H_K));
++  }
++
++  @AfterEach
++  public void disarm() {
++    AerePqIdentity.uninstall();
++  }
++
++  private Reader node(final PqRegistryV3Test.Proba key, final int index, final List<PqRegistryV3Test.Proba> older, final boolean hk) {
++    final Reader r = new Reader();
++    r.props.put(HybridSealSupport.PROPERTY_SCHEDULE, "0:falcon-512+" + SLH);
++    r.props.put(HybridSealSupport.PROPERTY_REGISTRY, "/older");
++    r.props.put(HybridSealSupport.PROPERTY_ATTACH_BLOCK, "0");
++    r.props.put(HybridSealSupport.PROPERTY_KEY_PREFIX + SLH, "/key");
++    if (hk) {
++      r.props.put(AerePqIdentity.PROPERTY_KEYS_FROM, Long.toString(H_K));
++    }
++    final StringBuilder s = new StringBuilder("formatVersion=" + HybridSignerRegistry.FORMAT_VERSION + "\nchainId=2800\ncount=" + older.size() + "\n");
++    for (int i = 0; i < older.size(); i++) {
++      s.append(i).append(".addr=0x").append(String.format("%02x", 0xd0 + i).repeat(20)).append('\n');
++      s.append(i).append(".key.").append(SLH).append('=').append(Bytes.wrap(older.get(i).slh().publicRegistryForm()).toHexString()).append('\n');
++    }
++    r.files.put("/older", s.toString());
++    r.files.put(
++        "/key",
++        "index=" + index + "\nsk=" + Bytes.wrap(SealSchemes.SLH_DSA_128S.serializePrivateKey(key.slh().privateKey()).orElseThrow()).toHexString() + "\n");
++    return r;
++  }
++
++  @Test
++  public void aNewIndexTheOlderRegistryDoesNotHaveLoads() {
++    final HybridSealSupport s = HybridSealSupport.load(node(admitted, 2, List.of(v0, v1), true));
++    assertThat(s.producer().attachmentArmedAt(H_K)).isTrue();
++  }
++
++  @Test
++  public void anIndexTheOlderRegistryGaveToAValidatorThatLeftLoads() {
++    final HybridSealSupport s = HybridSealSupport.load(node(admitted, 2, List.of(v0, v1, left), true));
++    assertThat(s.producer().attachmentArmedAt(H_K)).isTrue();
++  }
++
++  @Test
++  public void withoutHkBothAreRefusedAsBefore() {
++    assertThatThrownBy(() -> HybridSealSupport.load(node(admitted, 2, List.of(v0, v1), false)))
++        .hasMessageContaining("AERE-PQC-HYBRID-CONF-05")
++        .hasMessageContaining("holds no");
++    assertThatThrownBy(() -> HybridSealSupport.load(node(admitted, 2, List.of(v0, v1, left), false)))
++        .hasMessageContaining("AERE-PQC-HYBRID-CONF-05")
++        .hasMessageContaining("does NOT verify");
++  }
++
++  @Test
++  public void theKeyHeldForTheEpochsSealsAtItsRowAndAKeyOfNoRowSealsNothing() {
++    final Bytes msg = Bytes.wrap("AERE-TEST-COMMIT".getBytes(StandardCharsets.UTF_8));
++    final LongToIntFunction at2 = h -> h >= H_K ? 2 : -1;
++    final PqSchemeSchedule schedule = PqSchemeSchedule.parse("0:falcon-512+" + SLH);
++    final HybridSealProducer good =
++        new HybridSealProducer(0L, schedule, -1, Map.of(), 0L, Map.of(SLH, List.of(admitted.slh().privateKey())), at2);
++    final List<SchemeSeal> seals = good.sealsFor(H_K, msg);
++    assertThat(seals).hasSize(1);
++    assertThat(seals.get(0).getValidatorIndex()).isEqualTo(2);
++    assertThat(
++            SealSchemes.SLH_DSA_128S.verifyRaw(
++                admitted.slh().publicRegistryForm(), msg.toArrayUnsafe(), seals.get(0).getSignature().toArrayUnsafe()))
++        .isTrue();
++    assertThat(good.sealsFor(H_K - 1, msg)).isEmpty();
++    final HybridSealProducer wrong =
++        new HybridSealProducer(0L, schedule, -1, Map.of(), 0L, Map.of(SLH, List.of(left.slh().privateKey())), at2);
++    assertThat(wrong.sealsFor(H_K, msg)).isEmpty();
++  }
++
++  @Test
++  public void theAttachmentGateReadsTheRowOfTheEpochFromHkOnly() {
++    final LongToIntFunction mine =
++        h -> AerePqIdentity.v3IndexOfKey(h, "falcon-512", admitted.falcon().publicRegistryForm()).orElse(-1);
++    final LongToIntFunction noRow =
++        h -> AerePqIdentity.v3IndexOfKey(h, "falcon-512", left.falcon().publicRegistryForm()).orElse(-1);
++    assertThat(FalconSealSupport.v3RowAnswersFor(H_K, mine)).isTrue();
++    assertThat(FalconSealSupport.v3RowAnswersFor(H_K - 1, h -> 2)).isFalse();
++    assertThat(FalconSealSupport.v3RowAnswersFor(H_K, noRow)).isFalse();
++    AerePqIdentity.uninstall();
++    assertThat(FalconSealSupport.v3RowAnswersFor(H_K, h -> 2)).isFalse();
++  }
++
++  @Test
++  public void aMachineHandedTheKeyTheManifestListsThereIsStillRefused() {
++    final byte[] listed = left.falcon().publicRegistryForm();
++    final byte[] own = admitted.falcon().publicRegistryForm();
++    assertThat(FalconSealSupport.judgedByTheV3Epochs(listed, own, "1000")).isTrue();
++    assertThat(FalconSealSupport.judgedByTheV3Epochs(listed, listed.clone(), "1000")).isFalse();
++    assertThat(FalconSealSupport.judgedByTheV3Epochs(listed, own, null)).isFalse();
++    assertThat(FalconSealSupport.judgedByTheV3Epochs(listed, own, " ")).isFalse();
++    assertThat(FalconSealSupport.judgedByTheV3Epochs(null, own, "1000")).isFalse();
++  }
++}
+-- 
+2.43.0
+

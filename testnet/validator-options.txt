@@ -1,0 +1,5 @@
+-Daere.pq.anchor.maxSeals=5
+-Daere.pq.hybrid.attachBlock=166000
+-Daere.pq.preparePq.attachBlock=200
+-Daere.pq.proposalPq.attachBlock=200
+-Daere.pq.roundChangePq.attachBlock=200
