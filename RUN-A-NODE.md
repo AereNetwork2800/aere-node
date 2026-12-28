@@ -24,7 +24,9 @@ starts a full node syncing chain 2800 from block 0:
 
 That is the whole setup. The script is deterministic and idempotent: it refuses to run if the
 genesis or the registries do not match their published sha256, it re-uses a build it already made,
-and re-running it re-applies nothing and rebuilds nothing. It holds no key and signs nothing. It
+and re-running it re-applies nothing and rebuilds nothing. (Corrected 2026-12-28: until that date a second run stopped
+with "patch does not apply cleanly on this base" and asked for a fresh build. If you saw that, pull this repository and
+run the script again: a build made from the same patches is kept.) It holds no key and signs nothing. It
 configures a node that VALIDATES chain 2800, including the post-quantum certificate anchor, but does
 not PRODUCE seals; producing seals needs a validator Falcon key, which is not in this repository and
 is not required to follow the chain.

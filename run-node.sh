@@ -181,29 +181,66 @@ HEAD_NOW="$(git -C "$BUILD_DIR" rev-parse HEAD)"
 Delete $BUILD_DIR and re-run to get a pristine base."
 ok "at base commit $BASE_COMMIT"
 
-apply_patch() {
-  local patch="$SCRIPT_DIR/patches/$1"
-  [ -f "$patch" ] || die "patch not found: $patch"
-  # already applied? (reverse-apply check succeeds only if the change is present)
-  if git -C "$BUILD_DIR" apply --reverse --check "$patch" >/dev/null 2>&1; then
-    ok "already applied: $1"
-    return 0
-  fi
-  # will it apply cleanly? fail loudly if the base moved under it.
-  git -C "$BUILD_DIR" apply --check "$patch" \
-    || die "patch does not apply cleanly on this base: $1
-This means the Besu tree is not the pristine named base. Delete $BUILD_DIR and re-run."
-  git -C "$BUILD_DIR" apply "$patch"
-  ok "applied: $1"
+# The series is applied once, as a whole. A patch changes files that later patches change again, so on a tree that
+# carries all of them "is this patch applied?" cannot be asked patch by patch. (Corrected 2026-12-28: until that date
+# this script asked it that way, and a second run stopped here with "patch does not apply cleanly on this base".) The
+# question is asked of the sources as a whole: the git tree on disk is compared with the tree that the named base plus
+# the series gives, computed from the patch files each time.
+PATCHSET="$(for p in "${PATCHES[@]}"; do
+  [ -f "$SCRIPT_DIR/patches/$p" ] || die "patch not found: $SCRIPT_DIR/patches/$p"
+  printf '%s %s\n' "$(sha256_of "$SCRIPT_DIR/patches/$p")" "$p"
+done)"
+GIT_STATE="$(git -C "$BUILD_DIR" rev-parse --absolute-git-dir)"
+RECORD="$GIT_STATE/aere-series"      # the series this script last applied here, or "incomplete"
+RECORD_TREE="$GIT_STATE/aere-tree"   # the git tree of the sources that came out of it
+
+on_copy() { GIT_INDEX_FILE="$GIT_STATE/aere-index" git -C "$BUILD_DIR" "$@"; }  # the clone's own index is not touched
+tree_now() {      # the sources as they are on disk
+  cp "$GIT_STATE/index" "$GIT_STATE/aere-index"
+  on_copy add -A -- . ':(exclude,top).aere-patchset'
+  on_copy write-tree
 }
-for p in "${PATCHES[@]}"; do apply_patch "$p"; done
+tree_wanted() {   # the named base plus the series
+  local p
+  on_copy read-tree "$BASE_COMMIT"
+  for p in "${PATCHES[@]}"; do on_copy apply --cached --whitespace=nowarn "$SCRIPT_DIR/patches/$p" || return 1; done
+  on_copy write-tree
+}
+
+WANTED="$(tree_wanted)" || die "the patches in $SCRIPT_DIR/patches do not apply on the named base; pull the repository again"
+NOW="$(tree_now)"
+LAST="$(cat "$RECORD" 2>/dev/null || cat "$BUILD_DIR/.aere-patchset" 2>/dev/null || true)"
+if [ "$NOW" = "$WANTED" ]; then
+  ok "already applied: the ${#PATCHES[@]} patches of this series, sources unchanged"
+else
+  if [ "$NOW" != "$(git -C "$BUILD_DIR" rev-parse "$BASE_COMMIT^{tree}")" ]; then
+    # neither the base nor this series. Only a tree this script patched, and nobody changed since, goes back to the base.
+    CHANGED="the sources in $BUILD_DIR were changed after the patches were applied.
+To go back to the published sources, delete $BUILD_DIR and re-run."
+    [ -n "$LAST" ] || die "the sources in $BUILD_DIR are neither the named base nor the base with these patches.
+If you changed nothing there, an earlier run was interrupted: delete $BUILD_DIR and re-run."
+    [ "$LAST" != "$PATCHSET" ] || die "$CHANGED"
+    if [ "$LAST" != incomplete ] && [ -f "$RECORD_TREE" ]; then [ "$NOW" = "$(cat "$RECORD_TREE")" ] || die "$CHANGED"; fi
+    note "the sources carry another patch series, or an interrupted one: going back to the base and applying this one"
+    note "(the sources of before stay readable in this clone as git tree $NOW)"
+    git -C "$BUILD_DIR" reset -q --hard "$BASE_COMMIT"
+    git -C "$BUILD_DIR" clean -fdq   # the build output is ignored by git and stays
+  fi
+  printf 'incomplete\n' > "$RECORD"
+  for p in "${PATCHES[@]}"; do
+    git -C "$BUILD_DIR" apply "$SCRIPT_DIR/patches/$p" || die "patch does not apply: $p. Delete $BUILD_DIR and re-run."
+    ok "applied: $p"
+  done
+  [ "$(tree_now)" = "$WANTED" ] || die "the patched sources are not the ones this series gives. Delete $BUILD_DIR and re-run."
+fi
+printf '%s\n' "$WANTED" > "$RECORD_TREE"
+printf '%s\n' "$PATCHSET" > "$RECORD"
 
 # --- 5. build ----------------------------------------------------------------------------------
 say "5/6  Building the node (gradlew installDist)"
 BESU_BIN="$BUILD_DIR/build/install/besu/bin/besu"
 # A binary built from an older patch set must not be reused: a node built from 0001-0007 follows the chain up to block
 # 20,836,227 and refuses block 20,836,228 (AIP-22 stage 3). The patch set is fingerprinted and a change forces a rebuild.
-PATCHSET="$(for p in "${PATCHES[@]}"; do printf '%s %s\n' "$(sha256_of "$SCRIPT_DIR/patches/$p")" "$p"; done)"
 BUILT_FROM="$(cat "$BUILD_DIR/.aere-patchset" 2>/dev/null || true)"
 if [ -x "$BESU_BIN" ] && [ "$REBUILD" -eq 0 ] && [ "$BUILT_FROM" = "$PATCHSET" ]; then
   ok "built node already present, from this exact patch set: $BESU_BIN  (use --rebuild to force)"

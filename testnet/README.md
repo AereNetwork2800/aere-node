@@ -30,7 +30,8 @@ the script lowers the seal threshold a certificate must reach to 1, and the node
 (`AERE-PQC-EMG-CEILING-01`) at every block. A real refusal names the block it refuses, and the height stops.
 
 **After the first sync,** stop the node and start it again with `--full-threshold`. From then on it judges every
-certificate at the threshold the network uses.
+certificate at the threshold the network uses. (Until 2026-12-28 this second start stopped in `../run-node.sh` with "patch
+does not apply cleanly on this base": pull the repository first. A build made from the same patches is kept.)
 
 ## 2. What the files are
 
