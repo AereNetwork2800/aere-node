@@ -1,3 +1,5 @@
+# Every checkout holds the bytes that are in the repository, on any system: tools/verify-release.mjs compares files with signed digests.
+* text=auto eol=lf
 genesis.json -text
 patches/*.patch -text
 vectors/** -text
@@ -7,3 +9,5 @@ validator/** text eol=lf
 testnet/** text eol=lf
 testnet/genesis.json -text
 testnet/registries/* -text
+# the signed release statement, its signatures and keys: never converted
+release/** -text

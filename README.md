@@ -216,6 +216,38 @@ precompiles are gated by fork activation rather than present from genesis.
 
 ---
 
+## Signed releases (from 2026-12-29)
+
+Until 2026-12-29 nothing in this repository was signed. You built from source at a revision you
+chose, and the only thing between you and a replaced file was the transport.
+
+From that date a release is a statement, `release/release.json`. It names one revision of this
+repository and the SHA-256 digest of every file in it, and it carries two signatures over its exact
+bytes: Ed25519 and ML-DSA-65 (FIPS 204). Both must verify. The statement is committed after the
+revision it signs, so the commits that follow a signed revision change files under `release/` and
+nothing else.
+
+Check the copy you are about to build. It needs git and Node 24.6 or later; there is no package to
+install and no network call:
+
+```
+node tools/verify-release.mjs --fingerprint <64 hex digits>
+```
+
+The fingerprint is the SHA-256 of `release/release-keys.json`. Take it from
+https://aere.network/run-a-validator.html, not from this repository: whoever could replace the files
+here could replace the keys next to them. Exit code 0 means the checkout is the signed release; 1
+means it is not, with the reason; 2 means nothing could be judged (arguments, git, an older Node).
+
+A clone made on Windows before 2026-12-29 can hold the same files with CRLF line endings. Those are
+not the signed bytes. The check names that case and gives the way out: a fresh clone, or
+`git rm -r -q --cached . && git reset -q --hard`, which discards local changes.
+
+What this does not say. It does not sign a binary: there is none, you build the node yourself with
+`run-node.sh`. The commits themselves are not signed. A verified release tells you that the files
+you hold are the files the statement lists, and that the holder of the release keys signed that
+list.
+
 ## Check the result against the live chain
 
 You do not need our source, our binary or our word for this part. The five precompiles are
