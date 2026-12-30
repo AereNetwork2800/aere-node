@@ -1,9 +1,9 @@
 {
  "type": "aere-node-release",
- "name": "aere-node-2026.12.29",
- "date": "2026-12-29",
+ "name": "aere-node-2026.12.30",
+ "date": "2026-12-30",
  "repository": "https://git.aere.network/aere-network/aere-node",
- "revision": "70da03e8a3e47a7a02767dc38dbb40d24456eb01",
+ "revision": "b9a7ddf4a340ec5355a024221b17a2b014e388f6",
  "upstream": {
   "project": "hyperledger/besu",
   "commit": "d2032017bb3b8cb215a97303980a1e4a643f7180"
@@ -12,6 +12,7 @@
  "genesis": "e5038e6a1437bd85fa51294609edf2126a997f14f4fa7a65a0d39bd0aa24d2e5",
  "files": {
   ".gitattributes": "42eb02e49916c354257d7629dafe07b88c27e7133d6971171697f6f6a18a8002",
+  ".github/ISSUE_TEMPLATE/validator-application.yml": "1b7fa978a8e0f7e5a6428289df06d4b6b924a263fd5f8b76afb7907b6a9d02c8",
   "AUDITS.md": "ba740b65efac9e3d144e15bc1518fc59db0c8cef4706a957e6c93246bce13e22",
   "CITATIONS-UNRESOLVED.md": "a89b797bb5edb3181d8337b0b3610d8f35a33a3b95772b25470681b4c3d52ecc",
   "DEVNET.md": "07e0987acef8b78dd04eb3d5ec4ee2a465084be55fe55928163aade8c079a26f",
@@ -771,7 +772,7 @@
   "registries/registru-2800-v2-13600000.properties": "c9a215d294e106f69fb2f16e3af21f9787523969e4b7260a3098f4b2cf458059",
   "run-node.sh": "6ec34555d5722e3593a96829c129b6203773a93e2c51898294682a34b997c46f",
   "scripts/verify-live-precompiles.mjs": "6caacd1b8d28e03105052fe2a0cca56a1cd8f49a30373e1e8e25698b7a2fc3bc",
-  "testnet/README.md": "bec31e6a78c9ad626410dc48a1763912ef3f77e0ed567765ac217df314033141",
+  "testnet/README.md": "3894201f8265870960c77ee3b6352791427a842f9db5d347a94633f57fbb4088",
   "testnet/SHA256SUMS": "156d7b745e7578ee1cfb53d3e5e38600db1e96e14c359e4885ca54838237ff9c",
   "testnet/bootnodes.txt": "4085ef6473a583f8fc948c35f6262ba5fc85d87653c860bdb8c6dda24ddf0dfa",
   "testnet/genesis.json": "fc0b9fcb144811827f128a7ff0d72b43e617892896e9ab27ee816e03c27281a2",
