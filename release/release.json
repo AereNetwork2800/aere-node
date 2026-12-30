@@ -1,9 +1,9 @@
 {
  "type": "aere-node-release",
- "name": "aere-node-2026.12.30.2",
+ "name": "aere-node-2026.12.30.3",
  "date": "2026-12-30",
  "repository": "https://git.aere.network/aere-network/aere-node",
- "revision": "c04cf7a01829ef168ad82dfd25572dbe3e26cf9f",
+ "revision": "46277e1d06091c542229044d4528a1022c5dc214",
  "upstream": {
   "project": "hyperledger/besu",
   "commit": "d2032017bb3b8cb215a97303980a1e4a643f7180"
@@ -773,7 +773,7 @@
   "registries/registru-2800-v2-13600000.properties": "c9a215d294e106f69fb2f16e3af21f9787523969e4b7260a3098f4b2cf458059",
   "run-node.sh": "6ec34555d5722e3593a96829c129b6203773a93e2c51898294682a34b997c46f",
   "scripts/verify-live-precompiles.mjs": "6caacd1b8d28e03105052fe2a0cca56a1cd8f49a30373e1e8e25698b7a2fc3bc",
-  "testnet/README.md": "3894201f8265870960c77ee3b6352791427a842f9db5d347a94633f57fbb4088",
+  "testnet/README.md": "d038dff1222961c9657f25c39f3a99876792f421182d1a9e9519063a9ec0555d",
   "testnet/SHA256SUMS": "156d7b745e7578ee1cfb53d3e5e38600db1e96e14c359e4885ca54838237ff9c",
   "testnet/bootnodes.txt": "4085ef6473a583f8fc948c35f6262ba5fc85d87653c860bdb8c6dda24ddf0dfa",
   "testnet/genesis.json": "fc0b9fcb144811827f128a7ff0d72b43e617892896e9ab27ee816e03c27281a2",
