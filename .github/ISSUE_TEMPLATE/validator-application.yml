@@ -1,0 +1,69 @@
+name: Testnet validator application
+description: Apply to run a validator on the Aere Network public testnet (chain 28001). No payment, no deposit, no token to buy.
+title: "Validator application: <operator name>"
+labels: ["validator-application"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for applying. The steps are the ones in `testnet/README.md`, section 3; they happen in this issue instead of e-mail.
+
+        **Everything posted here is public.** Post nothing private: no private keys, no passwords, no tokens.
+        The candidacy file you will attach later holds public keys and signatures only.
+
+        There is no payment on the testnet, on either side.
+  - type: input
+    id: operator
+    attributes:
+      label: Operator name
+      description: The name you operate under.
+    validations:
+      required: true
+  - type: input
+    id: website
+    attributes:
+      label: Website
+      description: A page of yours that describes what you operate.
+    validations:
+      required: true
+  - type: dropdown
+    id: synced
+    attributes:
+      label: Is your node at the head of chain 28001?
+      description: Start with `./run-testnet-node.sh` (section 2 of the README). You can apply before it is synchronized.
+      options:
+        - "Yes, it is at the head"
+        - "Not yet, it is synchronizing"
+        - "Not started yet"
+    validations:
+      required: true
+  - type: input
+    id: enode
+    attributes:
+      label: Public address of your node
+      description: Host or IP and port, as it will appear in the public registry. You can add it later in a comment.
+    validations:
+      required: false
+  - type: textarea
+    id: experience
+    attributes:
+      label: What you operate today
+      description: Optional. Networks you validate on, or infrastructure you run. One or two lines are enough.
+    validations:
+      required: false
+  - type: input
+    id: region
+    attributes:
+      label: Where the node runs
+      description: Optional. Country or region, and the kind of hosting. The set is meant to be spread across providers and regions.
+    validations:
+      required: false
+  - type: checkboxes
+    id: read
+    attributes:
+      label: Before you submit
+      options:
+        - label: I have read `testnet/README.md`.
+          required: true
+        - label: I understand that everything in this issue is public and that there is no payment on the testnet.
+          required: true

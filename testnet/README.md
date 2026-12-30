@@ -50,7 +50,9 @@ so pull the repository before you restart a node that has been off for a while.
 ## 3. Become a validator
 
 There is no payment, no deposit and no token to buy, on either side. Write to office@aere.network with the
-subject "testnet validator" and the public address of your node. Then:
+subject "testnet validator" and the public address of your node, or open a "Testnet validator application"
+in the public copy of this repository (https://github.com/AereNetwork2800/aere-node/issues/new/choose): the
+same steps then happen in that issue, in public. Then:
 
 1. We send you a small public file, `admission-params.json`: the chain id, the height of the registry epoch
    that will carry your row, and your index.
