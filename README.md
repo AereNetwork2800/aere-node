@@ -243,6 +243,10 @@ A clone made on Windows before 2026-12-29 can hold the same files with CRLF line
 not the signed bytes. The check names that case and gives the way out: a fresh clone, or
 `git rm -r -q --cached . && git reset -q --hard`, which discards local changes.
 
+A shallow clone (`git clone --depth 1`) does not hold the signed revision, which is the commit before
+the statement. The check says so and exits with 2: `git fetch --unshallow` brings the history, then
+run it again. (Added 2026-12-30.)
+
 What this does not say. It does not sign a binary: there is none, you build the node yourself with
 `run-node.sh`. The commits themselves are not signed. A verified release tells you that the files
 you hold are the files the statement lists, and that the holder of the release keys signed that

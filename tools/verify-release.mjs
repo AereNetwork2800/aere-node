@@ -37,9 +37,15 @@ for (const [name, type] of [['ed25519', 'ed25519'], ['ml-dsa-65', 'ml-dsa-65']])
 if (rel.type !== 'aere-node-release' || !/^[0-9a-f]{40}$/.test(rel.revision || '') || !rel.files || Object.keys(rel.files).length < 10) stop(1, 'NOT THE SIGNED RELEASE: the statement does not describe a node release');
 
 const git = (...a) => { try { return execFileSync('git', ['-C', dir, ...a], { maxBuffer: 256 << 20, stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return stop(2, 'git did not answer in ' + dir); } };
+const gitTry = (...a) => { try { return execFileSync('git', ['-C', dir, ...a], { maxBuffer: 256 << 20, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); } catch { return null; } };
 const head = git('rev-parse', 'HEAD').toString().trim();
 const outside = (p) => p.startsWith('release/');
 if (head !== rel.revision) {
+  if (gitTry('cat-file', '-e', rel.revision + '^{commit}') === null) {
+    // a shallow clone holds the commit of the statement and not the revision it signs, which is the commit before it
+    if (gitTry('rev-parse', '--is-shallow-repository') === 'true') stop(2, `this checkout is shallow and does not hold the signed revision ${rel.revision}: fetch the full history (git fetch --unshallow) and run again`);
+    stop(1, `NOT THE SIGNED RELEASE: the signed revision ${rel.revision} is not in this repository`);
+  }
   // the statement is committed after the revision it signs: later commits may add files under release/ and nothing else
   const changed = git('diff', '--name-only', '-z', rel.revision, 'HEAD').toString().split('\0').filter(Boolean).filter((p) => !outside(p));
   if (changed.length) stop(1, `NOT THE SIGNED RELEASE: the checkout is at ${head}, which differs from the signed revision ${rel.revision} in ${changed.length} file(s), first ${changed[0]}`);
