@@ -1,9 +1,9 @@
 {
  "type": "aere-node-release",
- "name": "aere-node-2026.12.30.3",
+ "name": "aere-node-2026.12.30.4",
  "date": "2026-12-30",
  "repository": "https://git.aere.network/aere-network/aere-node",
- "revision": "46277e1d06091c542229044d4528a1022c5dc214",
+ "revision": "edea4a06b03d49f666e6e1d78f837c01553dd3e0",
  "upstream": {
   "project": "hyperledger/besu",
   "commit": "d2032017bb3b8cb215a97303980a1e4a643f7180"
@@ -21,7 +21,7 @@
   "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
   "LICENSING.md": "1fcfc946259e568fcd1b86b2a3d97b11811f9396300ebaac6443e5bc01c388d4",
   "NOTICE": "96d9cda88a6d455487993809035edc4337494e2aa7f2cfadf68676e14a290425",
-  "README.md": "8a68958e05811b7c71fcb055e083fd565e999bdd1fb932d3d7479953b4752da7",
+  "README.md": "f2fcf1d6db56d6a3026f33ad5bb957611458713e74b559861f6ab9f6cc16451d",
   "RUN-A-NODE.md": "468f335b285abb31728be2a961d910d37ea3ab710b5d1776f79a740a3e943172",
   "SECURITY.md": "88359f4818b618332edd885463adab3845e9783fe674f7a88a17feabf961f2b1",
   "SPEC.md": "f00295c810c460ad3da9dbd3d25a63cbb1d43489ac69df594c88fb04289a2fac",
