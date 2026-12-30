@@ -33,6 +33,13 @@ the script lowers the seal threshold a certificate must reach to 1, and the node
 certificate at the threshold the network uses. (Until 2026-12-28 this second start stopped in `../run-node.sh` with "patch
 does not apply cleanly on this base": pull the repository first. A build made from the same patches is kept.)
 
+**With `--full-threshold` one more line looks like an alarm.** At each start, not at each block, the node prints an
+ERROR that names `aere.falcon.testnetAllowSmallFleet=true` and ends with "This setting MUST NOT be used on mainnet". It
+is expected on this testnet. At start the node checks that the post-quantum seal threshold is safe to arm on the
+validator set it sees; on a small set that is not guaranteed and the node would refuse to start. `options.txt` carries
+the option that lets it start, and the node says so at ERROR on purpose. If you alert on ERROR lines, exclude this
+one by its text. (Added 2026-12-30, after an operator asked.)
+
 ## 2. What the files are
 
 | File | What it is |
