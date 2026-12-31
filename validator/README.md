@@ -76,9 +76,9 @@ So the sequence is:
 
 **Hardware**
 
-There is no published minimum-hardware spec sheet for AERE, so treat the
-following as **guidance, not a documented requirement**. The Foundation confirms
-final sizing on application.
+The measured requirements are published at https://aere.network/docs/run-a-node/requirements
+(memory, disk and growth, each read from a running node with its date). The points below add
+what a validator needs on top of a following node.
 
 - The kit starts the node with a **4 GB JVM heap** (`-Xmx4g`). Give the host
   meaningful headroom above that. A reasonable
@@ -561,13 +561,23 @@ verifier.
 - **Updates:** the live network runs a pinned build of the **Aere fork** of Besu,
   not stock upstream. Every new fleet build is published as a patch in `aere-node` before it is
   required, with the height from which it is needed; rebuild with `./run-node.sh --no-start --rebuild`
-  and restart before that height. Do not move to `:latest` on your own. As of 2026-10-28, the published
-  patch series (0001 to 0010) does not yet include the decision journal that the Foundation's validators
-  run together with the decided-head rule.
+  and restart before that height. Do not move to `:latest` on your own. The decision journal that
+  validators run together with the decided-head rule is in the published series since patches 0011 and
+  0012 (corrected 2026-12-31: this paragraph still said that it was not).
 - **Restarts:** tell the Foundation before a planned restart. A restarted validator starts with an empty
   post-quantum seal store, and two validator restarts within minutes of each other can stall an anchor
   round. A node restarting with its `data/` intact keeps its identity and does not re-hit the 5-peer
   trap.
+- **One key, one machine (added 2026-12-31):** never run two nodes with the same validator keys at the same
+  time, not for a minute and not as a warm standby. Each of them would sign its own votes, and two different
+  votes of one validator for the same height and round count as a faulty validator, whatever the reason was.
+  To move to another machine: stop the old node, make sure that it cannot start again by itself (disable the
+  service, remove the container's restart policy), copy the whole `data/` directory and the key files, and
+  only then start the new one.
+- **No old copies of a validator (added 2026-12-31):** do not bring back a virtual machine snapshot or an
+  older copy of `data/` under a validator's keys. The record of what your node has decided lives in that
+  directory, and an older copy has forgotten the latest part of it. If the directory is lost, keep the node
+  stopped, tell the Foundation, and sync a new one from block 0; the keys go back when it is at the head.
 - **Emergencies:** the emergency settings of the anchor rules are applied uniformly to every node, never
   to one; when the Foundation announces one, it applies to your node too, at the same time.
 - **Backups:** back up `data/key` and the two post-quantum key files. Those are the irreplaceable files.

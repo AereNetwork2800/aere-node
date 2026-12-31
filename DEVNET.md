@@ -1,10 +1,10 @@
 # aere-devnet: AERE on your machine in one command
 
-The same binary the nine mainnet validators run (the Besu fork with the AERE base-fee floor, the
-post-quantum message layers and the post-quantum precompiles), started as a **local
-single-validator chain**: chain id **28002**, one block every 500 ms, ten funded accounts, every read
-AND debug API open (`DEBUG`, `TRACE`, `TXPOOL`). Nothing here connects to mainnet 2800: different
-chain id, different genesis, no peer-to-peer outside the container.
+The binary the mainnet validators ran on 2026-09-02, the day this image was made (the Besu fork with the
+post-quantum precompiles; they run newer builds now), started as a **local single-validator chain**: chain id
+**28002**, one block every 500 ms, ten funded accounts, every read AND debug API open
+(`DEBUG`, `TRACE`, `TXPOOL`). Nothing here connects to mainnet 2800: different chain id, different genesis,
+no peer-to-peer outside the container.
 
 ```
 docker run --rm -p 8545:8545 -p 8546:8546 git.aere.network/aere-network/devnet:latest
@@ -21,8 +21,11 @@ also the validator. Anyone can derive these keys: **never use them on a real net
 
 ## What is real and what is not
 
-- Real: the execution engine, the AERE base-fee floor fork, the post-quantum precompiles at
+- Real: the execution engine, the post-quantum precompiles at
   `0x0AE1..0x0AE6` from genesis, `debug_traceTransaction` / `trace_*` on every block, 500 ms blocks.
+- Not switched on: the 1 Gwei base-fee floor and the post-quantum accounts (transaction type `0x50`). A node
+  takes both from its options, and this image does not set them. (Corrected 2026-12-31: this page listed the
+  base-fee floor as active.)
 - Not real: consensus security. One validator, no Falcon registry, no post-quantum anchor, no
   post-quantum message enforcement (those need a registry of Falcon keys; the public testnet 28001
   has all of that, this image deliberately does not). Empty blocks are still produced every 500 ms,

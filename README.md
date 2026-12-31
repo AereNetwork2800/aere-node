@@ -270,9 +270,12 @@ Compute yours, from the clone you built with `run-node.sh` (its build directory 
 ```
 
 What this does not show: both builds ran on one machine, on one day, with one JDK (OpenJDK 21.0.13.1)
-and the same downloaded dependencies. The digest belongs to that release and that JDK; a later
-release has its own. If a build of that release on your machine gives another digest, we want to
-hear about it.
+and the same downloaded dependencies. The digest belongs to that JDK and to what goes into the build:
+`run-node.sh`, the patches, the genesis file and the registries. A later release that changes only
+documentation keeps it, and that is the case of `aere-node-2026.12.30.4` and `aere-node-2026.12.31`;
+`git diff --stat <revision> <revision>` shows which files changed between two releases, and each
+release names its revision in `release/release.json`. If your build gives another digest with the same
+JDK, we want to hear about it.
 
 ## Check the result against the live chain
 
@@ -383,7 +386,7 @@ able to trust without checking.
   Every key is generated on the operator's machine (`validator-keys.sh`); `validator-candidacy.sh` writes the public
   candidacy file (registry row, enode, proof of possession, signed clock report). Nothing private leaves the machine.
 
-- [`DEVNET.md`](DEVNET.md): AERE on your machine in one `docker run`, the validators' own binary as a local chain.
+- [`DEVNET.md`](DEVNET.md): AERE on your machine in one `docker run`: our node as a local one-validator chain.
 - Public testnet 28001: `https://testnet-rpc.aere.network`, faucet on `https://aere.network/testnet.html`, an x402 v2
   facilitator at `https://testnet-rpc.aere.network/x402/` settling a test dollar with EIP-3009 (probed every 6 hours,
   result at `https://testnet-rpc.aere.network/sarcina/x402-proba.json`).

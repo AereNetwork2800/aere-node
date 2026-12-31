@@ -7,7 +7,19 @@ validator, before anything is at stake.
 ## 1. Follow the chain
 
 You need a Linux host with git, a JDK 21, about 4 GB of free memory, 60 GB of free disk (the chain data of our own
-read node takes 28 GB on 2026-12-21, and grows), and a clock kept by NTP.
+nodes takes 31 GiB on 2026-12-31, and grows), and a clock kept by NTP.
+
+**What it costs to keep running**, measured on our own testnet nodes on 2026-12-31:
+
+- Disk: 31 GiB at block 17,669,000, that is about 1.9 KB per block. At the pace of the last two weeks, about
+  150,000 blocks a day, that is roughly 9 GB a month. Under load it grows faster.
+- Traffic: one of our validators with 5 connections moves about 0.5 TB a month, both directions together; one
+  with 16 connections about 1.2 TB. That is an average of 1.5 to 4 Mbit/s.
+- Pruning: the node keeps recent state only, not the state at every past block. It keeps every block and
+  receipt, and this kit has no setting that drops them.
+- A validator needs the same machine as a follower. Every 128th block it also signs with SLH-DSA, so use a
+  processor with SHA instructions (x86 SHA-NI, or the ARMv8 SHA2 extension).
+- Time: the testnet has no end date. A seat is not a commitment for a term; you can leave when you like.
 
 ```bash
 git clone https://git.aere.network/aere-network/aere-node && cd aere-node/testnet
@@ -33,12 +45,36 @@ the script lowers the seal threshold a certificate must reach to 1, and the node
 certificate at the threshold the network uses. (Until 2026-12-28 this second start stopped in `../run-node.sh` with "patch
 does not apply cleanly on this base": pull the repository first. A build made from the same patches is kept.)
 
+**Checking the blocks of the first sync.** They were accepted at the lowered threshold, so check them yourself, in one of two ways:
+
+- Compare a hash. A block hash commits to every block before it: if your node has the same hash at one height, it has the
+  same history below it. Three heights, read on 2026-12-31 from two nodes that run different client implementations:
+
+  | Block | Hash |
+  | --- | --- |
+  | 176,000 | `0x0f78377e6cf7abdf2a72fc7e3b6295f8edd93b90ed68716deb78c8792b9998e2` |
+  | 9,600,000 | `0xf66118a5bf086f9b0c1de1254c16bfc6f38f0075f9f520dd75f170621798f417` |
+  | 17,600,000 | `0x6d6df1026d78a165e86c0fdba63c81d3a4237a174a21cf3770633aba562aee60` |
+
+- Verify the old certificates. The public verifier (Node 20.19 or newer) reads the headers from your own node and checks
+  every post-quantum seal, for the anchors that end at the height you choose. Exit code 0 means that all of them hold:
+
+  ```bash
+  mkdir verify && cd verify
+  for f in verify-anchor.mjs mpt.mjs falcon512.mjs registry-v3.mjs package.json; do curl -fsSO https://aere.network/tools/$f; done
+  npm install
+  CHAIN_ID=28001 RPC=http://127.0.0.1:8545 MANIFESTS=https://testnet-rpc.aere.network/pq/manifests ANCHORS=100 \
+    node verify-anchor.mjs 9600000
+  ```
+
 **With `--full-threshold` one more line looks like an alarm.** At each start, not at each block, the node prints an
 ERROR that names `aere.falcon.testnetAllowSmallFleet=true` and ends with "This setting MUST NOT be used on mainnet". It
 is expected on this testnet. At start the node checks that the post-quantum seal threshold is safe to arm on the
 validator set it sees; on a small set that is not guaranteed and the node would refuse to start. `options.txt` carries
 the option that lets it start, and the node says so at ERROR on purpose. If you alert on ERROR lines, exclude this
 one by its text. (Added 2026-12-30, after an operator asked.)
+
+Questions other operators asked, and a place to ask yours in public: https://github.com/AereNetwork2800/aere-node/discussions
 
 ## 2. What the files are
 
@@ -59,7 +95,8 @@ so pull the repository before you restart a node that has been off for a while.
 There is no payment, no deposit and no token to buy, on either side. Write to office@aere.network with the
 subject "testnet validator" and the public address of your node, or open a "Testnet validator application"
 in the public copy of this repository (https://github.com/AereNetwork2800/aere-node/issues/new/choose): the
-same steps then happen in that issue, in public. Then:
+same steps then happen in that issue, in public. The rules for validator operators on the testnet are in
+[RULES.md](RULES.md): read them before you ask. Then:
 
 1. We send you a small public file, `admission-params.json`: the chain id, the height of the registry epoch
    that will carry your row, and your index.
