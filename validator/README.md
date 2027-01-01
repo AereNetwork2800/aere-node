@@ -461,7 +461,7 @@ today (its balance was 0 that day), so read it as a deployed mechanism, not a
 present-tense flow. It does a fixed basis-points split:
 
 - **Burn:** 3750 bps (**37.5%**) to the fee-burn vault.
-- **Sink:** 1500 bps (**15.0%**) routed through AereSink (the sAERE flywheel).
+- **Sink:** 1500 bps (**15.0%**) routed through the AereSink contract.
 - **Rebate to the validator:** the remainder, **47.5%** at the defaults.
 
 These are the current default splits. They are owner-adjustable within hard
@@ -470,9 +470,8 @@ and any change to the sink destination is time-locked for 7 days. If the sink
 is unset, its share is added to the validator rebate instead. Everything is
 readable on-chain; nothing here is off-book.
 
-There is no staking yield, because there is no staking. A delegation UI tied to
-the sAERE flywheel is on the roadmap but is not live today; do not assume any
-delegation mechanics until the Foundation announces them.
+Validators are not paid for locking AERE: staking is not open, and there is no
+delegation.
 
 ---
 

@@ -6,13 +6,15 @@ validator, before anything is at stake.
 
 ## 1. Follow the chain
 
-You need a Linux host with git, a JDK 21, about 4 GB of free memory, 60 GB of free disk (the chain data of our own
+You need a Linux host with git, a JDK 21, about 4 GB of free memory, 100 GB of free disk (the chain data of our own
 nodes takes 31 GiB on 2026-12-31, and grows), and a clock kept by NTP.
 
 **What it costs to keep running**, measured on our own testnet nodes on 2026-12-31:
 
 - Disk: 31 GiB at block 17,669,000, that is about 1.9 KB per block. At the pace of the last two weeks, about
-  150,000 blocks a day, that is roughly 9 GB a month. Under load it grows faster.
+  150,000 blocks a day, that is roughly 9 GB a month. Under load it grows faster. An outside operator reported 40.8 GiB
+  for a freshly synced node on the same day; we have not found out why it is more. The sources and the build cache add
+  about 3 GB. (Until 2027-01-01 this guide asked for 60 GB, which lasts only two or three months.)
 - Traffic: one of our validators with 5 connections moves about 0.5 TB a month, both directions together; one
   with 16 connections about 1.2 TB. That is an average of 1.5 to 4 Mbit/s.
 - Pruning: the node keeps recent state only, not the state at every past block. It keeps every block and
@@ -40,6 +42,13 @@ Then compare any block hash with the public endpoint, `https://testnet-rpc.aere.
 **One log line looks like an alarm and is not.** The first sync starts into the small genesis validator set, so
 the script lowers the seal threshold a certificate must reach to 1, and the node says so with an ERROR
 (`AERE-PQC-EMG-CEILING-01`) at every block. A real refusal names the block it refuses, and the height stops.
+
+**When a validator joins, every node needs the new registry.** The validators' public keys are files in `registries/`,
+one per epoch, and your node reads them only at start. Before a new validator signs, we publish the new epoch in this
+repository, with the block at which it starts, and list it on https://aere.network/operator-notices. Before that block:
+pull the repository, stop your node, start it again. By the rules in the code, a node without the new file refuses the first
+block that carries a seal of the new validator, so its height stops there. To check that yours has it, read the line
+`AERE PQ IDENTITY: ARMED` in the log at start: the list of v3 epochs must hold that block number. (Added 2027-01-01.)
 
 **After the first sync,** stop the node and start it again with `--full-threshold`. From then on it judges every
 certificate at the threshold the network uses. (Until 2026-12-28 this second start stopped in `../run-node.sh` with "patch

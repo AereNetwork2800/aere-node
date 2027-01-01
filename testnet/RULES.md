@@ -14,7 +14,9 @@ that runs a node on it.
 4. Run a signed release, unchanged. Check your copy against the signed statement before you build. A validator in the set does not run
    modified consensus code.
 5. Follow the notices. Coordinated activations are announced on https://aere.network/operator-notices. Apply them in the announced window,
-   or write to us before it closes if you cannot.
+   or write to us before it closes if you cannot. Between the signed release that carries a
+   change and the block at which it takes effect there are at least 72 hours; an urgent security fix can come with less, and its notice says so.
+   (Added 2027-01-01.)
 6. Seats are granted and removed by validator-set vote. We admit outside validators one at a time. A seat can be removed at any time: for a
    node that stays offline, for conflicting messages, for a missed activation, or because the test needs a different set. You can leave at
    any time: write to us first, so that the seat is voted out before you stop the node.

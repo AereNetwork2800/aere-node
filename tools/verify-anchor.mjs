@@ -600,7 +600,9 @@ if (anchor < ANCHOR_FROM) { console.error('FAIL: no anchor at or below ' + top +
 // the rotation chain from the epoch before, and the Merkle registry hash). In this first stage the keys that SIGN seals are still
 // the ones of the key manifests above, so every v3 row must carry exactly the Falcon key (0x09 || the 896 bytes), the SLH-DSA key
 // and the address of the same index in the key manifest in force at its bindHeight: otherwise its id would be a label on a key
-// that does not sign, and this tool refuses. The identity height is the first v3 epoch's bindHeight. IDENTITY_BLOCK and
+// that does not sign, and this tool refuses. From H_k (the epoch the index marks keysFrom) the v3 epochs hold the keys that sign, so a
+// later epoch may rotate a key or, since 2027-01-01, add a row: a validator being admitted is in the registry before the vote that
+// seats it, and its seals count only once the block's own validator list holds its id. The identity height is the first v3 epoch's bindHeight. IDENTITY_BLOCK and
 // REGISTRY_V3 (a v3 epoch file or URL, verified the same way) override the index, for an epoch not yet published.
 // IDENTITY_BLOCK=none ignores the v3 epochs altogether (the set is read as ECDSA addresses at every height): a negative
 // control, under which every anchor sealed after the identity height must fail with "keys not in validator set".
@@ -628,7 +630,7 @@ if (!IDENTITY_OFF) {
       // from H_k (the first epoch the index marks keysFrom) a later epoch may rotate keys under the old keys' signatures, which
       // registry-v3.mjs has verified; the equality with the key manifest is required up to and including the H_k epoch
       const rotating = V3_EPOCHS.some(x => x.keysFrom) || (process.env.KEYS_FROM && r.bindHeight > Number(process.env.KEYS_FROM));
-      if (!km || km.count !== r.count) { console.error('FAIL: v3 epoch bound at ' + r.bindHeight + ' has ' + r.count + ' rows; the key manifest in force there has ' + (km ? km.count : 'none')); stop(1); }
+      if (!rotating && (!km || km.count !== r.count)) { console.error('FAIL: v3 epoch bound at ' + r.bindHeight + ' has ' + r.count + ' rows; the key manifest in force there has ' + (km ? km.count : 'none')); stop(1); }
       for (const row of (rotating ? [] : r.rows)) {
         const k = km.rows[row.index];
         const f = row.keys.find(x => x.name === 'falcon-512'), sl = row.keys.find(x => x.name === 'slh-dsa-sha2-128s');
@@ -654,7 +656,7 @@ if (!IDENTITY_OFF) {
       });
       V3_EPOCHS.push({ bindHeight: r.bindHeight, link, byIndex, keysFrom: s.keysFrom === true });
       console.log('  v3 epoch   ' + String(r.bindHeight).padEnd(10) + ' ' + String(s.file).padEnd(26) + ' rows ' + r.count + '/' + r.count +
-        '   registry hash 0x' + r.hash.toString('hex').slice(0, 16) + '..   every possession proof, ecdsa link and the Merkle hash verified; keys = the key manifest of that height');
+        '   registry hash 0x' + r.hash.toString('hex').slice(0, 16) + '..   every possession proof, ecdsa link and the Merkle hash verified; ' + (rotating ? 'the keys that seal from this height are its own' : 'keys = the key manifest of that height'));
       previous = r;
     }
     if (!Number.isFinite(IDENTITY_BLOCK)) IDENTITY_BLOCK = V3_EPOCHS[0].bindHeight;

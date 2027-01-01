@@ -27,9 +27,9 @@
 -Daere.pq.identityBlock=3080010
 -Daere.pq.preparePq.forkBlock=1000
 -Daere.pq.proposalPq.forkBlock=1000
--Daere.pq.registryV3.hashes=3080010:0xd19eef4a2d0db81b71d856e7c7dfa27825711f299c4f0b692f2549e6db32635b,3097600:0xb5847f46f5a6ce3eb9dc1dc0f0c48eefd98d835e7bd4b27398879807ac26a678,11387800:0x8c0628ac89d5ec6eaf340ac93ff5cc126776116e40ddb8b9a2c77c321f88f841
+-Daere.pq.registryV3.hashes=3080010:0xd19eef4a2d0db81b71d856e7c7dfa27825711f299c4f0b692f2549e6db32635b,3097600:0xb5847f46f5a6ce3eb9dc1dc0f0c48eefd98d835e7bd4b27398879807ac26a678,11387800:0x8c0628ac89d5ec6eaf340ac93ff5cc126776116e40ddb8b9a2c77c321f88f841,18718992:0x5394298b1ba4cb2ee5a13d8fe969465817ef6b71e9ad052cff1d353fc3760dfc
 -Daere.pq.registryV3.keysFrom=3080010
--Daere.pq.registryV3=@REGISTRIES@/epoca-v3-3080010.json,@REGISTRIES@/epoca-v3-3097600.json,@REGISTRIES@/epoca-v3-11387800.json
+-Daere.pq.registryV3=@REGISTRIES@/epoca-v3-3080010.json,@REGISTRIES@/epoca-v3-3097600.json,@REGISTRIES@/epoca-v3-11387800.json,@REGISTRIES@/registry-v3-18718992.json
 -Daere.pq.roundChangePq.forkBlock=1000
 -Daere.pq.schemeSchedule=168000:falcon-512+slh-dsa-sha2-128s,3070656:falcon-512/32+slh-dsa-sha2-128s/128
 -Daere.pqtx.forkBlock=2212000
