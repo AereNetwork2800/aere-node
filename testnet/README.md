@@ -11,10 +11,20 @@ nodes takes 31 GiB on 2026-12-31, and grows), and a clock kept by NTP.
 
 **What it costs to keep running**, measured on our own testnet nodes on 2026-12-31:
 
-- Disk: 31 GiB at block 17,669,000, that is about 1.9 KB per block. At the pace of the last two weeks, about
-  150,000 blocks a day, that is roughly 9 GB a month. Under load it grows faster. An outside operator reported 40.8 GiB
-  for a freshly synced node on the same day; we have not found out why it is more. The sources and the build cache add
-  about 3 GB. (Until 2027-01-01 this guide asked for 60 GB, which lasts only two or three months.)
+- Disk: about 31 GiB at block 17,877,000 on 2027-01-01, and about 250 MB a day at the pace of these weeks (150,000 mostly empty
+  blocks a day). Under load it grows faster. The sources and the build cache add about 3 GB.
+- **If you synced with a release older than `aere-node-2027.01.01.2`, you can win back about 11 GB.** With full synchronisation Besu keeps one trie log per block
+  for ever, although the node only serves the state of the last 512 blocks. On a node synced from block 0 they took 11 GB of
+  44. Stop the node, run the script once with `--trim-trie-logs` (5 seconds in our measurement), and start it as
+  always; the space comes back on disk once the node is up. From this release the script also lets the node delete the old ones as it goes, so you do this once:
+
+  ```bash
+  ./run-testnet-node.sh --trim-trie-logs        # with your own --data-path, if you use one
+  ./run-testnet-node.sh --full-threshold
+  ```
+  If you start the node with a command of your own, add `-Daere.trieLog.limitUnderFull=true` to `BESU_OPTS`, and for the one-time trim
+  run your usual command followed by `storage x-trie-log prune`. Blocks, receipts and the current state are not touched. Found by
+  comparing our nodes with the figures an outside operator sent us.
 - Traffic: one of our validators with 5 connections moves about 0.5 TB a month, both directions together; one
   with 16 connections about 1.2 TB. That is an average of 1.5 to 4 Mbit/s.
 - Pruning: the node keeps recent state only, not the state at every past block. It keeps every block and
@@ -102,9 +112,11 @@ so pull the repository before you restart a node that has been off for a while.
 ## 3. Become a validator
 
 There is no payment, no deposit and no token to buy, on either side. Write to office@aere.network with the
-subject "testnet validator" and the public address of your node, or open a "Testnet validator application"
-in the public copy of this repository (https://github.com/AereNetwork2800/aere-node/issues/new/choose): the
-same steps then happen in that issue, in public. The rules for validator operators on the testnet are in
+subject "testnet validator" and the network address of your node: its public IP address or host name, and its
+peer-to-peer port, 30303 unless you changed it. (The `0x` address of a node does not tell us where it is.) Or open
+a "Testnet validator application" in the public copy of this repository
+(https://github.com/AereNetwork2800/aere-node/issues/new/choose): the same steps then happen in that issue, in
+public. The rules for validator operators on the testnet are in
 [RULES.md](RULES.md): read them before you ask. Then:
 
 1. We send you a small public file, `admission-params.json`: the chain id, the height of the registry epoch

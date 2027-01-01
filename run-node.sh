@@ -27,6 +27,8 @@
 #                        (e.g. 1) on a young network where few public peers are reachable.
 #   --rebuild            Force a rebuild even if a built node is already present.
 #   --new-validator      Also apply patch 0016, for a node admitted as a validator (testnet/README.md, section 3).
+#   --trim-trie-logs     With the node STOPPED: delete the trie logs older than the last 512 blocks, then stop. Needed once, on a
+#                        data directory synced before this option existed (RUN-A-NODE.md, "Trie logs").
 #   --no-start           Do everything up to and including the build, then stop. Does not start the node.
 #   -h | --help          Print this help and exit.
 #
@@ -44,6 +46,10 @@ BESU_UPSTREAM_URL="https://github.com/hyperledger/besu.git"
 BASE_COMMIT="d2032017bb3b8cb215a97303980a1e4a643f7180"   # Besu develop line after 26.4.0; see anchor/BASE.txt
 GENESIS_SHA256="e5038e6a1437bd85fa51294609edf2126a997f14f4fa7a65a0d39bd0aa24d2e5"   # fleet genesis since 2026-09-10 (third config.pqRegistryHash entry at 18,082,816); 361709dc... before
 NETWORK_ID=2800
+# The version the node reports, and that goes into its file names. Without it Besu takes the month in which its sources were cloned, so a
+# build made in another month could never give the published digest (found 2027-01-01). It names the last patch of the series below. It must
+# never go down: Besu refuses to start on a data directory last used by a higher version, and any year.month of its own is lower than this.
+NODE_VERSION="2027.1.0-aere.0015"
 # Patches applied in this order. 0002 (testnet precompiles) is deliberately NOT applied on mainnet.
 PATCHES=(
   "0001-aere-pqc-precompiles-mainnet.patch"
@@ -105,6 +111,7 @@ while [ $# -gt 0 ]; do
     --sync-min-peers) SYNC_MIN_PEERS="${2:-}"; shift 2 ;;
     --rebuild)   REBUILD=1; shift ;;
     --no-start)  NO_START=1; shift ;;
+    --trim-trie-logs) TRIM=1; shift ;;
     --new-validator) PATCHES+=("${NEW_VALIDATOR_PATCHES[@]}"); shift ;;
     -h|--help)   usage ;;
     *) die "unknown argument: $1 (try --help)" ;;
@@ -254,7 +261,7 @@ if [ -x "$BESU_BIN" ] && [ "$REBUILD" -eq 0 ] && [ "$BUILT_FROM" = "$PATCHSET" ]
 else
   [ -x "$BESU_BIN" ] && [ "$BUILT_FROM" != "$PATCHSET" ] && note "the existing build is from another patch set; rebuilding"
   note "this compiles Besu from source and can take many minutes on the first run"
-  ( cd "$BUILD_DIR" && ./gradlew --no-daemon installDist -x spotlessJavaCheck -x test )
+  ( cd "$BUILD_DIR" && ./gradlew --no-daemon "-Pversion=$NODE_VERSION" installDist -x spotlessJavaCheck -x test )
   [ -x "$BESU_BIN" ] || die "build finished but $BESU_BIN is missing"
   printf '%s\n' "$PATCHSET" > "$BUILD_DIR/.aere-patchset"
   ok "built: $BESU_BIN"
@@ -369,6 +376,9 @@ export BESU_OPTS="\
 -Daere.pqtx.forkBlock=19900000 \
 -Daere.pq.anchor.minSealsCeiling=$ANCHOR_MIN_SEALS_CEILING"
 # <<< OPTIUNI DERIVATE
+# Besu keeps one trie log per block for ever under --sync-mode=FULL, although the node serves the state of the last 512 blocks only. This
+# property of the node (patch 0015; not a rule of the chain) lets it delete the older ones as it goes. An archive node must not set it.
+export BESU_OPTS="$BESU_OPTS -Daere.trieLog.limitUnderFull=true"
 
 note "BESU_OPTS (follower subset):"
 printf '%s\n' "$BESU_OPTS" | tr ' ' '\n' | sed 's/^/      /'
@@ -387,6 +397,13 @@ if [ -n "$SYNC_MIN_PEERS" ]; then
   note "sync-min-peers: $SYNC_MIN_PEERS (Besu default is 5; lower this only on a young network with few reachable peers)"
 fi
 
+TRIM_ARGS=()
+if [ "${TRIM:-0}" = 1 ]; then
+  [ -d "$DATA_PATH/database" ] || die "$DATA_PATH has no database: nothing to trim"
+  if (exec 3<>"/dev/tcp/127.0.0.1/$RPC_PORT") 2>/dev/null; then die "something answers on port $RPC_PORT: stop the node first"; fi
+  TRIM_ARGS=(storage x-trie-log prune)
+fi
+
 exec "$BESU_BIN" \
   --genesis-file="$SCRIPT_DIR/genesis.json" \
   --data-path="$DATA_PATH" \
@@ -398,4 +415,5 @@ exec "$BESU_BIN" \
   "${SYNC_MIN_PEERS_ARG[@]}" \
   --rpc-http-enabled --rpc-http-port="$RPC_PORT" \
   --rpc-http-api=ETH,NET,WEB3,QBFT \
-  --min-gas-price=0
+  --min-gas-price=0 \
+  ${TRIM_ARGS[@]+"${TRIM_ARGS[@]}"}

@@ -21,12 +21,14 @@
 #   --validator          Run as an ADMITTED validator: also load your two key files and emit post-quantum seals.
 #                        Only after we confirm that your row is in a published registry epoch (README.md, section 3).
 #   --keys-dir <dir>     Where validator-keys.sh wrote the two key files. Default: ~/.aere-validator/keys
+#   --trim-trie-logs     With the node STOPPED: delete the trie logs older than the last 512 blocks, then stop. Needed once, on a
+#                        data directory synced before this option existed (README.md, "Disk"). Takes under a minute.
 #   --dry-run            Verify the files and print the command, then stop.
 #   -h | --help          Print this help and exit.
 #
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DATA="$HERE/testnet-data"; BESU=""; BUILD="$HERE/../.besu-build"; P2P=30303; RPC=8545; CEILING=1; DRY=0; VALIDATOR=0; KEYS=~/.aere-validator/keys
+DATA="$HERE/testnet-data"; BESU=""; BUILD="$HERE/../.besu-build"; P2P=30303; RPC=8545; CEILING=1; DRY=0; TRIM=0; VALIDATOR=0; KEYS=~/.aere-validator/keys
 die() { printf 'FATAL: %s\n' "$*" >&2; exit 1; }
 need() { [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"; }
 while [ $# -gt 0 ]; do
@@ -39,6 +41,7 @@ while [ $# -gt 0 ]; do
     --full-threshold) CEILING=""; shift ;;
     --validator) VALIDATOR=1; shift ;;
     --keys-dir) need "$@"; KEYS="$2"; shift 2 ;;
+    --trim-trie-logs) TRIM=1; shift ;;
     --dry-run) DRY=1; shift ;;
     -h|--help) awk 'NR>=2 && /^#/{sub(/^# ?/,"");print;next} NR>=2{exit}' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) die "unknown option: $1 (try --help)" ;;
@@ -75,6 +78,9 @@ if [ "$VALIDATOR" = 1 ]; then
   while IFS= read -r l; do [ -n "$l" ] || continue; name="${l%%=*}="; keep=""; for o in $OPTS; do case "$o" in "$name"*) ;; *) keep="$keep$o " ;; esac; done; OPTS="$keep$l "; done < "$HERE/validator-options.txt"
   OPTS="$OPTS-Daere.falcon.key=$FK -Daere.pq.hybrid.key.slh-dsa-sha2-128s=$SK "
 fi
+# Besu keeps one trie log per block for ever under --sync-mode=FULL, although the node serves the state of the last 512 blocks only. This
+# property of the node (patch 0015; not a rule of the network) lets it delete the older ones as it goes.
+OPTS="$OPTS-Daere.trieLog.limitUnderFull=true "
 [ -n "$CEILING" ] && OPTS="$OPTS-Daere.pq.anchor.minSealsCeiling=$CEILING"
 export BESU_OPTS="-Xmx${AERE_TESTNET_HEAP:-1500m} $OPTS"
 BOOT="$(paste -sd, "$HERE/bootnodes.txt")"
@@ -87,6 +93,11 @@ CMD=("$BESU" --genesis-file="$HERE/genesis.json" --data-path="$DATA" --network-i
   --bootnodes="$BOOT" --static-nodes-file="$DATA/static-nodes.json" --p2p-port="$P2P"
   --rpc-http-enabled --rpc-http-host=127.0.0.1 --rpc-http-port="$RPC" --rpc-http-api=ETH,NET,WEB3,QBFT
   --min-gas-price=0)
+if [ "$TRIM" = 1 ]; then
+  [ -d "$DATA/database" ] || die "$DATA has no database: nothing to trim"
+  CMD+=(storage x-trie-log prune)
+  if [ "$DRY" = 0 ] && (exec 3<>"/dev/tcp/127.0.0.1/$RPC") 2>/dev/null; then die "something answers on port $RPC: stop the node first"; fi
+fi
 echo "chain 28001, $([ "$VALIDATOR" = 1 ] && echo "VALIDATOR with the keys in $KEYS" || echo "following, no key"), data $DATA, rpc http://127.0.0.1:$RPC, seal threshold $([ -n "$CEILING" ] && echo "lowered to $CEILING for the first sync" || echo "the network's own")"
 if [ "$DRY" = 1 ]; then printf '%s\n' "$BESU_OPTS" | tr ' ' '\n'; printf '%s\n' "${CMD[@]}"; exit 0; fi
 exec "${CMD[@]}"

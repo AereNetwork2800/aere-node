@@ -571,6 +571,25 @@ So do not pick a fraction of RAM and hope. Watch it: `jstat -gcutil <pid> 5000 3
 five seconds. If `FGC` climbs while the height barely moves, the heap is too SMALL - raise it. If you see
 `OutOfMemoryError` in the log, it is too LARGE for what the database also needs - lower it. On 8 GB, the
 band that worked here was roughly 2.4 GB early and 3.4 GB past nine million blocks.
+## Trie logs: what a full sync leaves behind, and how to remove it (2027-01-01)
+
+With `--sync-mode=FULL`, Besu keeps one trie log for every block, for ever. They are needed for the last 512 blocks only, the ones whose
+state the node serves. On chain 2800 they took 7 GiB of 46 on one of our nodes at block 28.1 million (2026-11-20), and we trimmed our own
+nodes without saying so here; an outside operator's disk figures made us look again.
+
+From this revision `run-node.sh` sets `-Daere.trieLog.limitUnderFull=true`, a property of the node added by patch 0015, so the node
+deletes the old ones as it goes. It is not a rule of the chain and changes nothing in blocks, receipts or the current state. A data
+directory synced before this revision needs one trim, with the node stopped:
+
+```bash
+./run-node.sh --trim-trie-logs     # with your own --data-path, if you use one
+./run-node.sh
+```
+
+If you start the node by hand, add the property to `BESU_OPTS`, and for the trim run your usual command followed by
+`storage x-trie-log prune`. The tool refuses to run when the node has no finalized block close to its head, so let the node reach the
+head first. Do not do this on an archive node.
+
 ## The configuration a follower passes (BESU_OPTS)
 
 The Aere fork reads its per-node configuration from JVM system properties passed through the

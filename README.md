@@ -252,14 +252,13 @@ What this does not say. It does not sign a binary: there is none, you build the 
 you hold are the files the statement lists, and that the holder of the release keys signed that
 list.
 
-**Two builds, the same bytes (measured 2026-12-30).** Two fresh clones of release `aere-node-2026.12.30.3`, each
-checked with the command above, were each built with `./run-node.sh --no-start --build-dir <dir>`, each into its own directory, with Gradle's build
-cache switched off (`GRADLE_OPTS=-Dorg.gradle.caching=false`) so that each build compiled every class
-itself. All 286 files under `build/install/besu` came out byte-identical, 276 of them `.jar` archives.
-The SHA-256 of the sorted list of their digests:
+**Two builds, the same bytes (measured 2027-01-01).** The node was built twice from the sources of this repository with `./run-node.sh --no-start
+--build-dir <dir>`, each time into its own directory, with Gradle's build cache switched off (`GRADLE_OPTS=-Dorg.gradle.caching=false`) so that
+each build compiled every class itself, and with the two source trees dated in different months. All 286 files under `build/install/besu`
+came out byte-identical, 276 of them `.jar` archives. The SHA-256 of the sorted list of their digests, for version `2027.1.0-aere.0015` of the node:
 
 ```
-11f89219184c3c3ff9a222dd92a105d377e86c034bd91576510e8e02ae3c5416
+0a92209325fa6f0159038aaed2cab82582a95654604d5f8f3613797d4dd19b69
 ```
 
 Compute yours, from the clone you built with `run-node.sh` (its build directory is
@@ -269,13 +268,13 @@ Compute yours, from the clone you built with `run-node.sh` (its build directory 
 ( cd .besu-build/build/install/besu && find . -type f | LC_ALL=C sort | xargs -d '\n' sha256sum ) | sha256sum
 ```
 
-What this does not show: both builds ran on one machine, on one day, with one JDK (OpenJDK 21.0.13.1)
-and the same downloaded dependencies. The digest belongs to that JDK and to what goes into the build:
-`run-node.sh`, the patches, the genesis file and the registries. A later release that changes only
-documentation keeps it, and that is the case of `aere-node-2026.12.30.4` and `aere-node-2026.12.31`;
-`git diff --stat <revision> <revision>` shows which files changed between two releases, and each
-release names its revision in `release/release.json`. If your build gives another digest with the same
-JDK, we want to hear about it.
+What this does not show: both builds ran on one machine, with one JDK (OpenJDK 21.0.13.1) and the same downloaded dependencies.
+The digest belongs to that JDK and to what goes into the build: `run-node.sh`, the patches, the genesis file and the registries. A
+release that changes none of them keeps it. If your build gives another digest with the same JDK, we want to hear about it.
+
+**Correction, 2027-01-01.** The digest published here on 2026-12-30 (`11f89219…`) could be reproduced only from sources cloned in December
+2026. Upstream Besu names a build after the month in which its sources were cloned, and that name goes into the files, so the same code gave
+another digest from January 1. `run-node.sh` now names the version itself (`NODE_VERSION`), the same in every month. The code is the same.
 
 ## Check the result against the live chain
 
