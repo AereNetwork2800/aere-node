@@ -18,6 +18,25 @@ nodes takes 31 GiB on 2026-12-31, and grows), and a clock kept by NTP.
   grows by several kilobytes a block and is emptied from time to time (0.72, 0.93 and then 0.03 GB at those three times), so the
   size of the whole directory over a few hours mostly shows where the log is. Under load it grows faster. The sources and the build
   cache add about 3 GB.
+- **First sync: the script leaves the trie log limit off until your node is at the head (corrected 2027-01-02).** Releases
+  `aere-node-2027.01.01.2` and `aere-node-2027.01.02` turned the limit on at every start. At the head, where a node imports a block
+  or two a second, that works: a node of ours ran so from January 1. During a first sync from block 0 it does not: the node queues
+  one pruning task for every block it imports, on a thread pool that has no bound, and the tasks wait for one lock. An outside operator measured it: near block 3.35 million the node had 87,790 threads, lost its peers
+  and fell from about 1,100 blocks a second to 21; without the limit the same node synced at about 1,250 blocks a second with about
+  120 threads. We have read the code and it does queue one task for every block; we have not reproduced the figures ourselves yet.
+  The mistake was ours: we had measured the limit on nodes at the head only. From release `aere-node-2027.01.02.2`:
+  - a data directory without a database is marked as a first sync (an empty file `aere-first-sync` in it), the limit stays off, and
+    the script says so at every start;
+  - when the node has reached the head, stop it and run the script once with `--trim-trie-logs`. A trim that removed something
+    takes the mark away; start the node as always and from then on it deletes the old trie logs as it goes;
+  - if your node began its first sync with one of the two releases above and is slow or is losing its peers, stop it, update this
+    repository and start it once with `--first-sync`. `ls /proc/<pid>/task | wc -l` counts the threads of the node; five nodes of
+    ours at the head, without the limit, had 129 to 142 on 2027-01-02;
+  - a node that was stopped for a long time imports at that speed too while it catches up. We have not measured that case. If it
+    is slow or is losing its peers, stop it, start it once with `--first-sync`, and trim again when it is back at the head;
+  - a node that was already at the head needs nothing.
+
+  Until the trim the database holds one trie log for every block: about 11 GB more at 17.9 million blocks.
 - **If you synced with a release older than `aere-node-2027.01.01.2`, you can win back about 11 GB.** With full synchronisation Besu keeps one trie log per block
   for ever, although the node only serves the state of the last 512 blocks. On a node synced from block 0 they took 11 GB of
   44. Stop the node, run the script once with `--trim-trie-logs` (5 seconds on a laptop with an SSD; we have not measured it on a one-core host), and start it as
@@ -27,7 +46,8 @@ nodes takes 31 GiB on 2026-12-31, and grows), and a clock kept by NTP.
   ./run-testnet-node.sh --trim-trie-logs        # with your own --data-path, if you use one
   ./run-testnet-node.sh --full-threshold
   ```
-  If you start the node with a command of your own, add `-Daere.trieLog.limitUnderFull=true` to `BESU_OPTS`. For the one-time trim, run
+  If you start the node with a command of your own, add `-Daere.trieLog.limitUnderFull=true` to `BESU_OPTS` once the node is at the
+  head, not before. For the one-time trim, run
   the same `besu` line with `storage x-trie-log prune` added at the very end, in a shell that has the node's whole `BESU_OPTS`
   exported. It refuses otherwise, in two ways: an option placed after `storage` is an "Unknown option", and without the registries
   that `BESU_OPTS` carries the tool does not accept the store. `./run-testnet-node.sh --dry-run --trim-trie-logs` (with your own
@@ -70,7 +90,8 @@ pull the repository, stop your node, start it again. By the rules in the code, a
 block that carries a seal of the new validator, so its height stops there. To check that yours has it, read the line
 `AERE PQ IDENTITY: ARMED` in the log at start: the list of v3 epochs must hold that block number. (Added 2027-01-01.)
 
-**After the first sync,** stop the node and start it again with `--full-threshold`. From then on it judges every
+**After the first sync,** stop the node, run the script once with `--trim-trie-logs` (the bullet on the first sync, above) and
+start it again with `--full-threshold`. From then on it judges every
 certificate at the threshold the network uses. (Until 2026-12-28 this second start stopped in `../run-node.sh` with "patch
 does not apply cleanly on this base": pull the repository first. A build made from the same patches is kept.)
 

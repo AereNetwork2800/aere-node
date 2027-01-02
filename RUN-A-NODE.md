@@ -577,16 +577,39 @@ With `--sync-mode=FULL`, Besu keeps one trie log for every block, for ever. They
 state the node serves. On chain 2800 they took 7 GiB of 46 on one of our nodes at block 28.1 million (2026-11-20), and we trimmed our own
 nodes without saying so here; an outside operator's disk figures made us look again.
 
-From this revision `run-node.sh` sets `-Daere.trieLog.limitUnderFull=true`, a property of the node added by patch 0015, so the node
-deletes the old ones as it goes. It is not a rule of the chain and changes nothing in blocks, receipts or the current state. A data
-directory synced before this revision needs one trim, with the node stopped:
+`run-node.sh` sets `-Daere.trieLog.limitUnderFull=true`, a property of the node added by patch 0015, so a node at the head deletes the
+old ones as it goes. It is not a rule of the chain and changes nothing in blocks, receipts or the current state.
+
+**Not during the first sync (corrected 2027-01-02).** Releases aere-node-2027.01.01.2 and aere-node-2027.01.02 set the property at
+every start, a first sync from block 0 included. That was our mistake: we had measured the property on nodes at the head only. With it
+on, the node queues one pruning task for every block it imports, on a thread pool that has no bound, and the tasks wait for one lock.
+An operator outside the project measured what that does at the speed of a first sync, on the testnet: near block 3.35 million the node
+had 87,790 threads, lost its peers and fell from about 1,100 blocks a second to 21. The same node, without the property, synced at
+about 1,250 blocks a second with about 120 threads. We have read the code, and it does queue one task for every block on a pool
+without a bound; we have not reproduced the figures ourselves yet. For comparison, five testnet nodes of ours at the head, without the
+property, had 129 to 142 threads on 2027-01-02.
+
+From release aere-node-2027.01.02.2 the script leaves the property off while a data directory is on its first sync:
+
+- a data directory without a database is marked as a first sync (an empty file `aere-first-sync` in it), and the script says so at
+  every start;
+- if your node began its first sync with one of the two releases above and is slow or is losing its peers, stop it, update this
+  repository and start it once with `--first-sync`. `ls /proc/<pid>/task | wc -l` counts the threads of the node;
+- when `eth_blockNumber` has reached the head of the chain, stop the node and trim once, as below. A trim that removed something
+  takes the mark away, and from the next start the node deletes the old trie logs as it goes. Until then the database holds one
+  trie log for every block;
+- a node that was stopped for a long time imports at that speed too while it catches up. We have not measured that case. If it is
+  slow or is losing its peers, stop it, start it once with `--first-sync`, and trim again when it is back at the head.
+
+A node that was already at the head needs nothing: for a data directory that has a database and no mark the script does what it did.
+A data directory synced before 2027-01-01 still needs its one trim, with the node stopped:
 
 ```bash
 ./run-node.sh --trim-trie-logs     # with your own --data-path, if you use one
 ./run-node.sh
 ```
 
-If you start the node by hand, add the property to `BESU_OPTS`. For the trim, run the same `besu` line with `storage x-trie-log prune`
+If you start the node by hand, add the property to `BESU_OPTS` once the node is at the head, not before. For the trim, run the same `besu` line with `storage x-trie-log prune`
 added at the very end, in a shell that has the node's whole `BESU_OPTS` exported, as for any start of the node (the next section lists
 them): an option placed after `storage` is an "Unknown option". You do not need `storage x-trie-log count`; it looks up a block header
 for every trie log it finds. The tool refuses to run when the node has no finalized block close to its head, so let the node reach the

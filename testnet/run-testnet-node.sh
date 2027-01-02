@@ -23,12 +23,16 @@
 #   --keys-dir <dir>     Where validator-keys.sh wrote the two key files. Default: ~/.aere-validator/keys
 #   --trim-trie-logs     With the node STOPPED: delete the trie logs older than the last 512 blocks, then stop. Needed once, on a
 #                        data directory synced before this option existed (README.md, "Disk"). Takes under a minute.
+#   --first-sync         For a node still on its FIRST sync from block 0: leave the trie log limit off until the node is at the
+#                        head (README.md, "Disk"). A data directory without a database gets this by itself; pass it once to a
+#                        node that began its first sync with an older revision. --trim-trie-logs ends it.
 #   --dry-run            Verify the files and print the command, then stop.
 #   -h | --help          Print this help and exit.
 #
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DATA="$HERE/testnet-data"; BESU=""; BUILD="$HERE/../.besu-build"; P2P=30303; RPC=8545; CEILING=1; DRY=0; TRIM=0; VALIDATOR=0; KEYS=~/.aere-validator/keys
+FIRST=0
 die() { printf 'FATAL: %s\n' "$*" >&2; exit 1; }
 need() { [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"; }
 while [ $# -gt 0 ]; do
@@ -42,6 +46,7 @@ while [ $# -gt 0 ]; do
     --validator) VALIDATOR=1; shift ;;
     --keys-dir) need "$@"; KEYS="$2"; shift 2 ;;
     --trim-trie-logs) TRIM=1; shift ;;
+    --first-sync) FIRST=1; shift ;;
     --dry-run) DRY=1; shift ;;
     -h|--help) awk 'NR>=2 && /^#/{sub(/^# ?/,"");print;next} NR>=2{exit}' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) die "unknown option: $1 (try --help)" ;;
@@ -80,11 +85,25 @@ if [ "$VALIDATOR" = 1 ]; then
 fi
 # Besu keeps one trie log per block for ever under --sync-mode=FULL, although the node serves the state of the last 512 blocks only. This
 # property of the node (patch 0015; not a rule of the network) lets it delete the older ones as it goes.
-OPTS="$OPTS-Daere.trieLog.limitUnderFull=true "
+# It stays OFF while this data directory is on its FIRST sync from block 0. With it on, the node queues one pruning task for every block
+# it imports, on a thread pool without a bound; an operator measured a first sync fall from about 1,100 blocks a second to 21
+# (2027-01-02). The empty file below marks a first sync: a data directory without a database gets it, --first-sync writes it, and a
+# --trim-trie-logs that removed something deletes it.
+MARK="$DATA/aere-first-sync"
+FIRST_NOW=0
+if [ "$TRIM" = 0 ]; then
+  if [ "$FIRST" = 1 ] || [ -e "$MARK" ] || [ ! -d "$DATA/database" ]; then FIRST_NOW=1; fi
+fi
+if [ "$FIRST_NOW" = 0 ]; then
+  OPTS="$OPTS-Daere.trieLog.limitUnderFull=true "
+else
+  echo "FIRST SYNC: the trie log limit is OFF for this data directory (mark: $MARK). When the node has reached the head: stop it, run this script once with --trim-trie-logs, start it again. See README.md, \"Disk\"."
+fi
 [ -n "$CEILING" ] && OPTS="$OPTS-Daere.pq.anchor.minSealsCeiling=$CEILING"
 export BESU_OPTS="-Xmx${AERE_TESTNET_HEAP:-1500m} $OPTS"
 BOOT="$(paste -sd, "$HERE/bootnodes.txt")"
 mkdir -p "$DATA"
+if [ "$FIRST_NOW" = 1 ] && [ "$DRY" = 0 ]; then : > "$MARK"; fi
 # the same two addresses as static peers: the node redials them after a restart, whatever discovery does
 sed -e 's/.*/"&"/' "$HERE/bootnodes.txt" | paste -sd, | sed -e 's/^/[/' -e 's/$/]/' > "$DATA/static-nodes.json"
 
@@ -100,4 +119,19 @@ if [ "$TRIM" = 1 ]; then
 fi
 echo "chain 28001, $([ "$VALIDATOR" = 1 ] && echo "VALIDATOR with the keys in $KEYS" || echo "following, no key"), data $DATA, rpc http://127.0.0.1:$RPC, seal threshold $([ -n "$CEILING" ] && echo "lowered to $CEILING for the first sync" || echo "the network's own")"
 if [ "$DRY" = 1 ]; then printf '%s\n' "$BESU_OPTS" | tr ' ' '\n'; printf '%s\n' "${CMD[@]}"; exit 0; fi
+if [ "$TRIM" = 1 ]; then
+  # The tool prints "Prune ran successfully" only when it removed something. A data directory trimmed at the head is no longer on its
+  # first sync: the mark goes, and the next start sets the trie log limit.
+  OUT="$(mktemp)"
+  set +e
+  "${CMD[@]}" 2>&1 | tee "$OUT"
+  RC=${PIPESTATUS[0]}
+  set -e
+  if [ "$RC" = 0 ] && grep -q "Prune ran successfully" "$OUT" && [ -e "$MARK" ]; then
+    rm -f "$MARK"
+    echo "The first sync is over for this data directory: from the next start the node deletes old trie logs as it goes."
+  fi
+  rm -f "$OUT"
+  exit "$RC"
+fi
 exec "${CMD[@]}"

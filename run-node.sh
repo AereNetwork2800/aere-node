@@ -29,6 +29,9 @@
 #   --new-validator      Also apply patch 0016, for a node admitted as a validator (testnet/README.md, section 3).
 #   --trim-trie-logs     With the node STOPPED: delete the trie logs older than the last 512 blocks, then stop. Needed once, on a
 #                        data directory synced before this option existed (RUN-A-NODE.md, "Trie logs").
+#   --first-sync         For a node still on its FIRST sync from block 0: leave the trie log limit off until the node is at the
+#                        head (RUN-A-NODE.md, "Trie logs"). A data directory without a database gets this by itself; pass it
+#                        once to a node that began its first sync with an older revision. --trim-trie-logs ends it.
 #   --no-start           Do everything up to and including the build, then stop. Does not start the node.
 #   -h | --help          Print this help and exit.
 #
@@ -84,6 +87,7 @@ P2P_PORT=30303
 RPC_PORT=8545
 REBUILD=0
 NO_START=0
+FIRST_SYNC=0
 SYNC_MIN_PEERS=""   # empty = Besu default (5); lower it on a young network with few reachable peers
 
 # --- helpers -----------------------------------------------------------------------------------
@@ -112,6 +116,7 @@ while [ $# -gt 0 ]; do
     --rebuild)   REBUILD=1; shift ;;
     --no-start)  NO_START=1; shift ;;
     --trim-trie-logs) TRIM=1; shift ;;
+    --first-sync) FIRST_SYNC=1; shift ;;
     --new-validator) PATCHES+=("${NEW_VALIDATOR_PATCHES[@]}"); shift ;;
     -h|--help)   usage ;;
     *) die "unknown argument: $1 (try --help)" ;;
@@ -378,7 +383,21 @@ export BESU_OPTS="\
 # <<< OPTIUNI DERIVATE
 # Besu keeps one trie log per block for ever under --sync-mode=FULL, although the node serves the state of the last 512 blocks only. This
 # property of the node (patch 0015; not a rule of the chain) lets it delete the older ones as it goes. An archive node must not set it.
-export BESU_OPTS="$BESU_OPTS -Daere.trieLog.limitUnderFull=true"
+# It stays OFF while this data directory is on its FIRST sync from block 0. With it on, the node queues one pruning task for every block
+# it imports, on a thread pool without a bound; an operator measured a first sync fall from about 1,100 blocks a second to 21
+# (2027-01-02). The empty file below marks a first sync: a data directory without a database gets it, --first-sync writes it, and a
+# --trim-trie-logs that removed something deletes it.
+FIRST_SYNC_MARK="$DATA_PATH/aere-first-sync"
+if [ "${TRIM:-0}" != 1 ]; then
+  if [ "$FIRST_SYNC" = 1 ] || { [ ! -d "$DATA_PATH/database" ] && [ ! -e "$FIRST_SYNC_MARK" ]; }; then : > "$FIRST_SYNC_MARK"; fi
+fi
+if [ "${TRIM:-0}" = 1 ] || [ ! -e "$FIRST_SYNC_MARK" ]; then
+  export BESU_OPTS="$BESU_OPTS -Daere.trieLog.limitUnderFull=true"
+else
+  note "FIRST SYNC: the trie log limit is OFF for this data directory (mark: $FIRST_SYNC_MARK)."
+  note "When eth_blockNumber has reached the head of the chain: stop the node, run this script once with --trim-trie-logs,"
+  note "and start it again. From then on the node deletes old trie logs as it goes. See RUN-A-NODE.md, \"Trie logs\"."
+fi
 
 note "BESU_OPTS (follower subset):"
 printf '%s\n' "$BESU_OPTS" | tr ' ' '\n' | sed 's/^/      /'
@@ -404,7 +423,7 @@ if [ "${TRIM:-0}" = 1 ]; then
   TRIM_ARGS=(storage x-trie-log prune)
 fi
 
-exec "$BESU_BIN" \
+NODE_CMD=("$BESU_BIN" \
   --genesis-file="$SCRIPT_DIR/genesis.json" \
   --data-path="$DATA_PATH" \
   --network-id="$NETWORK_ID" \
@@ -416,4 +435,21 @@ exec "$BESU_BIN" \
   --rpc-http-enabled --rpc-http-port="$RPC_PORT" \
   --rpc-http-api=ETH,NET,WEB3,QBFT \
   --min-gas-price=0 \
-  ${TRIM_ARGS[@]+"${TRIM_ARGS[@]}"}
+  ${TRIM_ARGS[@]+"${TRIM_ARGS[@]}"})
+
+if [ "${TRIM:-0}" = 1 ]; then
+  # The tool prints "Prune ran successfully" only when it removed something. A data directory trimmed at the head is no longer on its
+  # first sync: the mark goes, and the next start sets the trie log limit.
+  TRIM_OUT="$(mktemp)"
+  set +e
+  "${NODE_CMD[@]}" 2>&1 | tee "$TRIM_OUT"
+  TRIM_RC=${PIPESTATUS[0]}
+  set -e
+  if [ "$TRIM_RC" = 0 ] && grep -q "Prune ran successfully" "$TRIM_OUT" && [ -e "$FIRST_SYNC_MARK" ]; then
+    rm -f "$FIRST_SYNC_MARK"
+    note "The first sync is over for this data directory: from the next start the node deletes old trie logs as it goes."
+  fi
+  rm -f "$TRIM_OUT"
+  exit "$TRIM_RC"
+fi
+exec "${NODE_CMD[@]}"
