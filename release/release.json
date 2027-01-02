@@ -1,9 +1,9 @@
 {
  "type": "aere-node-release",
- "name": "aere-node-2027.01.01.2",
- "date": "2027-01-01",
+ "name": "aere-node-2027.01.02",
+ "date": "2027-01-02",
  "repository": "https://git.aere.network/aere-network/aere-node",
- "revision": "e8c6200d97fb0e1008fe3c7a5867d84389693c61",
+ "revision": "f1365b27665b4df25dccc97bcd2d04632c31f630",
  "upstream": {
   "project": "hyperledger/besu",
   "commit": "d2032017bb3b8cb215a97303980a1e4a643f7180"
@@ -22,7 +22,7 @@
   "LICENSING.md": "1fcfc946259e568fcd1b86b2a3d97b11811f9396300ebaac6443e5bc01c388d4",
   "NOTICE": "96d9cda88a6d455487993809035edc4337494e2aa7f2cfadf68676e14a290425",
   "README.md": "efe841fd143a27bfc3ea9b0358ae4fad59c2ad4c7420994faea62bf556d0de60",
-  "RUN-A-NODE.md": "bacd3e0416e9c368628e927bc63cbec2f59934a22ce608423fb586c3e499aaa9",
+  "RUN-A-NODE.md": "85c37db561dd0832e95f6a29c72e594a545ea5fabb195afce5288413a03ff68c",
   "SECURITY.md": "88359f4818b618332edd885463adab3845e9783fe674f7a88a17feabf961f2b1",
   "SPEC.md": "f00295c810c460ad3da9dbd3d25a63cbb1d43489ac69df594c88fb04289a2fac",
   "anchor/BASE.txt": "b7f3b5e3e043b2af3b97d4e4156a1325786734d57f469448593af5416cf9a91f",
@@ -773,7 +773,7 @@
   "registries/registru-2800-v2-13600000.properties": "c9a215d294e106f69fb2f16e3af21f9787523969e4b7260a3098f4b2cf458059",
   "run-node.sh": "a611f2bd22a527f8bdb436187260a0a145d0a7393f6350c9b27f0d2d69e51ffe",
   "scripts/verify-live-precompiles.mjs": "6caacd1b8d28e03105052fe2a0cca56a1cd8f49a30373e1e8e25698b7a2fc3bc",
-  "testnet/README.md": "18b066e06787a47d58f9168963d1d1562d6a35065ff9c0d1fe6e617da38833b5",
+  "testnet/README.md": "a8f6a877a1e712df9b45dd3b0545a4fc1dded91df5c9a58340f8a9591cfb1a60",
   "testnet/RULES.md": "1ab0936660d75272f347d0e90ef07c29ee09f9f7996a72c08998d5888c49e784",
   "testnet/SHA256SUMS": "e94c0a0b3b40213275fd3181493a0f5cf4cc732ba186d262dfc2c3c4ae646bc2",
   "testnet/bootnodes.txt": "4085ef6473a583f8fc948c35f6262ba5fc85d87653c860bdb8c6dda24ddf0dfa",
