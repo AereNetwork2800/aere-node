@@ -11,20 +11,30 @@ nodes takes 31 GiB on 2026-12-31, and grows), and a clock kept by NTP.
 
 **What it costs to keep running**, measured on our own testnet nodes on 2026-12-31:
 
-- Disk: about 31 GiB at block 17,877,000 on 2027-01-01, and about 250 MB a day at the pace of these weeks (150,000 mostly empty
-  blocks a day). Under load it grows faster. The sources and the build cache add about 3 GB.
+- Disk: about 31 GiB at block 17,877,000 on 2027-01-01, and 0.23 to 0.41 GB a day at the pace of these weeks (150,000 mostly empty
+  blocks a day). Measured on five of our nodes as the blob and SST files of the database directory, read at three times between
+  2027-01-01 18:32 and 2027-01-02 05:54 UTC: 1,870 to 2,070 bytes a block over the whole 11.4 hours, which is 0.28 to 0.31 GB a day;
+  the wider range is the two windows inside it. The write-ahead log (the `.log` files of that directory) is not in the figure: it
+  grows by several kilobytes a block and is emptied from time to time (0.72, 0.93 and then 0.03 GB at those three times), so the
+  size of the whole directory over a few hours mostly shows where the log is. Under load it grows faster. The sources and the build
+  cache add about 3 GB.
 - **If you synced with a release older than `aere-node-2027.01.01.2`, you can win back about 11 GB.** With full synchronisation Besu keeps one trie log per block
   for ever, although the node only serves the state of the last 512 blocks. On a node synced from block 0 they took 11 GB of
-  44. Stop the node, run the script once with `--trim-trie-logs` (5 seconds in our measurement), and start it as
+  44. Stop the node, run the script once with `--trim-trie-logs` (5 seconds on a laptop with an SSD; we have not measured it on a one-core host), and start it as
   always; the space comes back on disk once the node is up. From this release the script also lets the node delete the old ones as it goes, so you do this once:
 
   ```bash
   ./run-testnet-node.sh --trim-trie-logs        # with your own --data-path, if you use one
   ./run-testnet-node.sh --full-threshold
   ```
-  If you start the node with a command of your own, add `-Daere.trieLog.limitUnderFull=true` to `BESU_OPTS`, and for the one-time trim
-  run your usual command followed by `storage x-trie-log prune`. Blocks, receipts and the current state are not touched. Found by
-  comparing our nodes with the figures an outside operator sent us.
+  If you start the node with a command of your own, add `-Daere.trieLog.limitUnderFull=true` to `BESU_OPTS`. For the one-time trim, run
+  the same `besu` line with `storage x-trie-log prune` added at the very end, in a shell that has the node's whole `BESU_OPTS`
+  exported. It refuses otherwise, in two ways: an option placed after `storage` is an "Unknown option", and without the registries
+  that `BESU_OPTS` carries the tool does not accept the store. `./run-testnet-node.sh --dry-run --trim-trie-logs` (with your own
+  `--data-path`, if you use one) prints the options and the line, and starts nothing. You do not need `storage x-trie-log count`: it
+  looks up a block header for every trie log it finds, and an outside operator stopped it after 8.5 minutes on one core, on a store
+  that had never been trimmed. Blocks, receipts and the current state are not touched. Found by comparing our nodes with the figures
+  an outside operator sent us; the manual form was corrected after that operator ran it.
 - Traffic: one of our validators with 5 connections moves about 0.5 TB a month, both directions together; one
   with 16 connections about 1.2 TB. That is an average of 1.5 to 4 Mbit/s.
 - Pruning: the node keeps recent state only, not the state at every past block. It keeps every block and

@@ -586,8 +586,10 @@ directory synced before this revision needs one trim, with the node stopped:
 ./run-node.sh
 ```
 
-If you start the node by hand, add the property to `BESU_OPTS`, and for the trim run your usual command followed by
-`storage x-trie-log prune`. The tool refuses to run when the node has no finalized block close to its head, so let the node reach the
+If you start the node by hand, add the property to `BESU_OPTS`. For the trim, run the same `besu` line with `storage x-trie-log prune`
+added at the very end, in a shell that has the node's whole `BESU_OPTS` exported, as for any start of the node (the next section lists
+them): an option placed after `storage` is an "Unknown option". You do not need `storage x-trie-log count`; it looks up a block header
+for every trie log it finds. The tool refuses to run when the node has no finalized block close to its head, so let the node reach the
 head first. Do not do this on an archive node.
 
 ## The configuration a follower passes (BESU_OPTS)
